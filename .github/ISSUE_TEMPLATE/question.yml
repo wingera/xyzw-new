@@ -1,0 +1,18 @@
+name: 使用咨询
+description: 询问安装部署、配置开关、邀请码/卡密或功能用法
+title: "[Question] "
+labels: ["question"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: 你想咨询的问题
+      description: 请尽量说清楚你卡在哪一步（切勿粘贴密钥、密码或 Token）
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: 已经尝试过什么（可选）
+      placeholder: 例如：已参考 README 配置 .env，执行 ./scripts/start.sh 后...

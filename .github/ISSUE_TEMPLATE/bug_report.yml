@@ -1,0 +1,67 @@
+name: Bug 反馈
+description: 报告程序报错、页面异常、自动任务或接口问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确保**不要粘贴**任何 `.env`、密码、Session Cookie、角色 Token、BIN 原文或真实账号敏感信息。
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 前端工作台 (apps/web)
+        - 后端服务与调度 (apps/api)
+        - 游戏协议与战报 (packages/protocol)
+        - 部署 / Nginx / 一键脚本
+        - H5 内嵌 / 共享资源中心
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 简要说明出现了什么问题
+      placeholder: 例如：在某页面点击某按钮后提示报错 / 自动任务未按预期执行...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开页面 / 接口：...
+        2. 执行操作：...
+        3. 看到的结果：...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为
+      placeholder: 你希望它正常怎么表现？
+    validations:
+      required: true
+
+  - type: textarea
+    id: env
+    attributes:
+      label: 运行环境
+      placeholder: |
+        - 操作系统：macOS / Linux / Windows
+        - Node.js 版本：24.x
+        - 部署方式：开发模式 / Nginx + PM2 / 其他
+        - 浏览器或设备：Chrome / Safari / 手机端
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志或截图
+      description: 可贴上脱敏后的错误提示、控制台信息或截图（切勿包含密钥与 Token）

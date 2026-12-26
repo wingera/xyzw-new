@@ -1,0 +1,40 @@
+name: 功能建议
+description: 提出新功能、体验优化或自动化任务建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 前端工作台 (apps/web)
+        - 后端服务与调度 (apps/api)
+        - 游戏协议与战报 (packages/protocol)
+        - 部署 / 脚本 / 文档
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 背景 / 痛点
+      description: 现在遇到了什么不方便的地方？
+      placeholder: 例如：目前操作需要重复点击多次...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 你希望怎么实现或交互？
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充说明（可选）
+      placeholder: 相关参考界面、边界条件或截图

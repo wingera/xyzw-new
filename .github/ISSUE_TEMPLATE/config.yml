@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 项目说明与快速上手 (README)
+    url: https://github.com/wingera/xyzw-new#readme
+    about: 安装、配置环境变量、一键启停脚本与常见说明
