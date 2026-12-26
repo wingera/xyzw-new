@@ -17,7 +17,7 @@
   "dependencies": {
     "@xyzw/shared": "*",
     "lz4js": "^0.2.0",
-    "ws": "^8.23.2",
+    "ws": "^8.23.4",
     "zod": "^4.1.0"
   },
   "devDependencies": {
