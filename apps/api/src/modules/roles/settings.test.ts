@@ -93,12 +93,16 @@ test("login conflict cooldown survives restart and cannot be cleared by changing
   });
   const read = async () =>
     c.RoleSettingsSchema.parse(await b.call(path, 200, undefined, "GET"));
+  const summary = async () =>
+    c.RoleListSchema.parse(await b.call("/roles", 200, undefined, "GET"))
+      .items.find((r) => r.id === id)!.settingsMeta;
   const timer = [...cron.getTasks().values()].find(
     (task) => task.getPattern() === "15 4 * * *",
   );
   assert.ok(timer);
   t.mock.timers.tick(179999);
   assert.equal((await read()).reconnectAfter, deadline);
+  assert.equal((await summary()).reconnectAfter, deadline);
   await b.call(action, 409, { actionId: "level" });
   await b.call("/tasks/" + id + "/run", 409, {});
   await timer.execute();
@@ -106,6 +110,7 @@ test("login conflict cooldown survives restart and cannot be cleared by changing
   assert.deepEqual(connections, [id, other]);
   t.mock.timers.tick(1);
   assert.equal((await read()).reconnectAfter, null);
+  assert.equal((await summary()).reconnectAfter, null);
   await timer.execute();
   await next();
   assert.deepEqual(connections, [id, other, id]);

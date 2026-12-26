@@ -139,8 +139,25 @@ test("role search paginates the owner's active matches in the saved order", asyn
     c.RoleListSchema.parse(await a.call("/roles" + query, 200, undefined, "GET"));
   const previous = await list();
   assert.deepEqual(previous.items.map(({ id }) => id), [second, first]);
+  const saved = c.RoleSettingsSchema.parse(
+    await a.call(settings, 200, undefined, "GET"),
+  );
+  assert.deepEqual(previous.items[0]?.settingsMeta, {
+    updatedAt: saved.updatedAt,
+    pausedUntil: null,
+    reconnectAfter: null,
+    groupLabel: "Alpha Group",
+  });
+  assert.deepEqual(previous.items[1]?.settingsMeta, {
+    updatedAt: previous.items[1]?.createdAt,
+    pausedUntil: null,
+    reconnectAfter: null,
+    groupLabel: null,
+  });
+  assert.ok(!JSON.stringify(previous).includes("login.kickReconnectDelay"));
   assert.equal(previous.pagination, undefined);
   const firstPage = await list("?q=%20aLpHa%20&pageSize=1");
+  assert.deepEqual(firstPage.items[0]?.settingsMeta, previous.items[0]?.settingsMeta);
   assert.deepEqual(firstPage.items.map(({ id }) => id), [second]);
   assert.deepEqual(firstPage.pagination, {
     page: 1,

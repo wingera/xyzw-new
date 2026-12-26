@@ -1492,11 +1492,11 @@ test("direct import rejects a conflicting login slot even for an identical role 
       rawToken: JSON.stringify({ roleId: "r1", serverId }),
     }),
   );
+  const before = c.RoleListSchema.parse(await a.call("/roles", 200, undefined, "GET"));
+  assert.deepEqual(before.items.map((r) => c.RoleSummarySchema.parse(r)), [previouslySaved]);
   serverId = 1_001_028;
   await a.call((await startScan(a)) + "/import", 409, { ids: ["r1"] });
-  assert.deepEqual(await a.call("/roles", 200, undefined, "GET"), {
-    items: [previouslySaved],
-  });
+  assert.deepEqual(await a.call("/roles", 200, undefined, "GET"), before);
 });
 
 test("two approved scans cannot overlap the same exchange or let a role start H5 or a task mid-rescan", async (t) => {

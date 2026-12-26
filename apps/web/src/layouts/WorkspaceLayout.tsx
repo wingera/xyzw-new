@@ -144,6 +144,7 @@ export function WorkspaceLayout() {
           setActiveRole({ ...currentActive, connectionState: state });
         }
         if (reconnectAfter) {
+          void queryClient.invalidateQueries({ queryKey: queryKeys.roles, exact: true });
           void queryClient.invalidateQueries({
             queryKey: queryKeys.roleSettings(roleId),
           });

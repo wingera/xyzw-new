@@ -41,6 +41,7 @@ import {
 import { lastResources } from "../game/resources.js";
 import { safeAvatarUrl } from "./avatar.js";
 import { displayGameRoleId } from "./profile.js";
+import { settingsMeta } from "./settings.js";
 import { invalidateAutomation } from "./automationApproval.js";
 import type { Env } from "../../config/env.js";
 import type { Sessions } from "../../plugins/auth.js";
@@ -133,10 +134,17 @@ export function roleRoutes(
         scannedId: scannedRoles.gameRoleId,
         scannedServerId: scannedRoles.serverId,
         sample: samples,
+        meta: {
+          updatedAt: roleSettings.updatedAt,
+          groupLabel: roleSettings.groupLabel,
+          pausedUntil: roleSettings.pausedUntil,
+          reconnectAfter: roleSettings.reconnectAfter,
+        },
       })
       .from(roles)
       .leftJoin(scannedRoles, eq(scannedRoles.roleId, roles.id))
       .leftJoin(samples, eq(samples.roleId, roles.id))
+      .leftJoin(roleSettings, eq(roleSettings.roleId, roles.id))
       .where(
         and(
           eq(roles.userId, userId),
@@ -176,7 +184,13 @@ export function roleRoutes(
     });
   }
   type SummaryRow = ReturnType<typeof summaries>[number];
-  function toSummary({ role, scannedId, scannedServerId, sample }: SummaryRow) {
+  function toListItem(row: SummaryRow) {
+    return {
+      ...toSummary(row),
+      settingsMeta: settingsMeta(row.role.createdAt, row.meta),
+    };
+  }
+  function toSummary({ role, scannedId, scannedServerId, sample }: Omit<SummaryRow, "meta">) {
     return c.RoleSummarySchema.parse({
       ...role,
       gameRoleId: displayGameRoleId(key, role, scannedId),
@@ -226,7 +240,7 @@ export function roleRoutes(
     async (req) => {
       const owner = identity(req).user.id;
       if (!Object.keys(req.query).length)
-        return success(req, { items: summaries(owner).map(toSummary) });
+        return success(req, { items: summaries(owner).map(toListItem) });
       const keyword = req.query.q?.toLowerCase();
       const page = Number(req.query.page ?? 1);
       const pageSize = Number(req.query.pageSize ?? 50);
@@ -246,7 +260,7 @@ export function roleRoutes(
         const rows =
           offset < total ? summaries(owner, undefined, false, pageSelection) : [];
         return {
-          items: rows.map(toSummary),
+          items: rows.map(toListItem),
           pagination: {
             page,
             pageSize,

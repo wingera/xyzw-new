@@ -218,6 +218,13 @@
       "when": 1798290004779,
       "tag": "0030_pretty_silver_centurion",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1798299068847,
+      "tag": "0031_task_logs_created",
+      "breakpoints": true
     }
   ]
 }

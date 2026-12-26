@@ -46,14 +46,22 @@ export const RoleSummarySchema = z.object({
 export type RoleSummary = z.infer<typeof RoleSummarySchema>;
 
 export const RoleParamsSchema = z.object({ roleId: z.uuid() });
+export const RoleSettingsMetaSchema = z.strictObject({
+  pausedUntil: z.iso.datetime().nullable(),
+  reconnectAfter: z.iso.datetime().nullable(),
+  groupLabel: z.string().trim().min(1).max(48).nullable(),
+  updatedAt: z.iso.datetime(),
+});
+export type RoleSettingsMeta = z.infer<typeof RoleSettingsMetaSchema>;
 export const RoleListQuerySchema = LogPageQuerySchema.pick({
   page: true,
   pageSize: true,
 }).extend({ q: z.string().trim().max(128).optional() });
 export const RoleListSchema = z.object({
-  items: z.array(RoleSummarySchema),
+  items: z.array(RoleSummarySchema.extend({ settingsMeta: RoleSettingsMetaSchema })),
   pagination: PaginationMetaSchema.optional(),
 });
+export type RoleList = z.infer<typeof RoleListSchema>;
 const orderIds = z
   .array(z.uuid())
   .max(1000)
@@ -302,7 +310,7 @@ export const TaskLogListSchema = z
     date: z.iso.date().nullable().optional(),
     roleId: z.uuid().optional(),
     runId: z.uuid().optional(),
-    items: z.array(TaskLogEntrySchema),
+    items: z.array(TaskLogEntrySchema).max(100),
   })
   .refine(
     ({ pagination, date, runId, roleId, items }) =>

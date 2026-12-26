@@ -42,7 +42,6 @@ import { ResourceLogsSection } from "@/features/game/components/ResourceLogsSect
 import {
   parseSettingsConflicts,
   useUpdateRoleSettingsMutation,
-  type RoleSettingsResponse,
 } from "@/features/role-settings/api";
 import {
   CORE_ASSET_METRICS,
@@ -324,22 +323,15 @@ export function RoleOverviewCard({
   const powerText = formatRoleCardPower(role.power);
   const powerKnown = hasWxRolePower(role.power);
 
-  const resolveExpectedUpdatedAt = (): string | undefined =>
-    queryClient.getQueryData<RoleSettingsResponse>(
-      queryKeys.roleSettings(role.id)
-    )?.updatedAt ?? settingsUpdatedAt;
-
   const handleQuickPause = async () => {
     const mins = Number(pauseMinutesInput.trim());
     if (!Number.isInteger(mins) || mins < 1 || mins > 1440) {
       setPauseFeedback("暂停时长须为 1–1440 的整数分钟");
       return;
     }
-    const expectedUpdatedAt = resolveExpectedUpdatedAt();
+    const expectedUpdatedAt = settingsUpdatedAt;
     if (!expectedUpdatedAt) {
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.roleSettings(role.id),
-      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.roles, exact: true });
       setPauseFeedback("角色配置版本尚未加载完成，请稍后重试");
       return;
     }
@@ -367,11 +359,9 @@ export function RoleOverviewCard({
   };
 
   const handleQuickResume = async () => {
-    const expectedUpdatedAt = resolveExpectedUpdatedAt();
+    const expectedUpdatedAt = settingsUpdatedAt;
     if (!expectedUpdatedAt) {
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.roleSettings(role.id),
-      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.roles, exact: true });
       setPauseFeedback("角色配置版本尚未加载完成，请稍后重试");
       return;
     }

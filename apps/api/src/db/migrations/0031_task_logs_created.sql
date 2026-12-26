@@ -1,0 +1,1 @@
+CREATE INDEX `log_created` ON `task_logs` (`created_at`);

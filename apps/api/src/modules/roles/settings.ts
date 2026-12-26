@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import {
   RoleSettingsSchema,
+  type RoleSettingsMeta,
   type UpdateRoleSettingsRequest,
 } from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
@@ -22,6 +23,14 @@ export function settingsRecord(
 ) {
   return RoleSettingsSchema.parse({
     values: row?.values ?? {},
+    ...settingsMeta(createdAt, row),
+  });
+}
+export function settingsMeta(
+  createdAt: string,
+  row: RoleSettingsMeta | null | undefined,
+): RoleSettingsMeta {
+  return {
     pausedUntil: row?.pausedUntil ?? null,
     reconnectAfter:
       row?.reconnectAfter && row.reconnectAfter > iso()
@@ -29,7 +38,7 @@ export function settingsRecord(
         : null,
     groupLabel: row?.groupLabel ?? null,
     updatedAt: row?.updatedAt ?? createdAt,
-  });
+  };
 }
 export function writeSettings(
   db: Db,

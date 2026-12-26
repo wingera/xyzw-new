@@ -97,7 +97,10 @@ export const logs = sqliteTable(
     pushCategory: text("push_category").$type<PushLogCategory>(),
     pushStage: integer("push_stage"),
   },
-  (t) => [index("log_run").on(t.runId, t.position)],
+  (t) => [
+    index("log_run").on(t.runId, t.position),
+    index("log_created").on(t.createdAt),
+  ],
 );
 export const codes = sqliteTable("access_codes", {
   id: id(),

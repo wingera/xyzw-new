@@ -44,7 +44,6 @@ import { useWorkspaceStore } from "@/stores/workspace.store";
 import {
   parseSettingsConflicts,
   useBatchUpdateRoleSettingsMutation,
-  useRolesSettingsQueries,
 } from "@/features/role-settings/api";
 import {
   BATCH_SETTINGS_MAX_ROLES,
@@ -190,32 +189,10 @@ export function TokensPage() {
   const batchSettingsMutation = useBatchUpdateRoleSettingsMutation();
 
   const roles: RoleWithOptionalPower[] = rolesQuery.data?.items ?? EMPTY_ROLES;
-  const roleIds = useMemo(() => roles.map((r) => r.id), [roles]);
-  const roleSettingsQueries = useRolesSettingsQueries(roleIds);
-
-  const roleSettingsById = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        groupLabel: string | null;
-        pausedUntil: string | null;
-        reconnectAfter: string | null;
-        updatedAt: string;
-      }
-    >();
-    roles.forEach((role, idx) => {
-      const data = roleSettingsQueries[idx]?.data;
-      if (data) {
-        map.set(role.id, {
-          groupLabel: data.groupLabel,
-          pausedUntil: data.pausedUntil,
-          reconnectAfter: data.reconnectAfter,
-          updatedAt: data.updatedAt,
-        });
-      }
-    });
-    return map;
-  }, [roles, roleSettingsQueries]);
+  const roleSettingsById = useMemo(
+    () => new Map(rolesQuery.data?.items.map((role) => [role.id, role.settingsMeta])),
+    [rolesQuery.data]
+  );
 
   const roleGroups = useMemo(() => {
     const map: Record<string, string> = {};
@@ -461,7 +438,6 @@ export function TokensPage() {
     void roleOrderQuery.refetch();
     void roleTrashQuery.refetch();
     void binsQuery.refetch();
-    roleSettingsQueries.forEach((q) => void q.refetch());
   };
 
   const handleSaveCustomOrder = async (orderedIds: string[]) => {
@@ -615,13 +591,7 @@ export function TokensPage() {
       (id) => roleSettingsById.get(id)?.updatedAt
     );
     if (!expectedVersions) {
-      for (const id of validSelectedIds) {
-        if (!roleSettingsById.has(id)) {
-          void queryClient.invalidateQueries({
-            queryKey: queryKeys.roleSettings(id),
-          });
-        }
-      }
+      void rolesQuery.refetch();
       setFeedback({
         tone: "warn",
         message:

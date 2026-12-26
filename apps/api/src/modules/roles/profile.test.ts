@@ -94,7 +94,13 @@ test("role list and detail restore profiles and 23 resources locally after resta
     RoleListSchema.parse(await client.call("/roles", 200, undefined, "GET"))
       .items;
   assert.equal((await detail(first)).gameRoleId, "123");
-  assert.deepEqual(await list(first), [created]);
+  const settingsMeta = {
+    updatedAt: created.createdAt,
+    pausedUntil: null,
+    reconnectAfter: null,
+    groupLabel: null,
+  };
+  assert.deepEqual(await list(first), [{ ...created, settingsMeta }]);
   assert.equal(created.avatarUrl, null);
   assert.equal(created.lastResources, null);
   assert.deepEqual([connections, commands], [0, 0]);
@@ -129,10 +135,10 @@ test("role list and detail restore profiles and 23 resources locally after resta
   });
   const restored = await detail(second);
   assert.deepEqual(restored, { ...afterAction, lastResources: latest });
-  assert.deepEqual(await list(second), [restored]);
+  assert.deepEqual(await list(second), [{ ...restored, settingsMeta }]);
   t.mock.timers.tick(2000);
   assert.deepEqual((await detail(second)).lastResources, latest);
-  assert.deepEqual(await list(second), [restored]);
+  assert.deepEqual(await list(second), [{ ...restored, settingsMeta }]);
   assert.deepEqual([connections, commands], [3, 3]);
   data = { role: { diamond: 12, gold: 0, items: {} } };
   const refreshed = ResourcesSchema.parse(

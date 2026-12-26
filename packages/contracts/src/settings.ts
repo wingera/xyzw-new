@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { UpdateTaskScheduleRequestSchema } from "./workbench.js";
+import { RoleSettingsMetaSchema, UpdateTaskScheduleRequestSchema } from "./workbench.js";
 
 // Stable wire keys shared with the role settings editor.
 export const RoleSettingValuesSchema = z.strictObject({
@@ -226,13 +226,10 @@ export type RoleTaskTemplate = z.infer<typeof RoleTaskTemplateSchema>;
 export type CreateTaskTemplate = z.infer<typeof CreateTaskTemplateSchema>;
 export type UpdateTaskTemplate = z.infer<typeof UpdateTaskTemplateSchema>;
 
-export const RoleSettingsSchema = z.strictObject({
+export const RoleSettingsSchema = RoleSettingsMetaSchema.extend({
   values: RoleSettingValuesSchema,
-  pausedUntil: z.iso.datetime().nullable(),
-  reconnectAfter: z.iso.datetime().nullable(),
-  groupLabel: z.string().trim().min(1).max(48).nullable(),
-  updatedAt: z.iso.datetime(),
 });
+export type RoleSettings = z.infer<typeof RoleSettingsSchema>;
 const patch = {
   values: changes.optional(),
   pausedUntil: z.iso.datetime({ offset: true }).nullable().optional(),

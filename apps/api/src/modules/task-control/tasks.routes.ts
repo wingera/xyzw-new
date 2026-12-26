@@ -263,13 +263,11 @@ export function taskRoutes(
         .get();
       if (!run) throw missing();
       const where = and(eq(logs.runId, runId), dayFilter(logs.createdAt, date));
+      const total = db.select({ n: count() }).from(logs).where(where).get()!.n;
       const pagination =
         page || pageSize || date
-          ? logPage(
-              req.query,
-              db.select({ n: count() }).from(logs).where(where).get()!.n,
-            )
-          : undefined;
+          ? logPage(req.query, total)
+          : total > 100 ? logPage(req.query, total, 100) : undefined;
       const query = db
         .select({
           id: logs.id,
@@ -281,12 +279,10 @@ export function taskRoutes(
         .from(logs)
         .where(where)
         .orderBy(logs.position, logs.id);
-      const items = pagination
-        ? query
-            .limit(pagination.pageSize)
-            .offset((pagination.page - 1) * pagination.pageSize)
-            .all()
-        : query.all();
+      const items = query
+        .limit(pagination?.pageSize ?? 100)
+        .offset(pagination ? (pagination.page - 1) * pagination.pageSize : 0)
+        .all();
       return success(req, {
         items,
         ...(pagination && {

@@ -587,6 +587,19 @@ test("C2 a run crossing Shanghai midnight has separately dated lines and local p
       ["步骤 " + i],
     );
   }
+  db.insert(logs).values(Array.from({ length: 99 }, (_, i) => ({
+    id: randomUUID(), runId, position: i + 2, level: "info" as const,
+    message: "步骤 " + (i + 2), createdAt: startedAt,
+  }))).run();
+  const path = "/tasks/runs/" + runId + "/logs";
+  const first = c.TaskLogListSchema.parse(await a.call(path, 200, undefined, "GET"));
+  assert.equal(first.items.length, 100);
+  assert.deepEqual(first.pagination, { page: 1, pageSize: 100, total: 101, hasMore: true });
+  const last = c.TaskLogListSchema.parse(
+    await a.call(path + "?page=2&pageSize=100", 200, undefined, "GET"),
+  );
+  assert.deepEqual(last.items.map((x) => x.message), ["步骤 100"]);
+  assert.equal(last.pagination?.hasMore, false);
   assert.deepEqual(calls, []);
 });
 test("C2 typed coin never falls back to salt ingots, or to an item name with a contradictory ID", async (t) => {

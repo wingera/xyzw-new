@@ -63,17 +63,12 @@ test("0023 upgrade preserves existing settings and permanently reserves interrup
         createdAt,
       })
       .run();
-    db.insert(roles)
-      .values({
-        id: roleId,
-        userId,
-        gameRoleId: "542",
-        name: "Fixture",
-        server: "1服",
-        encrypted: "fixture",
-        createdAt,
-      })
-      .run();
+    // Seed the historical schema before opening it with the current ORM.
+    old
+      .prepare(
+        "INSERT INTO roles(id,user_id,game_role_id,name,server,encrypted,created_at) VALUES(?,?,?,?,?,?,?)",
+      )
+      .run(roleId, userId, "542", "Fixture", "1服", "fixture", createdAt);
     db.insert(automationApprovals)
       .values({
         roleId,

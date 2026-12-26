@@ -17,7 +17,6 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { z } from "zod";
 import { openDatabase } from "./client.js";
 import { users } from "./schema/auth.js";
-import { roles } from "./schema/roles.js";
 import { resourceBatches } from "./schema/game.js";
 import {
   readArenaRecords,
@@ -76,16 +75,12 @@ test("0026 to 0027 preserves existing arena batches, preferences and records acr
         createdAt,
       })
       .run();
-    db.insert(roles)
-      .values({
-        id: roleId,
-        userId,
-        name: "甲",
-        server: "1",
-        encrypted: "fixture",
-        createdAt,
-      })
-      .run();
+    // Only columns present at 0026. The current ORM also writes later defaults.
+    client
+      .prepare(
+        "INSERT INTO roles(id,user_id,name,server,encrypted,created_at) VALUES(?,?,?,?,?,?)",
+      )
+      .run(roleId, userId, "甲", "1", "fixture", createdAt);
     db.insert(resourceBatches)
       .values({
         roleId,

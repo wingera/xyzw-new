@@ -47,6 +47,18 @@ function error502(message = "Bad Gateway"): Response {
   );
 }
 
+function listItem(role: RoleSummary) {
+  return {
+    ...role,
+    settingsMeta: {
+      updatedAt: role.createdAt,
+      groupLabel: null,
+      pausedUntil: null,
+      reconnectAfter: null,
+    },
+  };
+}
+
 const proxyRole: RoleSummary = {
   id: PROXY_ROLE_ID,
   name: "S1-代理角色",
@@ -82,6 +94,33 @@ const directBin: BinFileSummary = {
   source: "wechat_direct_scan",
   identityStatus: "matched",
 };
+
+test("one role list request carries versions, groups and pauses for 150 roles", async (t) => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const paths: string[] = [];
+  const items = Array.from({ length: 150 }, (_, i) => {
+    const row = listItem({ ...proxyRole, id: crypto.randomUUID() });
+    return {
+      ...row,
+      settingsMeta: {
+        ...row.settingsMeta,
+        groupLabel: "group-" + i,
+        pausedUntil: i === 149 ? "2030-01-01T00:00:00.000Z" : null,
+      },
+    };
+  });
+  globalThis.fetch = async (input) => {
+    paths.push(String(input));
+    return jsonResponse({ ok: true, data: { items } });
+  };
+  const list = await fetchRolesList();
+  assert.equal(list.items.length, 150);
+  assert.deepEqual(list.items[149]?.settingsMeta, items[149]?.settingsMeta);
+  assert.deepEqual(paths, ["/api/v1/roles"]);
+  globalThis.fetch = async () => jsonResponse({ ok: true, data: { items: [proxyRole] } });
+  await assert.rejects(fetchRolesList());
+});
 
 async function flushAsync() {
   for (let i = 0; i < 12; i += 1) {
@@ -144,7 +183,7 @@ for (const failureMode of ["roles_502", "bins_502", "both_502"] as const) {
       if (url === "/api/v1/roles") {
         rolesCalls += 1;
         if (failRoles) return error502("角色网关 502");
-        return jsonResponse({ ok: true, data: { items: [proxyRole] } });
+        return jsonResponse({ ok: true, data: { items: [listItem(proxyRole)] } });
       }
       if (url === "/api/v1/bins") {
         binsCalls += 1;
@@ -292,7 +331,7 @@ test("P2-01 + P2-02 end-to-end: direct linked import recovers cleanly after 502 
       return jsonResponse({ ok: true, data: importResult });
     }
     if (url === "/api/v1/roles") {
-      return jsonResponse({ ok: true, data: { items: [directRole] } });
+      return jsonResponse({ ok: true, data: { items: [listItem(directRole)] } });
     }
     if (url === "/api/v1/bins") {
       if (failBins) return error502("BIN 502");
@@ -435,7 +474,7 @@ test("P2-01 end-to-end same-server proxy selection ID collision vs non-collision
       if (url === "/api/v1/roles") {
         return jsonResponse({
           ok: true,
-          data: { items: [alphaRole, betaRole] },
+          data: { items: [alphaRole, betaRole].map(listItem) },
         });
       }
       if (url === "/api/v1/bins") {

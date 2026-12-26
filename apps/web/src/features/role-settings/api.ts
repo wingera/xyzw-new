@@ -28,6 +28,7 @@ import {
   type DailyExtras,
   type DailyExtrasPreview,
   type RoleSettingValues,
+  type RoleSettings,
   type TorchPreview,
   type UpdateAutomationApproval,
   type UpdateRoleSettingsRequest,
@@ -57,13 +58,7 @@ export function parseSettingsConflicts(error: unknown): SettingsConflictItem[] {
   return parsed;
 }
 
-export interface RoleSettingsResponse {
-  values: RoleSettingValues;
-  pausedUntil: string | null;
-  reconnectAfter: string | null;
-  groupLabel: string | null;
-  updatedAt: string;
-}
+export type RoleSettingsResponse = RoleSettings;
 
 export interface BatchRoleSettingsItem extends RoleSettingsResponse {
   roleId: string;
@@ -124,6 +119,10 @@ export function useUpdateRoleSettingsMutation() {
     onSuccess: (data, variables) => {
       queryClient.setQueryData(queryKeys.roleSettings(variables.roleId), data);
     },
+    onSettled: (_, error) => {
+      if (!error || parseSettingsConflicts(error).length)
+        return queryClient.invalidateQueries({ queryKey: queryKeys.roles, exact: true });
+    },
   });
 }
 
@@ -154,6 +153,10 @@ export function useBatchUpdateRoleSettingsMutation() {
         const { roleId, ...record } = item;
         queryClient.setQueryData(queryKeys.roleSettings(roleId), record);
       }
+    },
+    onSettled: (_, error) => {
+      if (!error || parseSettingsConflicts(error).length)
+        return queryClient.invalidateQueries({ queryKey: queryKeys.roles, exact: true });
     },
   });
 }

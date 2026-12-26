@@ -4,6 +4,7 @@ import {
   BinImportPreviewSchema,
   BinImportRequestSchema,
   BinListSchema,
+  RoleListSchema,
   RoleOrderSchema,
   RoleTrashSchema,
   type BatchImportRolesRequest,
@@ -28,11 +29,10 @@ export type RoleOrderResponse = z.infer<typeof RoleOrderSchema>;
 export type RoleTrashItem = z.infer<typeof RoleTrashSchema>["items"][number];
 export type BinImportPreviewResponse = z.infer<typeof BinImportPreviewSchema>;
 
-export function fetchRolesList(signal?: AbortSignal) {
-  return apiFetch<{ items: RoleSummary[] }>("/api/v1/roles", {
-    signal,
-    cache: "no-store",
-  });
+export async function fetchRolesList(signal?: AbortSignal) {
+  return RoleListSchema.parse(
+    await apiFetch<unknown>("/api/v1/roles", { signal, cache: "no-store" })
+  );
 }
 
 export async function fetchBinFilesList(signal?: AbortSignal) {
