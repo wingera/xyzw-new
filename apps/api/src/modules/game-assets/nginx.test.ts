@@ -78,12 +78,17 @@ test("real Nginx only serves released image bytes, strips credentials, caches su
   );
   const config = template
     .replaceAll("/srv/xyzw/data/game-assets", root)
-    .replaceAll("/srv/xyzw/apps/web/dist", join(tmp, "site"))
+    .replaceAll("/srv/xyzw/web/current", join(tmp, "site"))
     .replaceAll("127.0.0.1:3001", address.host);
   assert.match(config, /proxy_pass_request_headers off;/);
   assert.match(config, /disable_symlinks on;/);
   mkdirSync(join(tmp, "logs"));
   mkdirSync(join(tmp, "site"));
+  mkdirSync(join(tmp, "site/assets"));
+  mkdirSync(join(tmp, "site/game"));
+  writeFileSync(join(tmp, "site/assets/index-aB12_3-x.js"), "test");
+  writeFileSync(join(tmp, "site/assets/entry.js"), "test");
+  writeFileSync(join(tmp, "site/game/sample.wasm"), Buffer.alloc(8192, 1));
   writeFileSync(join(tmp, "site/index.html"), "workbench");
   const path = join(tmp, "nginx.conf");
   const args = ["-p", tmp, "-c", path];
@@ -91,7 +96,7 @@ test("real Nginx only serves released image bytes, strips credentials, caches su
     path,
     `pid nginx.pid; error_log logs/error.log warn;
     events { worker_connections 64; }
-    http { access_log off; server { listen 127.0.0.1:${listener.port}; ${config} } }`,
+    http { types { application/wasm wasm; } access_log off; server { listen 127.0.0.1:${listener.port}; ${config} } }`,
   );
   execFileSync("nginx", ["-t", ...args], { stdio: "pipe" });
   const child = spawn(
@@ -123,6 +128,35 @@ test("real Nginx only serves released image bytes, strips credentials, caches su
   const image = sample.a.bundles[0]!.files[0]!;
   const object = gameAssetObjectPath(image);
   const load = (path: string) => fetch(base + path);
+  const html = await load("/workspace/tokens");
+  assert.equal(await html.text(), "workbench");
+  assert.equal(html.headers.get("cache-control"), "no-store");
+  assert.match(html.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  const hashed = await load("/assets/index-aB12_3-x.js");
+  assert.equal(hashed.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(hashed.headers.get("x-frame-options"), "DENY");
+  for (const name of ["entry.js", "missing-aB12_3-x.js"]) {
+    const file = await load("/assets/" + name);
+    assert.equal(file.status, name === "entry.js" ? 200 : 404);
+    assert.doesNotMatch(file.headers.get("cache-control") ?? "", /immutable/);
+  }
+  const wasm = await load("/game/sample.wasm");
+  assert.equal(wasm.headers.get("cache-control"), "no-store");
+  assert.equal(wasm.headers.get("content-encoding"), "gzip");
+  assert.match(wasm.headers.get("vary") ?? "", /accept-encoding/i);
+  assert.equal(wasm.headers.get("x-frame-options"), "SAMEORIGIN");
+  assert.deepEqual(Buffer.from(await wasm.arrayBuffer()), Buffer.alloc(8192, 1));
+  for (const path of ["/healthz", "/api/v1/system/health"]) {
+    const probe = await load(path);
+    assert.equal(probe.headers.get("cache-control"), "no-store");
+    assert.equal(probe.headers.get("x-frame-options"), "DENY");
+    assert.equal(probe.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(probe.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(probe.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+    const csp = probe.headers.get("content-security-policy") ?? "";
+    assert.equal(csp.match(/default-src/g)?.length, 1);
+    assert.match(csp, /object-src 'none'/);
+  }
   const reject = async (path: string) => {
     const response = await load(path);
     assert.equal(response.status, 404, path);

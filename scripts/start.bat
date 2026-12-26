@@ -131,7 +131,7 @@ if errorlevel 1 (
 REM 3. 初始化 apps\api\.env
 if not exist "%ROOT_DIR%\apps\api\.env" (
   echo [3/4] 首次运行，正在创建 apps\api\.env 并生成独立随机密钥...
-  node -e "const fs=require('node:fs'),c=require('node:crypto');const r=()=>c.randomBytes(32).toString('hex');let t=fs.readFileSync('apps/api/.env.example','utf8');t=t.replace(/^JWT_ACCESS_SECRET=.*$/m,'JWT_ACCESS_SECRET='+r()).replace(/^JWT_REFRESH_SECRET=.*$/m,'JWT_REFRESH_SECRET='+r()).replace(/^CSRF_SECRET=.*$/m,'CSRF_SECRET='+r()).replace(/^TOKEN_ENCRYPTION_KEY=.*$/m,'TOKEN_ENCRYPTION_KEY='+r());if(!/^STUDY_ANSWERS_PATH=/m.test(t))t+='\nSTUDY_ANSWERS_PATH=./data/answer.json\n';fs.writeFileSync('apps/api/.env',t,'utf8');"
+  node scripts/initEnv.ts
   if errorlevel 1 (
     echo [错误] 生成 apps\api\.env 失败。
     pause

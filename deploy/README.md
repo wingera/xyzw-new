@@ -12,10 +12,43 @@
 
 本期使用 Node.js 24、npm 11 和 Nginx。Docker 为后续可选方案，本期不交付 Dockerfile、Compose 或镜像，不依赖 Docker 运行。若日后容器化，保持 SQLite 持久卷和单实例调度，密钥由部署环境注入。
 
-1. 在项目根目录执行 `npm ci`、`npm run build` 和 `npm run test`。部署时保留工作区依赖、各包 dist 和 `apps/api/src/db/migrations`，API 启动会应用迁移。迁移前备份 SQLite。
+1. 在独立构建目录执行 `npm ci`、`npm run build` 和 `npm run test`。部署时保留工作区依赖、各包 dist 和 `apps/api/src/db/migrations`，API 启动会应用迁移。迁移前备份 SQLite。
 2. 由进程管理器注入生产环境变量。设置 `NODE_ENV=production`、`HOST=127.0.0.1`、`PORT=3001`、持久化 DB_PATH、HTTPS 白名单 CORS_ORIGINS 和独立密钥。密钥、数据库和日志均放在 Web 根目录之外。通过 `npm -w @xyzw/api start` 启动一个 API 实例。
 3. 在已有证书的 HTTPS server 块内 include [nginx/xyzw.conf](nginx/xyzw.conf)，按实际安装目录调整 root。配置 HTTP 到 HTTPS 跳转。测试 `nginx -t` 后重载。20 MiB 请求上限包含 multipart 开销，后端对 BIN 文件另限 16 MiB。
 4. 探测 `GET /healthz` 应得到 200 和 data.status。使用已登录浏览器确认 /ws 返回 101、心跳持续，验证穿过代理的 BIN 上传和 SPA 深链接。游戏 WSS 的 ready 表示配置就绪。邮件重置依赖 SMTP_URL 和 SMTP_FROM，需用授权的测试邮箱验收投递。不要记录查询串、Cookie 或请求体。
+
+## 从工作区静态目录迁移
+
+站点模板的 Web 根目录改为 `/srv/xyzw/web/current`。首次采用前先将一份经过验证的完整构建放进独立发布目录，确认 Nginx 账号可读取，再切换站点根目录。不要把 `current` 指向开发工作区。启动脚本仍负责本地构建和启动，重新构建不会自动切换站点。
+
+本次升级先发布 API，确认 `0031_task_logs_created` 已完成，随后切换工作台。索引建立期间应预留写入维护窗口。新版列表依赖 `GET /api/v1/roles` 返回的 `settingsMeta`，管理页通过 `POST /api/v1/admin/users/search` 按游标加载账号。运行日志不传分页参数时最多返回 100 条，按响应的 `pagination.hasMore` 继续读取。旧版客户端依然可以调用原有的管理员 GET 接口。
+
+下面是 Linux 和 macOS 上的静态发布示例。在受控发布账号下运行，确保目标目录仅允许发布账号写入。先检查构建内容，避免把任何私有文件放进站点目录。
+
+```sh
+set -eu
+site=/srv/xyzw/web
+version=$(git rev-parse --verify HEAD)
+release="$site/releases/$version"
+mkdir -p "$site/releases"
+mkdir "$release"
+cp -R apps/web/dist/. "$release/"
+test -s "$release/index.html"
+test -s "$release/game/index.html"
+test -d "$release/assets"
+node --input-type=module - "$site" "$release" <<'NODE'
+import { renameSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+const [site, release] = process.argv.slice(2);
+const pending = join(site, ".next-" + process.pid);
+symlinkSync(release, pending, "dir");
+renameSync(pending, join(site, "current"));
+NODE
+```
+
+保留旧版本。需要回退时把 `release` 指到原版本，核对入口和资源，再重复最后的链接切换步骤。切换期间保留上一版页面仍需加载的哈希文件，或安排工作台刷新。回退 API 前先回退工作台，避免新页面调用旧契约。
+
+模板只给带内容哈希的工作台 JS 和 CSS 设置长期缓存，SPA 入口与 H5 启动文件继续禁止存储。确保 Nginx 加载的 MIME 表包含 `application/wasm`，并核对 WASM 的 gzip 和 `Vary: Accept-Encoding`。代理保留 API 自己的 CSP，尤其是战报 SVG 的沙箱。若站点外还有代理，核对每层返回的安全头，避免重复添加。代理链上的来源地址和限流配置应按实际拓扑核实。
 
 ## H5 同源内嵌
 
@@ -28,7 +61,7 @@
 仓库中的 `deploy/h5-client/` 存放客户端发布文件。开发服务和生产构建共用 `deploy/h5Dev.ts`、`deploy/h5Dev.html` 生成的工作台入口。无需下载目录、外部挂载或 `h5-client.path`。请勿另放 `apps/web/public/game/`，也不要把账号、BIN 或个人配置放入客户端目录。
 
 - 开发时从项目根目录运行 `npm run dev:web`，使用 localhost 或 127.0.0.1 访问工作台。
-- 执行 `npm run build` 后，完整部署 `apps/web/dist/`，包括自动生成的 `game/`。Nginx 的 `/game/` 必须保留缺失文件返回 404 的规则。直接打开游戏入口不会自动获得角色授权。
+- 将 `apps/web/dist/` 的完整内容复制到同一发布版本，包括自动生成的 `game/`。Nginx 的 `/game/` 必须保留缺失文件返回 404 的规则。直接打开游戏入口不会自动获得角色授权。
 - 发布前运行 `npm run release:check`。Git 和源码 ZIP 应包含客户端、入口模板和 `deploy/h5Assets.json`。清单逐项记录 SHA-256，构建及发布会校验内容。更新客户端时请审核其来源、分发许可和每个文件，再同步修改清单、布局与测试。切勿直接导入整个下载目录。
 - H5 仍依赖游戏服务及其在线资源。随附 Nginx 示例仅对 `/game/` 放行客户端所用的资源域名、游戏连接和动态脚本执行。客户端与工作台同源，远程脚本必须可信。仅在确认有权分发并信任该版本及其资源来源时公开和部署。
 

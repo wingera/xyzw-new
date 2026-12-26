@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { TOTP } from "otpauth";
 import * as c from "@xyzw/contracts";
-import { account, env, fixture } from "../../test/client.js";
+import { account, env, fixture, key } from "../../test/client.js";
 import { openDatabase } from "../../db/client.js";
 import { users } from "../../db/schema/auth.js";
 
@@ -47,6 +47,7 @@ test("h5 debug capture endpoints require admin with MFA, redact secrets, persist
     totpCode: new TOTP({ secret }).generate(),
   });
 
+  const marker = key();
   const samplePayload = {
     roleId: "role-123",
     entries: [
@@ -63,7 +64,7 @@ test("h5 debug capture endpoints require admin with MFA, redact secrets, persist
         structure: { club: { siege: "object", accessToken: "string" } },
         body: {
           club: { legionId: 1001 },
-          accessToken: "super-secret-value",
+          accessToken: marker,
           nested: { openId: "wx_secret_id", safeField: 42 },
         },
       },
@@ -106,7 +107,7 @@ test("h5 debug capture endpoints require admin with MFA, redact secrets, persist
   const rawFile = readFileSync(jsonlPath, "utf8");
   assert.ok(rawFile.includes("Club_GetInfoResp"));
   assert.ok(!rawFile.includes("SECRET_TOKEN"));
-  assert.ok(!rawFile.includes("super-secret-value"));
+  assert.ok(!rawFile.includes(marker));
   assert.ok(!rawFile.includes("wx_secret_id"));
 
   // Admin can clear captures and remove file

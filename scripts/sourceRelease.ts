@@ -27,6 +27,10 @@ function records(args: string[]) {
 // Only publish project sources and known static asset locations. A forced
 // git add must not bypass this check, even when .gitignore changes.
 const approved = [
+  /^\.github\/(?:dependabot\.yml|labeler\.yml|pull_request_template\.md)$/,
+  /^\.github\/ISSUE_TEMPLATE\/(?:bug_report|config|feature_request|question)\.yml$/,
+  /^\.github\/workflows\/(?:ci|pr-triage)\.yml$/,
+  /^scripts\/start\.(?:sh|bat)$/,
   /^(?:\.gitattributes|\.editorconfig|\.gitignore|\.node-version|package(?:-lock)?\.json|tsconfig\.base\.json|README\.md|LICENSE)$/,
   /^apps\/api\/\.env\.example$/,
   /^(?:apps\/(?:api|web)|packages\/(?:shared|contracts|protocol))\/(?:package\.json|tsconfig\.json|(?:vite|drizzle)\.config\.ts|src\/.+\.tsx?)$/,

@@ -98,26 +98,9 @@ fi
 
 # 3. 初始化 apps/api/.env（若不存在则复制示例并自动生成高熵随机密钥，不打印密钥明文）
 ENV_FILE="$ROOT_DIR/apps/api/.env"
-ENV_EXAMPLE="$ROOT_DIR/apps/api/.env.example"
 if [ ! -f "$ENV_FILE" ]; then
   echo "[3/4] 首次运行，正在创建 apps/api/.env 并生成独立随机密钥..."
-  node -e '
-    const fs = require("node:fs");
-    const crypto = require("node:crypto");
-    const src = process.argv[1];
-    const dst = process.argv[2];
-    const rand = () => crypto.randomBytes(32).toString("hex");
-    let text = fs.readFileSync(src, "utf8");
-    text = text
-      .replace(/^JWT_ACCESS_SECRET=.*$/m, "JWT_ACCESS_SECRET=" + rand())
-      .replace(/^JWT_REFRESH_SECRET=.*$/m, "JWT_REFRESH_SECRET=" + rand())
-      .replace(/^CSRF_SECRET=.*$/m, "CSRF_SECRET=" + rand())
-      .replace(/^TOKEN_ENCRYPTION_KEY=.*$/m, "TOKEN_ENCRYPTION_KEY=" + rand());
-    if (!/^STUDY_ANSWERS_PATH=/m.test(text)) {
-      text += "\nSTUDY_ANSWERS_PATH=./data/answer.json\n";
-    }
-    fs.writeFileSync(dst, text, { encoding: "utf8", mode: 0o600 });
-  ' "$ENV_EXAMPLE" "$ENV_FILE"
+  node scripts/initEnv.ts
   echo "      已生成 apps/api/.env（权限 600，密钥已随机化）"
 else
   echo "[3/4] 已检测到 apps/api/.env，保持现有配置不变"

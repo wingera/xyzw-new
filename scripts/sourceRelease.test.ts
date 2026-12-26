@@ -99,6 +99,51 @@ test("archive contains only the checked commit and never overwrites an existing 
   assert.equal(run("archive").status, 1);
 });
 
+test("only reviewed GitHub metadata and startup scripts are eligible for release", (t) => {
+  const { cwd, put, run, commit } = fixture(t);
+  for (const dir of ["scripts", ".github/workflows", ".github/ISSUE_TEMPLATE"])
+    mkdirSync(join(cwd, dir), { recursive: true });
+  for (const name of [
+    ".github/dependabot.yml", ".github/labeler.yml", ".github/pull_request_template.md",
+    ".github/ISSUE_TEMPLATE/bug_report.yml", ".github/ISSUE_TEMPLATE/config.yml",
+    ".github/ISSUE_TEMPLATE/feature_request.yml", ".github/ISSUE_TEMPLATE/question.yml",
+    ".github/workflows/ci.yml", ".github/workflows/pr-triage.yml",
+    "scripts/start.sh", "scripts/start.bat",
+  ]) put(name, "fixture");
+  commit();
+  assert.equal(run("check").status, 0);
+  assert.equal(run("archive").status, 0);
+  for (const name of [".github/workflows/other.yml", "scripts/start.local.sh"]) {
+    put(name, "fixture");
+    assert.equal(run("check").status, 1);
+    rmSync(join(cwd, name));
+  }
+  put("scripts/start.sh", "CSRF_SECRET=" + "synthetic-value");
+  assert.equal(run("check").status, 1);
+});
+
+test("both launchers initialize independent secrets once without logging values", (t) => {
+  const { cwd, put } = fixture(t);
+  const names = ["JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "CSRF_SECRET", "TOKEN_ENCRYPTION_KEY"];
+  const run = () => spawnSync(process.execPath, [join(import.meta.dirname, "initEnv.ts")], {
+    cwd, encoding: "utf8",
+  });
+  put("apps/api/.env.example", "NODE_ENV=test\n");
+  assert.notEqual(run().status, 0);
+  put("apps/api/.env.example", [...names, names[0]].map((n) => n + "=placeholder").join("\n"));
+  assert.notEqual(run().status, 0);
+  put("apps/api/.env.example", names.map((n) => n + "=placeholder").join("\r\n"));
+  const first = run();
+  assert.equal(first.status, 0);
+  assert.equal(first.stdout + first.stderr, "");
+  const read = () => readFileSync(join(cwd, "apps/api/.env"), "utf8");
+  const before = read();
+  const values = [...before.matchAll(/^[A-Z_]+=([a-f0-9]{64})$/gm)].map((m) => m[1]);
+  assert.equal(new Set(values).size, names.length);
+  assert.notEqual(run().status, 0);
+  assert.ok(before === read());
+});
+
 test("forced additions of ignored files block staged checks and committed archives", (t) => {
   const { git, put, run, commit } = fixture(t);
   put("apps/api/.env", "fixture");
