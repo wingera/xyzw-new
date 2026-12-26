@@ -250,6 +250,20 @@ test("an unstaged H5 upgrade checks both releases but rejects partial or unappro
   assert.equal(run("check").status, 1);
 });
 
+test("bundled h5-scripts manifest and scripts are accepted by release check while arbitrary deploy files are rejected", (t) => {
+  const { run, cwd, put } = fixture(t);
+  const scriptsDir = join(cwd, "deploy/h5-scripts");
+  mkdirSync(scriptsDir, { recursive: true });
+  put("deploy/h5-scripts/manifest.json", "{}");
+  put("deploy/h5-scripts/runtime.js", "/* runtime */");
+  put("deploy/h5-scripts/d1.js", "/* d1 */");
+  assert.equal(run("check").status, 0);
+
+  put("deploy/h5-scripts/evil.js", "/* unexpected */");
+  assert.equal(run("check").status, 1);
+  rmSync(join(cwd, "deploy/h5-scripts/evil.js"));
+});
+
 test("hero portrait PNGs under apps/web/public/team are allowed while non-png or nested paths are rejected", (t) => {
   const { run, cwd, put } = fixture(t);
   mkdirSync(join(cwd, "apps/web/public/team/nested"), { recursive: true });

@@ -542,7 +542,7 @@ export const H5BundleParamsSchema = z.strictObject({
 export const H5BundleSchema = z
   .string()
   .min(1)
-  .max(512 * 1024)
+  .max(4 * 1024 * 1024)
   .describe("当前游戏壳成功取得运行时 context 后可读取的已发布预设脚本");
 export const H5PresetSchema = z.strictObject({
   enabled: z
@@ -1112,6 +1112,7 @@ export const H5FeaturesSchema = z
           id: H5FeatureIdSchema,
           name: z.string().min(1).max(64),
           category: z.string().min(1).max(32),
+          description: z.string().min(1).max(200).optional(),
           published: z.boolean(),
           version: z.string().min(1).max(64).optional(),
           conflictsWith: H5FeatureConflictsSchema.optional(),

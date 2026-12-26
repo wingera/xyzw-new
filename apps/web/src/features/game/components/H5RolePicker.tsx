@@ -37,7 +37,7 @@ export function H5RolePicker({
       title={role ? "启动 H5 · " + role.name : "添加角色"}
       description={
         role
-          ? "逐个核对启动文件，剩余 " + queue.length + " 个角色"
+          ? "勾选要启用的 H5 脚本并启动，剩余 " + queue.length + " 个角色"
           : "从当前账号选择要打开的游戏角色"
       }
     >

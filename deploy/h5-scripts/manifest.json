@@ -1,0 +1,197 @@
+{
+  "d1": {
+    "sha256": "093b4481c24a73372496863cc32b33b28861ef5672fd89890fb18ef6a33d1ffa",
+    "name": "Monster",
+    "category": "日常使用",
+    "version": "1.0.5",
+    "description": "Monster - 游戏功能助手"
+  },
+  "d2": {
+    "sha256": "1a2af67192ac836c4778d47e780e57cf8db2282a69e915f49246e92ebd77fc49",
+    "name": "咸鱼简报迁移",
+    "category": "日常使用",
+    "version": "1.6.1",
+    "description": "在游戏内查看账号资源与消耗简报"
+  },
+  "d3": {
+    "sha256": "016a82b95cc0b5caf5994d881777ca9a5a4ccfaeac6d6d261566bbadfe91bcf3",
+    "name": "宠物蛋自动开启合成",
+    "category": "日常使用",
+    "version": "0.1.4",
+    "description": "在宠物面板中自动开蛋、合成宠物"
+  },
+  "d4": {
+    "sha256": "7429126d23cac81751338c3114c578a264d72c726df9c48fcef471f049b8405b",
+    "name": "战斗布局贴边",
+    "category": "日常使用",
+    "version": "1.0.2",
+    "description": "战斗信息贴顶，按钮贴底，玩具宠物贴近按钮"
+  },
+  "d5": {
+    "sha256": "086cc90dc7a874481c8a0588aa53f3828b36dcdd85edfa4d2d8608456e41c243",
+    "name": "战斗数值显示",
+    "category": "日常使用",
+    "version": "1.0.5",
+    "description": "显示武将当前血量、护盾、能量与攻击力"
+  },
+  "d6": {
+    "sha256": "76a6bf62c13475fa67bd1336052470c58b65b091bce2323939f42d440b68f170",
+    "name": "推图预测",
+    "category": "日常使用",
+    "version": "1.0.5",
+    "description": "推关预测与实际结果对照，累计实际成功与失败次数，失败重置关卡并自动继续"
+  },
+  "d7": {
+    "sha256": "748f86f68f58579f3c1d120a7690d7b8a1556ebcc8f25ec4bf6aad7dd19d99fb",
+    "name": "模拟战斗",
+    "category": "日常使用",
+    "version": "2.0.13",
+    "description": "在副本中模拟战斗、统计胜率及同步阵容"
+  },
+  "d8": {
+    "sha256": "8a8fddc31b347b92b71c0c998d7aebd8cebd7e602bbe7c7327c344ec82792d12",
+    "name": "洗练加速",
+    "category": "日常使用",
+    "version": "1.1.2",
+    "description": "淬炼 2.6 倍速、跳过红色、快速开孔自动洗练，限速后每秒重试"
+  },
+  "d9": {
+    "sha256": "f263b0ed17bb21eab957124f5e5eb45be5c9bf9068962f97a5908b6fd1d825d9",
+    "name": "淬炼消耗统计",
+    "category": "日常使用",
+    "version": "0.5.8",
+    "description": "白玉历史与可查锁洗彩玉折算（含免费，非实际扣款）"
+  },
+  "d10": {
+    "sha256": "3e564bc25e78c9e7e6873950a959d8c3b3d114c6c8273bf7118d55ca27933aab",
+    "name": "竞技场刷票",
+    "category": "日常使用",
+    "version": "1.0.3",
+    "description": "设置挑战次数，按最低分或随机对手连续刷票"
+  },
+  "d11": {
+    "sha256": "0fad6e5ec1c773d0808bc79133286758f037d4de75668eb55266999089b46b60",
+    "name": "符咒抢购",
+    "category": "日常使用",
+    "version": "1.1.1",
+    "description": "有货即买，午前缺货等12点；买够或补货售罄即停"
+  },
+  "d12": {
+    "sha256": "31651d21ba8e11124ba74cd0a1f7c641fb12a76fc0af70a55d7ebebde5676e81",
+    "name": "自动星级挑战",
+    "category": "日常使用",
+    "version": "1.0.0",
+    "description": "在星级挑战面板设置阵容并自动挑战"
+  },
+  "d13": {
+    "sha256": "7b24ec7d3f4eedd9a9e6dfab988bf2ca4168b723865e3901b0b5447f97c2203b",
+    "name": "长按连点",
+    "category": "日常使用",
+    "version": "1.0.0",
+    "description": "长按游戏画面或鼠标右键连续点击，松开停止"
+  },
+  "f1": {
+    "sha256": "4d55d07a90ce2624af988a7343830ac9590dd6545e2cf027a837acc81afdc246",
+    "name": "十殿加速",
+    "category": "游戏副本",
+    "version": "1.0.3",
+    "description": "仅加速十殿战斗画面；结算按服务器时间等待，不自动挑战"
+  },
+  "f2": {
+    "sha256": "f0db5e62eb216e31cb9b30cadf0bc2da412f1460596fa1fe1739cc3158f5e40e",
+    "name": "盐场大本营查看增强",
+    "category": "游戏副本",
+    "version": "1.0.0",
+    "description": "在盐场大本营保护期内查看详情，保留原有进攻限制"
+  },
+  "f3": {
+    "sha256": "7ca6518aa264e8dab6e97c61cfc2e670932e6b9a21da9298ac6174559222ded7",
+    "name": "盐场提示隐藏",
+    "category": "游戏副本",
+    "version": "1.1.0",
+    "description": "隐藏盐场内的中央文字提示"
+  },
+  "f4": {
+    "sha256": "eb246075834b940a30ae86aec1c13ed2cdb85061d12f39e63e58a85660e1c3b7",
+    "name": "自动蟠桃1.0",
+    "category": "游戏副本",
+    "version": "1.0.0",
+    "description": "在蟠桃面板中自动布阵、上船",
+    "conflictsWith": [
+      "f5"
+    ]
+  },
+  "f5": {
+    "sha256": "ab87126dd4e137c75b8b4b00d9727bb3dcf1ec3119192ed4596c03374700573c",
+    "name": "自动蟠桃2.0",
+    "category": "游戏副本",
+    "version": "2.0.3",
+    "description": "自动布阵上船、最后一格下船、随机挑战敌方并移除地图迷雾",
+    "conflictsWith": [
+      "f4"
+    ]
+  },
+  "e1": {
+    "sha256": "7b2de720cf84d41191ad32dbb3a0dec9eb6d13c037582ea34a64879839fd86d1",
+    "name": "俱乐部增强",
+    "category": "游戏增强",
+    "version": "1.0.1",
+    "description": "在俱乐部成员列表显示常用阵容标签"
+  },
+  "e2": {
+    "sha256": "97ffbea71dd9612f38f18267685a89cd524f9c73b1841fad892f809530546aed",
+    "name": "十殿抽奖增强",
+    "category": "游戏增强",
+    "version": "1.0.1",
+    "description": "一键抽完混沌、星级罗盘并领取可领奖励"
+  },
+  "e3": {
+    "sha256": "3f9a6009f558d0b8808af0a5895e8c292f4c9173b7728afb2cbf0dbfebc75612",
+    "name": "四圣升级增强",
+    "category": "游戏增强",
+    "version": "1.0.0",
+    "description": "一键升级当前四圣武将，支持随时停止"
+  },
+  "e4": {
+    "sha256": "c858a55d139387dcee04808a45929b75a4a59243e0f86adae4830fd60f86ca01",
+    "name": "好友搜索增强",
+    "category": "游戏增强",
+    "version": "1.0.0",
+    "description": "点击好友搜索结果头像查看角色资料"
+  },
+  "e5": {
+    "sha256": "ebd6ab4ac01642db8e8b399177834f4b4603a396bd96f9e5059908803a7967a3",
+    "name": "总览词条增强",
+    "category": "游戏增强",
+    "version": "1.0.0",
+    "description": "在阵容详情中同时显示红色和橙色词条"
+  },
+  "e6": {
+    "sha256": "60239b15012e0bb67091fadf8a4b051ffc6ac620590a96871f6b9ab81102977e",
+    "name": "敌人信息增强",
+    "category": "游戏增强",
+    "version": "1.0.1",
+    "description": "显示对手角色 ID、区服与复制 ID 按钮"
+  },
+  "e7": {
+    "sha256": "e60473c1b9548768768d9373c8658b8eabf2db2620f466e2d8884b3e7ac87ef6",
+    "name": "灯神扫荡增强",
+    "category": "游戏增强",
+    "version": "1.0.0",
+    "description": "选择扫荡券数量，批量扫荡最高已通关层"
+  },
+  "e8": {
+    "sha256": "f998a19c643778385c6340414704d5e7e6bffe3692a07795685bc73d522678f7",
+    "name": "科技增强",
+    "category": "游戏增强",
+    "version": "1.0.0",
+    "description": "一键升满当前职业、当前基础或高级科技页，资源不足时停止"
+  },
+  "e9": {
+    "sha256": "19e3b9536d7e7473dca85619bfd9fd5d8c5b8fffa714e5c58036b1c377894682",
+    "name": "竞技场增强",
+    "category": "游戏增强",
+    "version": "1.0.0",
+    "description": "监听挑战对手，显示 10 次切磋的参考胜率"
+  }
+}

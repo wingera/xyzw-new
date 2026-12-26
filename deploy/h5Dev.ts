@@ -104,11 +104,142 @@ function clientFiles(directory: string) {
   return { layout, files };
 }
 
+const featureRuntimePath = fileURLToPath(
+  new URL("./h5-scripts/runtime.js", import.meta.url),
+);
+
+function installMonsterH5Helpers() {
+  const win = window as Window & {
+    __MONSTER_H5_TOOLBAR_SETTINGS__?: Record<string, unknown>;
+    __MONSTER_H5_LONG_PRESS_CONTROL__?: { setEnabled: (enabled: boolean) => void };
+    __MONSTER_SETUP_LONG_PRESS_AUTO_CLICK__?: (enabled?: boolean) => void;
+    __MONSTER_H5_LONG_PRESS_AUTO_CLICK__?: boolean;
+  };
+  win.__MONSTER_H5_TOOLBAR_SETTINGS__ ??= {
+    fps: 60,
+    hideChat: false,
+    hideDuelHeader: false,
+    longPress: true,
+    audio: true,
+  };
+  if (typeof win.__MONSTER_SETUP_LONG_PRESS_AUTO_CLICK__ === "function") return;
+  win.__MONSTER_SETUP_LONG_PRESS_AUTO_CLICK__ = (initial?: boolean) => {
+    if (win.__MONSTER_H5_LONG_PRESS_CONTROL__) {
+      if (typeof initial === "boolean") {
+        win.__MONSTER_H5_LONG_PRESS_CONTROL__.setEnabled(initial);
+      }
+      return;
+    }
+    win.__MONSTER_H5_LONG_PRESS_AUTO_CLICK__ = true;
+    let enabled = initial !== false;
+    let holdTimer: number | null = null;
+    let repeatTimer: number | null = null;
+    let activePoint: { clientX: number; clientY: number } | null = null;
+    let activeMode: "touch" | "mouse" | null = null;
+
+    const stopRepeat = () => {
+      if (holdTimer !== null) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      if (repeatTimer !== null) {
+        clearInterval(repeatTimer);
+        repeatTimer = null;
+      }
+      activePoint = null;
+      activeMode = null;
+    };
+
+    const pulse = () => {
+      const canvas = document.getElementById("GameCanvas");
+      if (!enabled || !canvas || !activePoint) {
+        stopRepeat();
+        return;
+      }
+      const { clientX, clientY } = activePoint;
+      const common = {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+        screenX: clientX,
+        screenY: clientY,
+        view: window,
+      };
+      if (activeMode === "touch" && typeof Touch === "function" && typeof TouchEvent === "function") {
+        const touch = new Touch({
+          identifier: 99,
+          target: canvas,
+          clientX,
+          clientY,
+          pageX: clientX,
+          pageY: clientY,
+          screenX: clientX,
+          screenY: clientY,
+          radiusX: 1,
+          radiusY: 1,
+          rotationAngle: 0,
+          force: 1,
+        });
+        canvas.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, cancelable: true, touches: [touch], targetTouches: [touch], changedTouches: [touch] }));
+        canvas.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [touch] }));
+        return;
+      }
+      canvas.dispatchEvent(new MouseEvent("mousedown", { ...common, button: 0, buttons: 1 }));
+      canvas.dispatchEvent(new MouseEvent("mouseup", { ...common, button: 0, buttons: 0 }));
+      canvas.dispatchEvent(new MouseEvent("click", { ...common, button: 0, buttons: 0 }));
+    };
+
+    const beginHold = (mode: "touch" | "mouse", point: { clientX: number; clientY: number }) => {
+      if (!enabled) return;
+      stopRepeat();
+      activeMode = mode;
+      activePoint = point;
+      holdTimer = window.setTimeout(() => {
+        holdTimer = null;
+        if (!enabled || !activePoint) return;
+        pulse();
+        repeatTimer = window.setInterval(pulse, 65);
+      }, 380);
+    };
+
+    document.addEventListener("pointerdown", (e) => {
+      if (!enabled || !e.isTrusted) return;
+      if ((e.target as HTMLElement | null)?.id !== "GameCanvas") return;
+      if (e.pointerType === "mouse" && e.button !== 2) return;
+      beginHold(e.pointerType === "touch" ? "touch" : "mouse", { clientX: e.clientX, clientY: e.clientY });
+    }, { capture: true, passive: true });
+    document.addEventListener("pointermove", (e) => {
+      if (activePoint && (e.target as HTMLElement | null)?.id === "GameCanvas") {
+        activePoint = { clientX: e.clientX, clientY: e.clientY };
+      }
+    }, { capture: true, passive: true });
+    for (const ev of ["pointerup", "pointercancel", "blur"] as const) {
+      window.addEventListener(ev, stopRepeat, { capture: true, passive: true });
+    }
+    document.addEventListener("contextmenu", (e) => {
+      if (enabled && (e.target as HTMLElement | null)?.id === "GameCanvas") {
+        e.preventDefault();
+      }
+    }, { capture: true });
+
+    win.__MONSTER_H5_LONG_PRESS_CONTROL__ = {
+      setEnabled(next: boolean) {
+        enabled = Boolean(next);
+        if (!enabled) stopRepeat();
+      },
+    };
+  };
+}
+
 function shell(layout: (typeof layouts)[number], clientBuild?: string) {
   let html = readFileSync(new URL("./h5Dev.html", import.meta.url), "utf8");
   for (const key of ["platform", "style", "settings", "defines", "main", "engine"] as const)
     html = html.replaceAll("{{" + key + "}}", layout[key]);
   const bridgeArgs = [layout.login, clientBuild ?? null].map((value) => JSON.stringify(value));
+  const monsterRuntime = existsSync(featureRuntimePath)
+    ? readFileSync(featureRuntimePath, "utf8")
+    : "";
   return new Map([
     ["index.html", html],
     ["bridge.js", "(" + bridge.toString() + ")(" + bridgeArgs.join(",") + ");(" + installH5Gestures.toString() + ")()"],
@@ -123,6 +254,10 @@ function shell(layout: (typeof layouts)[number], clientBuild?: string) {
         ")",
     ],
     ["basis-worker.js", "(" + basisWorkerMain.toString() + ")()"],
+    [
+      "feature-runtime.js",
+      monsterRuntime + ";(" + installMonsterH5Helpers.toString() + ")();",
+    ],
   ]);
 }
 
@@ -211,6 +346,7 @@ export function mountH5(directory: string): Connect.NextHandleFunction {
         name === "bridge.js" ||
         name === "preview.js" ||
         name === "basis-worker.js" ||
+        name === "feature-runtime.js" ||
         file
       ) {
         res.setHeader(
@@ -531,15 +667,46 @@ function bridge(login: string, clientBuild: string | null = null) {
       // Reporting is best-effort.
     }
   }
-  function loadLogin() {
+  function syncVisibleViewportVars() {
+    try {
+      const rootStyle = document.documentElement?.style;
+      if (!rootStyle) return;
+      const vv = window.visualViewport;
+      const top = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+      const left = vv ? Math.max(0, Math.round(vv.offsetLeft)) : 0;
+      const width = Math.max(1, Math.round(vv?.width ?? window.innerWidth ?? 375));
+      const height = Math.max(1, Math.round(vv?.height ?? window.innerHeight ?? 667));
+      rootStyle.setProperty("--h5-visible-viewport-top", `${top}px`);
+      rootStyle.setProperty("--h5-visible-viewport-left", `${left}px`);
+      rootStyle.setProperty("--h5-visible-viewport-width", `${width}px`);
+      rootStyle.setProperty("--h5-visible-viewport-height", `${height}px`);
+    } catch {
+      // Ignore layout measurement failures during early boot.
+    }
+  }
+  syncVisibleViewportVars();
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("resize", syncVisibleViewportVars, {
+      passive: true,
+      signal: lifetime?.signal,
+    });
+    window.visualViewport?.addEventListener?.("resize", syncVisibleViewportVars, {
+      passive: true,
+      signal: lifetime?.signal,
+    });
+  }
+  function loadScript(src: string, errorMessage: string) {
     return new Promise<void>((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = login;
+      script.src = src;
       script.charset = "utf-8";
       script.onload = () => resolve();
-      script.onerror = () => reject(new Error("H5 client failed to load"));
+      script.onerror = () => reject(new Error(errorMessage));
       (document.head ?? document.documentElement).appendChild(script);
     });
+  }
+  function loadLogin() {
+    return loadScript(login, "H5 client failed to load");
   }
   function unavailable() {
     finish(false);
@@ -831,6 +998,13 @@ function bridge(login: string, clientBuild: string | null = null) {
       }
       report("features");
       reportFeatures("loading", availableScripts, loadedScripts, failedScripts);
+      try {
+        if (!(client as { __MONSTER_H5_BUILTINS__?: unknown }).__MONSTER_H5_BUILTINS__) {
+          await loadScript("feature-runtime.js", "H5 feature runtime failed to load");
+        }
+      } catch {
+        // Individual feature scripts report runtime-error if builtins are unavailable.
+      }
 
       let authTerminatedReason: H5FeatureFailureReason | null = null;
       for (const scriptName of availableScripts) {
@@ -906,7 +1080,7 @@ function bridge(login: string, clientBuild: string | null = null) {
 
           const code = await response.text();
           if (expired()) throw loading.reason;
-          if (!code.trim() || code.length > 512 * 1024) {
+          if (!code.trim() || code.length > 4 * 1024 * 1024) {
             failedScripts.push({ name: scriptName, reason: "invalid-bundle" });
             reportFeatures(
               "loading",

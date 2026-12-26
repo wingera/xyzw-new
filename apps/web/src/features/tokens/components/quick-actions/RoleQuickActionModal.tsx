@@ -32,8 +32,8 @@ const ACTION_META: Record<
 > = {
   h5: {
     title: "H5游戏",
-    subtitle: "内嵌启动",
-    maxWidth: "sm:max-w-[460px]",
+    subtitle: "勾选 H5 脚本后直接启动",
+    maxWidth: "sm:max-w-[560px]",
   },
   lineup: {
     title: "云端阵容",

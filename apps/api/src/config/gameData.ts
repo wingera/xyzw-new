@@ -17,6 +17,7 @@ function read(path: string, limit: number) {
     throw new Error("游戏配置文件大小无效");
   return readFileSync(path);
 }
+const H5_BUNDLE_MAX_BYTES = 4 * 1024 * 1024;
 const featureMetadata = H5FeaturesSchema.shape.items.element;
 const manifest = z.record(
   H5FeatureIdSchema,
@@ -29,6 +30,11 @@ const manifest = z.record(
       clientBuilds: H5FeatureClientBuildsSchema.optional(),
       name: z.string().trim().pipe(featureMetadata.shape.name),
       category: z.string().trim().pipe(featureMetadata.shape.category),
+      description: z
+        .string()
+        .trim()
+        .pipe(featureMetadata.shape.description.unwrap())
+        .optional(),
       version: z
         .string()
         .trim()
@@ -66,6 +72,9 @@ export function gameData(
           id,
           name: typeof entry === "string" ? id : entry.name,
           category: typeof entry === "string" ? id.charAt(0) : entry.category,
+          ...(typeof entry !== "string" && entry.description !== undefined
+            ? { description: entry.description }
+            : {}),
           version: typeof entry === "string" ? undefined : entry.version,
           conflictsWith:
             typeof entry === "string" ? undefined : entry.conflictsWith,
@@ -74,7 +83,7 @@ export function gameData(
           published: true,
         });
         const name = id + ".js";
-        const bytes = read(join(dirname(path), name), 512 * 1024);
+        const bytes = read(join(dirname(path), name), H5_BUNDLE_MAX_BYTES);
         if (createHash("sha256").update(bytes).digest("hex") !== digest)
           throw new Error("Digest mismatch");
         // An approved filename alone does not make an Electron bytecode
