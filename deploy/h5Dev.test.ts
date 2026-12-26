@@ -288,6 +288,27 @@ test("the packaged game and local server use the same complete project assets", 
       const policy = response.headers.get("content-security-policy");
       assert.ok(policy && nginx.includes(policy));
       assert.ok(!nginx.split("location ^~ /game/")[0]?.includes("unsafe-eval"));
+      // Cocos selects an HTML image or an XHR blob based on platform support.
+      // Loading avatars must never grant script or worker execution.
+      const directives = policy.split("; ").map((part) => part.split(" "));
+      for (const origin of [
+        "https://thirdwx.qlogo.cn",
+        "https://thirdqq.qlogo.cn",
+        "https://mars-face.hortorgames.com",
+        "https://p3.douyinpic.com",
+        "https://p6.douyinpic.com",
+      ]) {
+        assert.deepEqual(
+          directives.filter((words) => words.includes(origin)).map(([key]) => key).sort(),
+          ["connect-src", "img-src"],
+          origin,
+        );
+        assert.equal(nginx.split(origin).length - 1, 2, origin);
+      }
+      for (const [key, ...sources] of directives) {
+        if (key === "img-src" || key === "connect-src")
+          assert.ok(sources.every((v) => !v.includes("*") && !/^https?:$/.test(v)));
+      }
     }
     assert.ok(
       Buffer.from(await response.arrayBuffer()).equals(Buffer.from(bytes)),

@@ -27,6 +27,16 @@ export const bundledH5ClientBuild = createHash("sha256")
     expected.get(name),
   ])))
   .digest("hex");
+// Cocos uses anonymous HTML images on mobile and XHR blobs for ImageBitmap.
+// Keep these exact HTTPS origins out of the script, worker and frame policies.
+const avatarSources = [
+  "https://thirdwx.qlogo.cn",
+  "https://thirdqq.qlogo.cn",
+  "https://mars-face.hortorgames.com",
+  "https://p3.douyinpic.com",
+  "https://p6.douyinpic.com",
+].join(" ");
+
 const internal = [
   "assets/internal/config.json",
   "assets/internal/index.js",
@@ -185,8 +195,8 @@ export function mountH5(directory: string): Connect.NextHandleFunction {
             "style-src 'self' 'unsafe-inline'",
             // The launcher reads its feature switches from comb-platform and
             // logs in through the game host; the game socket uses the same host.
-            "connect-src 'self' https://xxz-xyzw.hortorgames.com wss://xxz-xyzw.hortorgames.com https://xxz-xyzw-res.hortorgames.com https://xxz-xyzw-alires.hortorgames.com https://comb-platform.hortorgames.com",
-            "img-src 'self' data: blob: https://xxz-xyzw-res.hortorgames.com https://xxz-xyzw-alires.hortorgames.com",
+            "connect-src 'self' https://xxz-xyzw.hortorgames.com wss://xxz-xyzw.hortorgames.com https://xxz-xyzw-res.hortorgames.com https://xxz-xyzw-alires.hortorgames.com https://comb-platform.hortorgames.com " + avatarSources,
+            "img-src 'self' data: blob: https://xxz-xyzw-res.hortorgames.com https://xxz-xyzw-alires.hortorgames.com " + avatarSources,
             "font-src 'self' data: https://xxz-xyzw-res.hortorgames.com",
             "media-src 'self' blob: https://xxz-xyzw-res.hortorgames.com",
             "base-uri 'none'",
