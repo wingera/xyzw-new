@@ -926,11 +926,12 @@ test("P1 #4 regression: two entries for the same role keep at most the latest co
   otherRoleEntry.dispose();
 });
 
-test("P1 #5 regression: missing, invalid, or mismatched gameRoleId blocks confirmation until refreshed and re-previewed", async () => {
+test("P1 #5 regression: missing, invalid, or mismatched gameRoleId blocks confirmation until refreshed and re-previewed", async (t) => {
   clearGameOperationPendingStore();
   const nowMs = Date.parse("2026-12-26T06:00:10.000Z");
   const bookOp: GameOperation = { kind: "book.upgrade", heroId: 101 };
   const readyPreview = makeReadyPreview(bookOp, { gameRoleId: "542" });
+  t.mock.timers.enable({ apis: ["Date"], now: nowMs });
   let executeCalls = 0;
 
   const ctrl = createGameOperationController({

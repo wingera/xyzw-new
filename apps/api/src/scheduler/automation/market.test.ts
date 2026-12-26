@@ -54,11 +54,8 @@ test("nine event goods use exact contents, not position, and the free recruit we
     "event.recruitWelfare": true,
   });
   const initial = await f.preview(...keys, "event.recruitWelfare");
-  assert.equal(
-    initial.items.filter((r) => r.status === "needs_approval").length,
-    9,
-  );
-  assert.equal(initial.items.at(-1)?.status, "ready");
+  assert.equal(initial.items.length, 10);
+  assert.ok(initial.items.every((item) => item.status === "ready"));
   assert.equal(f.reads.filter((c) => c === "activity_get").length, 1);
   assert.equal(f.actions.length, 0);
   assert.deepEqual(f.db.select().from(dailyActions).all(), []);
@@ -120,17 +117,26 @@ test("a zero-price recruit gift must be unique, active and exactly five tickets"
   await f.run();
   assert.equal(f.actions.length, 0);
 });
-test("a saved true flag, foreign credentials, a stale settings revision and a low cap cannot spend", async (t) => {
+test("a selected market task can run once without an optional cost cap", async (t) => {
+  const f = market(t);
+  await f.run();
+  assert.equal(f.actions.length, 0);
+  f.settings({ "event.bm.welcome": true });
+  await f.run();
+  await f.run();
+  assert.deepEqual(f.actions.map((a) => a.command), ["activity_buystoregoods"]);
+  assert.equal(f.actor.diamond, 100000 - 600);
+});
+test("a cost cap survives unrelated edits and a different game identity cannot spend", async (t) => {
   const f = market(t),
     key = "event.bm.welcome";
   f.settings({ [key]: true });
-  await f.run();
-  assert.deepEqual(f.reads, []);
   f.approve([{ key, maxCost: 599 }]);
   assert.equal((await f.preview(key)).items[0]?.status, "over_limit");
   await f.run();
   f.settings({ "daily.loginOnce": true });
-  assert.deepEqual(readAutomation(f.db, f.role).approval.grants, []);
+  assert.deepEqual(readAutomation(f.db, f.role).approval.grants, [{ key, maxCost: 599 }]);
+  assert.equal((await f.preview(key)).items[0]?.status, "over_limit");
   await f.run();
   f.approve([{ key, maxCost: 600 }]);
   f.actor.roleId = 7002;

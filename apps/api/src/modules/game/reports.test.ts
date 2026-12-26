@@ -215,6 +215,10 @@ test("raw game reports, refresh, filtering and owner-isolated details", async (t
     chapter: 5,
     floor: 3,
     energy: null,
+    privilegeLevel: null,
+    dailyTasks: [3, 6, 10].map((target, i) => ({
+      taskId: i + 1, target, progress: 0, claimed: false,
+    })),
   });
   assert.deepEqual(
     (await invoke({ actionId: "opponent", targetId: 13 })).heroes,
