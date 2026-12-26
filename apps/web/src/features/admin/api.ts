@@ -62,16 +62,6 @@ export type AdminTaskLogItem = z.infer<
 >["items"][number];
 export type AdminSystemStatus = z.infer<typeof AdminSystemStatusSchema>;
 
-export function useAdminUsersQuery(enabled: boolean) {
-  return useQuery({
-    queryKey: queryKeys.adminUsers,
-    queryFn: () =>
-      apiFetch<{ items: AdminUserSummary[] }>("/api/v1/admin/users"),
-    enabled,
-    retry: false,
-  });
-}
-
 export function useUpdateAdminUserMutation() {
   const queryClient = useQueryClient();
   return useMutation({

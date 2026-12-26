@@ -100,6 +100,22 @@ export const AdminUserParamsSchema = z.object({ userId: z.uuid() });
 export const AdminUserListSchema = z.object({
   items: z.array(AdminUserSummarySchema),
 });
+export const AdminUserSearchSchema = z.strictObject({
+  q: z.string().trim().max(320),
+  before: z.strictObject({ createdAt: z.iso.datetime(), id: z.uuid() }).optional(),
+});
+export type AdminUserSearch = z.infer<typeof AdminUserSearchSchema>;
+export const ADMIN_USER_PAGE_SIZE = 100;
+export const AdminUserPageSchema = z.strictObject({
+  items: z.array(AdminUserSummarySchema).max(ADMIN_USER_PAGE_SIZE),
+  totalUsers: z.int().nonnegative(),
+  hasMore: z.boolean(),
+}).refine(({ items, totalUsers, hasMore }) =>
+  items.length <= totalUsers &&
+  (!hasMore || items.length === ADMIN_USER_PAGE_SIZE) &&
+  new Set(items.map((u) => u.id)).size === items.length,
+);
+export type AdminUserPage = z.infer<typeof AdminUserPageSchema>;
 export const AccessCodeListSchema = z.object({
   items: z.array(AccessCodeItemSchema),
 });

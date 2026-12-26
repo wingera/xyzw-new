@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import { isNull, and, desc, eq, count, getTableColumns } from "drizzle-orm";
+import { isNull, and, desc, eq, count, getTableColumns, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import { accountRateLimit } from "../../plugins/security.js";
 import * as c from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
 import { users } from "../../db/schema/auth.js";
@@ -43,7 +44,7 @@ export function adminRoutes(
   const limited = { rateLimit: { max: 15, timeWindow: "1 minute" } };
   const config = { ...limited, admin: true };
   const bad = () => new ApiError(400, "VALIDATION_ERROR", "请检查提交的数据");
-  const listUsers = (id?: string) =>
+  const listUsers = (filter?: SQL) =>
     db
       .select({
         id: users.id,
@@ -58,14 +59,52 @@ export function adminRoutes(
       })
       .from(users)
       .leftJoin(roles, and(eq(roles.userId, users.id), isNull(roles.deletedAt)))
-      .where(id ? eq(users.id, id) : undefined)
+      .where(filter)
       .groupBy(users.id)
-      .orderBy(desc(users.createdAt))
+      .orderBy(desc(users.createdAt), desc(users.id))
       .all();
   app.get(
     path + "/users",
     { config, schema: { response: response(c.AdminUserListSchema) } },
     async (req) => success(req, { items: listUsers() }),
+  );
+  app.post(
+    path + "/users/search",
+    {
+      config: { admin: true, recheckAfterBody: true, ...accountRateLimit(60) },
+      schema: {
+        headers,
+        body: c.AdminUserSearchSchema,
+        response: response(c.AdminUserPageSchema),
+      },
+    },
+    async (req) => {
+      const { q, before } = req.body;
+      const pattern = "%" + q.toLowerCase().replace(/[!%_]/g, "!$&") + "%";
+      const where = and(
+        q ? or(
+          sql`${users.usernameKey} LIKE ${pattern} ESCAPE '!'`,
+          sql`${users.email} LIKE ${pattern} ESCAPE '!'`,
+        ) : undefined,
+        before ? or(
+          lt(users.createdAt, before.createdAt),
+          and(eq(users.createdAt, before.createdAt), lt(users.id, before.id)),
+        ) : undefined,
+      );
+      const result = db.transaction(() => {
+        // Bound the user set before counting active roles for each account.
+        const ids = db.select({ id: users.id }).from(users).where(where)
+          .orderBy(desc(users.createdAt), desc(users.id))
+          .limit(c.ADMIN_USER_PAGE_SIZE + 1);
+        const rows = listUsers(inArray(users.id, ids));
+        return {
+          totalUsers: db.select({ n: count() }).from(users).get()!.n,
+          items: rows.slice(0, c.ADMIN_USER_PAGE_SIZE),
+          hasMore: rows.length > c.ADMIN_USER_PAGE_SIZE,
+        };
+      });
+      return success(req, result);
+    },
   );
   app.patch(
     path + "/users/:userId",
@@ -98,7 +137,7 @@ export function adminRoutes(
             .run();
           if (!changed.changes) throw missing();
           auth.revokeAll(id);
-          return listUsers(id)[0];
+          return listUsers(eq(users.id, id))[0];
         },
         { behavior: "immediate" },
       );

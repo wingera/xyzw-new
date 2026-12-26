@@ -45,7 +45,6 @@ import {
   useAdminMaintenanceQuery,
   useAdminSystemStatusQuery,
   useAdminTaskLogsQuery,
-  useAdminUsersQuery,
   useAdminWechatContactsQuery,
   useBroadcastChangelogMutation,
   useGenerateAccessCodesMutation,
@@ -56,6 +55,7 @@ import {
   useUpdateMaintenanceMutation,
   type WechatContact,
 } from "@/features/admin/api";
+import { useAdminUsersQuery } from "@/features/admin/useAdminUsersQuery";
 import { ManagedReleasesPanel } from "@/features/admin/components/ManagedReleasesPanel";
 import { GameAssetsAdminSection } from "@/features/admin/components/GameAssetsAdminSection";
 import { SystemSchedulesAdminSection } from "@/features/admin/components/SystemSchedulesAdminSection";
@@ -88,7 +88,7 @@ export function AdminOverviewPage() {
   const [codeFilter, setCodeFilter] = useState<CodeFilter>("all");
   const [logRoleFilter, setLogRoleFilter] = useState("");
 
-  const usersQuery = useAdminUsersQuery(canAccessAdmin);
+  const usersQuery = useAdminUsersQuery(canAccessAdmin ? currentUser?.id : undefined, userSearch);
   const invitesQuery = useAdminInvitesQuery(canAccessAdmin);
   const activationsQuery = useAdminActivationCodesQuery(canAccessAdmin);
   const feedbackQuery = useAdminFeedbackQuery(canAccessAdmin);
@@ -164,7 +164,7 @@ export function AdminOverviewPage() {
     }
   }, [contactsQuery.data]);
 
-  const users = usersQuery.data?.items ?? [];
+  const filteredUsers = usersQuery.items;
   const tickets = feedbackQuery.data?.items ?? [];
   const taskLogs = taskLogsQuery.data?.items ?? [];
   const sysStatus = systemStatusQuery.data;
@@ -181,16 +181,6 @@ export function AdminOverviewPage() {
     if (codeFilter === "all") return combined;
     return combined.filter((item) => item.type === codeFilter);
   }, [invitesQuery.data, activationsQuery.data, codeFilter]);
-
-  const filteredUsers = useMemo(() => {
-    const q = userSearch.trim().toLowerCase();
-    if (!q) return users;
-    return users.filter(
-      (u) =>
-        u.username.toLowerCase().includes(q) ||
-        (u.email?.toLowerCase().includes(q) ?? false)
-    );
-  }, [users, userSearch]);
 
   if (!isAdmin) {
     return (
@@ -490,7 +480,7 @@ export function AdminOverviewPage() {
           value={tab}
           onValueChange={setTab}
           items={[
-            { value: "users", label: "账号", count: users.length },
+            { value: "users", label: "账号", count: usersQuery.totalUsers },
             { value: "codes", label: "发码", count: allCodes.length },
             {
               value: "tickets",
@@ -572,11 +562,12 @@ export function AdminOverviewPage() {
                     </td>
                   </tr>
                 ) : (
-                  filteredUsers.map((user) => {
+                  filteredUsers.map((user, index) => {
                     const isSelf = user.id === currentUser?.id;
                     return (
                       <tr
                         key={user.id}
+                        ref={index === filteredUsers.length - 1 ? usersQuery.setLastRow : undefined}
                         className="hover:bg-[var(--surface-fill)]/35 transition-colors"
                       >
                         <td className="px-4 py-3">

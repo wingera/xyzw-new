@@ -28,6 +28,7 @@ async function setup(t: TestContext, options: NodeJS.ProcessEnv = {}) {
   );
   db.update(users).set({ role: "admin" }).where(eq(users.id, user.id)).run();
   await admin.call("/admin/users", 403, undefined, "GET");
+  await admin.call("/admin/users/search", 403, { q: "" });
   await admin.call("/admin/changelog", 403, undefined, "GET");
   const { secret } = c.MfaSetupResponseSchema.parse(
     await admin.call("mfa/setup"),
@@ -45,6 +46,40 @@ async function setup(t: TestContext, options: NodeJS.ProcessEnv = {}) {
   ).user;
   return { client, admin, other, target, input, user, db };
 }
+
+test("admin account search guards the query and pages timestamp ties without gaps", async (t) => {
+  const { admin, other, client, db } = await setup(t);
+  const path = "/admin/users/search";
+  const guest = await client();
+  await guest.call(path, 401, { q: "" });
+  await other.call(path, 403, { q: "" });
+  const csrf = await admin.app.inject({
+    url: "/api/v1" + path, method: "POST", cookies: admin.cookies, payload: { q: "" },
+  });
+  assert.equal(csrf.statusCode, 403);
+  await admin.call(path, 400, { q: "", before: { id: randomUUID() } });
+  await admin.call(path, 400, { q: "", limit: 101 });
+  const createdAt = "2026-12-20T12:00:00.000Z";
+  const rows = Array.from({ length: 103 }, (_, i) => ({
+    id: randomUUID(), username: "Page_" + i, usernameKey: "page_" + i,
+    email: "paged" + i + "@example.org", passwordHash: "fixture", createdAt,
+  }));
+  db.insert(users).values(rows).run();
+  const read = async (body: c.AdminUserSearch) =>
+    c.AdminUserPageSchema.parse(await admin.call(path, 200, body));
+  const first = await read({ q: "PAGE_" });
+  assert.equal(first.totalUsers, 105);
+  assert.equal(first.items.length, c.ADMIN_USER_PAGE_SIZE);
+  assert.equal(first.hasMore, true);
+  const tail = first.items.at(-1)!;
+  const next = await read({ q: "page_", before: { id: tail.id, createdAt } });
+  assert.equal(next.hasMore, false);
+  assert.deepEqual([...first.items, ...next.items].map((r) => r.id),
+    rows.map((r) => r.id).sort().reverse());
+  assert.equal((await read({ q: "PAGED7@EXAMPLE.ORG" })).items.length, 1);
+  assert.equal((await read({ q: "%" })).items.length, 0);
+  assert.equal((await read({ q: "page!" })).items.length, 0);
+});
 
 test("admin inspection separates configured services, active sockets and saved plans", async (t) => {
   const { admin, other } = await setup(t, {
