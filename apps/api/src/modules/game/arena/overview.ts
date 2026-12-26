@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import * as c from "@xyzw/contracts";
 import {
@@ -250,7 +251,12 @@ export async function arenaOverview(
       if (ranked?.heroIds) item.heroIds ??= ranked.heroIds;
     }
     if (request.enrichTopLineups) {
-      await enrich(send, candidates.slice(0, 12));
+      // A partial or rejected ranking lookup must not be retried for the same
+      // player in the candidate list during this refresh.
+      await enrich(
+        send,
+        candidates.slice(0, 12).filter((row) => !rankById.has(row.roleId)),
+      );
     }
   }
   return runStage("schema", () =>
@@ -281,6 +287,10 @@ export async function arenaOverview(
       rankList,
       candidates,
       recordsSyncedCount: synced?.syncedCount ?? null,
+      ...(request.knownRecordsDigest &&
+        request.knownRecordsDigest ===
+          createHash("sha256").update(JSON.stringify(history.items)).digest("hex") &&
+        { recordsUnchanged: true }),
     }),
   );
 }

@@ -45,6 +45,14 @@ export interface ArenaOverviewLoadResult {
   records: ArenaRecordItem[] | null;
 }
 
+export async function arenaHistoryDigest(roleId: string, items?: ArenaRecordItem[]) {
+  if (!items?.length || items.some((row) => row.roleId !== roleId)) return;
+  if (!globalThis.crypto?.subtle) return;
+  const data = new TextEncoder().encode(JSON.stringify(items));
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * 显式主动刷新竞技场概览：
  * - 优先请求专用接口 `POST /api/v1/game/roles/:roleId/arena/overview`
@@ -54,9 +62,11 @@ export async function refreshArenaOverview(params: {
   roleId: string;
   selfGameRoleId: string | null;
   knownTicketCount: number | null;
+  currentRecords?: ArenaRecordItem[];
   request?: ArenaOverviewRequest;
 }): Promise<ArenaOverviewLoadResult> {
   const { roleId, selfGameRoleId, knownTicketCount, request } = params;
+  const digest = await arenaHistoryDigest(roleId, params.currentRecords).catch(() => undefined);
   const payload = ArenaOverviewRequestSchema.parse(
     request ?? {
       enrichTopLineups: true,
@@ -70,11 +80,13 @@ export async function refreshArenaOverview(params: {
       `/api/v1/game/roles/${roleId}/arena/overview`,
       {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, knownRecordsDigest: digest }),
         cache: "no-store",
       }
     );
     const overview = ArenaOverviewSchema.parse(raw);
+    if (overview.roleId !== roleId) throw new Error("竞技场概览角色不匹配");
+    if (digest && overview.recordsUnchanged) return { mode: "native", overview, records: null };
     const recordsRes = await loadArenaRecords(roleId).catch(() => null);
     return {
       mode: "native",
@@ -231,6 +243,7 @@ export async function loadArenaRecords(
       `/api/v1/game/roles/${roleId}/arena/records`
     );
     const parsed = ArenaRecordsResponseSchema.parse(raw);
+    if (parsed.roleId !== roleId) throw new Error("竞技场战绩角色不匹配");
     return {
       mode: "native",
       items: parsed.items,
@@ -271,6 +284,7 @@ export async function syncArenaRecords(
       }
     );
     const parsed = ArenaRecordsSyncResponseSchema.parse(raw);
+    if (parsed.roleId !== roleId) throw new Error("竞技场战绩角色不匹配");
     return {
       mode: "native",
       items: parsed.items,

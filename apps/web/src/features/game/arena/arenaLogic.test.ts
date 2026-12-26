@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { arenaHistoryDigest } from "./api";
 import {
   ArenaOverviewSchema,
   ArenaPreferencesSchema,
@@ -38,6 +40,15 @@ function makeRecord(overrides: Partial<ArenaRecordItem>): ArenaRecordItem {
     source: overrides.source ?? "game",
   };
 }
+
+test("only same-role history can suppress a redundant arena records download", async () => {
+  const rows = [makeRecord({}), makeRecord({ id: "rec-2", scoreDelta: 0 })];
+  const digest = await arenaHistoryDigest(ROLE_UUID, rows);
+  assert.equal(digest, createHash("sha256").update(JSON.stringify(rows)).digest("hex"));
+  assert.notEqual(await arenaHistoryDigest(ROLE_UUID, rows.toReversed()), digest);
+  assert.equal(await arenaHistoryDigest("other", rows), undefined);
+  assert.equal(await arenaHistoryDigest(ROLE_UUID, []), undefined);
+});
 
 test("isShanghaiArenaOpen enforces 06:00-22:00 Asia/Shanghai window", () => {
   assert.equal(isShanghaiArenaOpen(new Date("2026-12-22T21:59:59.000Z")), false); // 05:59:59 +08

@@ -418,6 +418,7 @@ export function useArenaQuickController(role: RoleSummary) {
     try {
       const res = await refreshArenaOverview({
         roleId: role.id,
+        currentRecords: records,
         selfGameRoleId: role.gameRoleId ?? null,
         knownTicketCount,
       });

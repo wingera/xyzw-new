@@ -180,6 +180,7 @@ export type ArenaTargetCandidate = z.infer<typeof ArenaTargetCandidateSchema>;
  */
 export const ArenaWorkspaceQuerySchema = z.strictObject({});
 export const ArenaOverviewRequestSchema = z.strictObject({
+  knownRecordsDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   enrichTopLineups: z.boolean().optional(),
   includeCandidates: z.boolean().optional(),
   syncRecords: z.boolean().optional(),
@@ -210,6 +211,7 @@ export const ArenaOverviewSchema = z
       .max(50)
       .refine((rows) => distinct(rows.map((item) => item.roleId))),
     recordsSyncedCount: nonnegative.nullable(),
+    recordsUnchanged: z.literal(true).optional(),
   })
   .refine(
     (value) => distinct(value.rankList.map((item) => item.roleId)),

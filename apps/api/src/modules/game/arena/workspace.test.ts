@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
+import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import * as c from "@xyzw/contracts";
 import { arenaFixture, arenaNow, deferred } from "../../../test/arena.js";
@@ -247,13 +248,43 @@ test("arena overview limits enrichment to the top 20 and three concurrent reads,
   assert.equal(result.rankList[3]?.lineupType, null);
   assert.equal(result.candidates.length, 1);
   assert.equal(result.candidates[0]?.score, 0);
-  assert.equal(result.candidates[0]?.avatarUrl, null);
+  // The private candidate avatar is discarded, then the same player's verified
+  // ranking profile supplies its public fallback without another lookup.
+  assert.equal(result.candidates[0]?.roleId, "12");
+  assert.equal(result.candidates[0]?.avatarUrl, "https://cdn.example.org/p.jpg");
   assert.equal(result.recordsSyncedCount, 3);
   const local = await records();
   assert.ok(local.items.every((r) => r.opponentAvatarUrl === null));
   assert.equal(arenaScoreToday(local.items, arenaNow), 0);
   assert.equal(arenaScoreToday(local.items, arenaNow + 86400000), null);
   assert.equal(arenaScoreToday(local.items, arenaNow - 86400000), -9);
+});
+
+test("overview compares current history even when another tab already synced the change", async (t) => {
+  const { state, calls, overview, sync, a, base } = await arenaFixture(t);
+  state.records = [fight];
+  const first = await sync();
+  const knownRecordsDigest = createHash("sha256")
+    .update(JSON.stringify(first.items)).digest("hex");
+  const request = { syncRecords: true, knownRecordsDigest };
+  assert.equal((await overview(request)).recordsUnchanged, true);
+  state.records = [{ ...fight, score: 0 }];
+  await sync();
+  const stale = await overview(request);
+  assert.equal(stale.recordsSyncedCount, 0);
+  assert.equal(stale.recordsUnchanged, undefined);
+  assert.equal((await overview()).recordsUnchanged, undefined);
+  const count = calls.length;
+  await a.call(base + "/overview", 400, { knownRecordsDigest: "invalid" });
+  assert.equal(calls.length, count);
+});
+
+test("candidate and ranking share one partial profile read per refresh", async (t) => {
+  const { state, calls, overview } = await arenaFixture(t);
+  state.ranks = [{ roleId: 90, rank: 1 }];
+  state.pool = [{ roleId: 90 }];
+  await overview({ enrichTopLineups: true, includeCandidates: true });
+  assert.equal(calls.filter((c) => c === "role_gettargetteam").length, 1);
 });
 
 test("arena rejects unsafe avatar contracts, fallback never mislabels peak data, optional calls stay off", async (t) => {
