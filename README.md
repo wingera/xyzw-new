@@ -21,10 +21,10 @@
 ### 核心特性
 
 - **加密角色凭证与 BIN 仓库**：集中托管多区服角色，支持微信扫码直连导入、外部授权接入、BIN 数据包上传与解析、拖拽排序及脱敏快照备份恢复，敏感凭证采用 AES-256-GCM 密文存储。
-- **精细化任务配置与系统调度**：支持按角色配置 10 大业务分类的任务开关、多角色差异对比、批量同步、逐角色消耗授权与配置分享；后端基于 `node-cron` 提供防重入系统定时调度队列（支持管理后台集中编排与角色页内联查看/启用），并通过 WebSocket 实时推送执行日志。
+- **精细化任务配置与系统调度**：支持按角色配置 10 大业务分类的任务开关、多角色差异对比、批量同步与配置分享；后端基于 `node-cron` 提供防重入系统定时调度队列（支持管理后台集中编排与角色页内联查看/启用），并通过 WebSocket 实时推送执行日志。
 - **游戏战术中心、竞技场与 H5 同源工作区**：聚合日常进度总览、战报拆解与月度分析、宝箱积分规划器、盐场态势与前排对比、云端阵容助手及独立竞技场工作台（榜单/目标挑选/偏好策略/战绩导出）；核对角色信息后可在工作台内直接启动同源 H5 游戏窗口（支持帧率控制与自动续期占用）。
 - **H5 共享资源中心与 KTX2 纹理（默认关闭）**：内置面向公开静态图片的共享资源中心与 Basis/KTX2 纹理转码链路，提供离线清单核验、受控同步打包与管理后台三段式更新（检查版本 → 确认许可同步候选 → 核对发布），异常或未命中时自动降级回原路径。
-- **默认安全基线与管理后台**：全站默认采用 Argon2 密码哈希、HttpOnly Cookie + CSRF 双重校验、敏感接口限流、TOTP 二次验证（MFA）与多端会话吊销；内置管理后台支持账号、卡密/激活码、公告与维护模式、任务调度、共享资源及操作日志管理。
+- **默认安全基线与管理后台**：全站默认采用 Argon2 密码哈希、HttpOnly Cookie + CSRF 双重校验、敏感接口限流、TOTP 二次验证（MFA）与多端会话吊销；内置管理后台支持账号管理与安全随机临时密码重置、注册邀请码与按角色卡密激活开关、公告与维护模式、任务调度、共享资源及操作日志管理。
 
 ---
 
@@ -82,8 +82,9 @@ xyzw/
 │   ├── contracts/          # @xyzw/contracts — 前后端共享 Zod Schema、错误码与 WS 契约
 │   ├── protocol/           # @xyzw/protocol — 服务端独立游戏协议包（BON / LZ4 / WS）
 │   └── shared/             # @xyzw/shared — 跨端纯 TypeScript 工具与协议抽象接口
+├── .github/                # CI 工作流、Dependabot、PR 自动指派/标签与中文 Issue/PR 模板
 ├── deploy/                 # 生产部署指南、Nginx 配置示例与内置 H5 客户端（含 Basis/KTX2 解码器）
-└── scripts/                # 结构校验、源码发布校验及共享资源离线核验/受控同步工具
+└── scripts/                # 一键安装启动脚本（sh/bat）、结构校验、发布校验及共享资源离线/同步工具
 ```
 
 ---
@@ -98,26 +99,28 @@ xyzw/
 
 ### 一键安装与启动（推荐）
 
-仓库内置了跨平台的一体化安装与启动脚本（自动校验 Node 24、安装依赖、首次创建 `apps/api/.env` 并生成独立随机密钥、编译工作区并启动服务）：
+仓库内置了跨平台的一体化安装与启动脚本（自动校验 Node 24、安装依赖、首次创建 `apps/api/.env` 并生成独立随机密钥、编译工作区并启动服务）。**无参数直接运行会进入 `0–5` 中文交互菜单**（直接回车默认执行 `2`：重新构建并重启生产后端 PM2）：
 
 ```bash
-# macOS / Linux（默认开发联调模式：同时启动前后端）
+# macOS / Linux（无参数进入交互菜单）
 ./scripts/start.sh
 
-# macOS / Linux（生产模式，或附加 --pm2 交由 PM2 托管后端）
-./scripts/start.sh prod
-./scripts/start.sh --pm2
+# 也可带参数非交互执行：
+./scripts/start.sh dev                  # 开发联调模式（同时启动前后端）
+./scripts/start.sh prod                 # 生产模式前台启动后端
+./scripts/start.sh --pm2 --rebuild      # 重新构建并由 PM2 重启后端
 ```
 
 ```bat
-REM Windows（双击运行或命令行执行，默认开发联调模式）
+REM Windows（双击运行或命令行无参数执行，进入交互菜单）
 scripts\start.bat
 
-REM Windows（生产模式启动后端）
+REM 也可带参数非交互执行：
+scripts\start.bat dev
 scripts\start.bat prod
 ```
 
-> 可选参数：`--rebuild` 强制重新构建，`--force-install` 强制重新安装依赖。
+> 可选参数：`--pm2` 使用 PM2 托管后端，`--rebuild` 强制重新构建，`--force-install` 强制重新安装依赖。
 
 ### 1. 克隆仓库并安装依赖
 
@@ -208,7 +211,7 @@ TASK_CRON_ENABLED=false npm run dev:api
 1. **账号注册与安全加固**：访问 `/register` 注册账号并登录，在 `/workspace/account` 可开启 TOTP 二次验证（MFA）、查看安全日志或一键吊销其他设备会话。
 2. **角色接入、快捷操作与 BIN 管理**（`/workspace/tokens`）：通过微信扫码直连导入或上传 BIN 文件关联角色，支持快捷查看状态、调整排序、导出/恢复脱敏配置备份，并可直接打开竞技场工作台及各项快捷操作弹窗。
 3. **角色任务设置与定时调度**（`/workspace/settings/:roleId`）：针对单个或多个角色配置任务参数、内联查看或启用系统调度策略、对比差异并批量同步，支持导出分享码供其他角色快速导入；原 `/workspace/task-control` 路径已收敛并重定向至 `/workspace/tokens`。
-4. **管理后台运维**（`/workspace/admin`）：管理员可通过页签切换「用户管理」「公告模块」「卡密系统」「任务调度」「共享资源」「操作日志」等模块，统一编排系统定时调度任务与 H5 共享资源同步/发布/回滚。
+4. **管理后台运维**（`/workspace/admin`）：管理员可通过页签切换「账号」「发码」「工单」「任务日志」「广播与联系」「共享资源」「任务调度」「维护与状态」等模块，支持生成 **20 位随机强临时密码**重置用户密码（同时吊销全部会话）、一键开关**注册邀请码**与**按角色卡密激活**、统一编排系统定时调度与 H5 共享资源同步/发布/回滚。
 5. **游戏战术中心与 H5 窗口**（`/workspace/game`）：查看日常进度、战报拆解与 Canvas 导出、宝箱积分规划、阵容方案、盐场态势与前排对比；核对角色身份后，可直接在工作台内打开同源 H5 游戏窗口（支持帧率调节，切换工作台页面时保持运行与自动续期）。
 
 ### 常用命令
@@ -234,7 +237,7 @@ TASK_CRON_ENABLED=false npm run dev:api
 生产环境采用 **Node.js 24 + Nginx** 方案：
 
 1. 在仓库根目录执行 `npm ci && npm run build && npm run test`。
-2. 备份现有 SQLite 数据库，并通过进程管理器注入生产环境变量（`NODE_ENV=production`、HTTPS 域名 `CORS_ORIGINS`、持久化 `DB_PATH` 及独立密钥），以单实例运行 `npm -w @xyzw/api start`。
+2. 备份现有 SQLite 数据库，并通过进程管理器注入生产环境变量（`NODE_ENV=production`、HTTPS 域名 `CORS_ORIGINS`、持久化 `DB_PATH` 及独立密钥），以单实例运行 `npm -w @xyzw/api start`；生产环境如需后台定时任务，请显式设置 `TASK_CRON_ENABLED=true`（每周自动答题本地题库可配 `STUDY_ANSWERS_PATH=./data/answer.json`）。
 3. 部署前端静态构建产物 `apps/web/dist/`（包含自动生成的 `game/` 目录），并在 HTTPS 站点中参考引入 [deploy/nginx/xyzw.conf](deploy/nginx/xyzw.conf)。
 
 完整的上线检查、H5 内嵌策略、可选外部授权上游及共享资源中心配置请参阅 [deploy/README.md](deploy/README.md)。
