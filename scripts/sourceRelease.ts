@@ -37,7 +37,7 @@ const approved = [
   /^apps\/api\/src\/db\/migrations\/(?:\d{4}_\w+\.sql|meta\/(?:\d{4}_snapshot|_journal)\.json)$/,
   /^apps\/web\/(?:index\.html|src\/styles\/.+\.css|public\/(?:site\.webmanifest|[^/]+\.(?:png|jpg)|icons\/.+\.(?:svg|png)|team\/[a-z0-9_-]+\.png))$/,
   /^deploy\/(?:README\.md|h5Dev(?:\.test)?\.ts|h5Dev\.html|h5Assets\.json|nginx\/xyzw\.conf)$/,
-  /^deploy\/h5-scripts\/(?:manifest\.json|runtime\.js|(?:d(?:[1-9]|1[0-3])|f[1-5]|e[1-9])\.js)$/,
+  /^deploy\/h5-scripts\/(?:manifest\.json|runtime\.js|(?:d(?:[2-9]|1[0-3])|f[1-5]|e[1-9])\.js)$/,
   /^scripts\/(?:tsconfig\.json|[^/]+\.ts)$/,
 ];
 function checkPath(path: string) {

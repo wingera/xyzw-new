@@ -1,11 +1,4 @@
 {
-  "d1": {
-    "sha256": "093b4481c24a73372496863cc32b33b28861ef5672fd89890fb18ef6a33d1ffa",
-    "name": "Monster",
-    "category": "日常使用",
-    "version": "1.0.5",
-    "description": "Monster - 游戏功能助手"
-  },
   "d2": {
     "sha256": "1a2af67192ac836c4778d47e780e57cf8db2282a69e915f49246e92ebd77fc49",
     "name": "咸鱼简报迁移",

@@ -256,8 +256,12 @@ test("bundled h5-scripts manifest and scripts are accepted by release check whil
   mkdirSync(scriptsDir, { recursive: true });
   put("deploy/h5-scripts/manifest.json", "{}");
   put("deploy/h5-scripts/runtime.js", "/* runtime */");
-  put("deploy/h5-scripts/d1.js", "/* d1 */");
+  put("deploy/h5-scripts/d2.js", "/* d2 */");
   assert.equal(run("check").status, 0);
+
+  put("deploy/h5-scripts/d1.js", "/* removed monster bundle */");
+  assert.equal(run("check").status, 1);
+  rmSync(join(cwd, "deploy/h5-scripts/d1.js"));
 
   put("deploy/h5-scripts/evil.js", "/* unexpected */");
   assert.equal(run("check").status, 1);

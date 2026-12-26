@@ -17,7 +17,7 @@ function read(path: string, limit: number) {
     throw new Error("游戏配置文件大小无效");
   return readFileSync(path);
 }
-const H5_BUNDLE_MAX_BYTES = 4 * 1024 * 1024;
+const H5_BUNDLE_MAX_BYTES = 512 * 1024;
 const featureMetadata = H5FeaturesSchema.shape.items.element;
 const manifest = z.record(
   H5FeatureIdSchema,

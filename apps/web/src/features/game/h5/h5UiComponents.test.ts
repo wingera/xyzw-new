@@ -24,11 +24,11 @@ const SAMPLE_ROLE: RoleSummary = {
 
 const SAMPLE_FEATURES: H5FeatureItem[] = [
   {
-    id: "d1",
-    name: "Monster",
+    id: "d2",
+    name: "咸鱼简报迁移",
     category: "日常使用",
-    version: "1.0.5",
-    description: "Monster - 游戏功能助手",
+    version: "1.6.1",
+    description: "在游戏内查看账号资源与消耗简报",
     published: true,
   },
   {
@@ -59,11 +59,11 @@ const SAMPLE_FEATURES: H5FeatureItem[] = [
   },
 ];
 
-test("H5ScriptPicker renders Monster categories, checkboxes, descriptions, and mutual exclusion hints", () => {
+test("H5ScriptPicker renders categories, checkboxes, descriptions, and mutual exclusion hints", () => {
   const html = renderToStaticMarkup(
     React.createElement(H5ScriptPicker, {
       features: SAMPLE_FEATURES,
-      enabledIds: ["d1", "f5"],
+      enabledIds: ["d2", "f5"],
       onToggleFeature: () => {},
       onAddCustomId: () => true,
       onRemoveId: () => {},
@@ -77,7 +77,7 @@ test("H5ScriptPicker renders Monster categories, checkboxes, descriptions, and m
     assert.ok(html.includes(cat), `missing category ${cat}`);
   }
   assert.ok(html.includes('type="checkbox"'));
-  assert.ok(html.includes("Monster - 游戏功能助手"));
+  assert.ok(html.includes("在游戏内查看账号资源与消耗简报"));
   assert.ok(html.includes("与 自动蟠桃1.0 互斥"));
 });
 
@@ -86,7 +86,7 @@ test("H5LaunchModalContent removes manual BIN confirmation checkbox and shows sc
     defaultOptions: { queries: { retry: false } },
   });
   qc.setQueryData(["game", "h5", "features"], { items: SAMPLE_FEATURES });
-  qc.setQueryData(["game", SAMPLE_ROLE.id, "h5", "preset"], { enabled: ["d1"] });
+  qc.setQueryData(["game", SAMPLE_ROLE.id, "h5", "preset"], { enabled: ["d2"] });
   qc.setQueryData(["game", SAMPLE_ROLE.id, "h5", "status"], { state: "ready" });
   qc.setQueryData(["bins"], {
     items: [
@@ -122,7 +122,7 @@ test("H5LaunchModalContent removes manual BIN confirmation checkbox and shows sc
   assert.ok(!html.includes("确认登录角色"));
   assert.ok(!html.includes("启动文件（BIN）"));
   assert.ok(html.includes("H5 脚本选项"));
-  assert.ok(html.includes("Monster"));
+  assert.ok(html.includes("咸鱼简报迁移"));
 });
 
 test("H5MobileHeader and H5MinimizedPill render compact mobile controls without stacking bars", () => {

@@ -1080,7 +1080,7 @@ function bridge(login: string, clientBuild: string | null = null) {
 
           const code = await response.text();
           if (expired()) throw loading.reason;
-          if (!code.trim() || code.length > 4 * 1024 * 1024) {
+          if (!code.trim() || code.length > 512 * 1024) {
             failedScripts.push({ name: scriptName, reason: "invalid-bundle" });
             reportFeatures(
               "loading",
