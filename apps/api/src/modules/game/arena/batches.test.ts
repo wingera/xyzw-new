@@ -175,6 +175,25 @@ test("arena keeps legacy requests independent of preferences, refreshes at most 
   );
 });
 
+test("a missing area or unclassified opponent cannot spend a ticket under lineup exclusions", async (t) => {
+  const { state, start, end, calls } = await arenaFixture(t);
+  const options = { avoid: { lineupTypes: ["吕布"] } };
+  state.area = {};
+  await end(await start(options));
+  assert.ok(!calls.includes("arena_getareatarget"));
+  assert.deepEqual(state.targets, []);
+  state.area = { phase: 1 };
+  state.pool = [{ roleId: 91 }];
+  state.hooks.role_gettargetteam = async () => ({
+    teamInfo: { roleId: 91, team: { 0: { heroId: 102 } } },
+  });
+  assert.equal((await end(await start(options))).reason, "no_eligible_target");
+  assert.deepEqual(state.targets, []);
+  delete state.hooks.role_gettargetteam;
+  assert.equal((await end(await start(options))).status, "completed");
+  assert.deepEqual(state.targets, [91]);
+});
+
 test("arena guards check level, balance, hours, hero and role exclusions before any ticket write", async (t) => {
   const { state, calls, start, end } = await arenaFixture(t);
   for (const level of [400, undefined]) {

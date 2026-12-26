@@ -126,8 +126,14 @@ test("battle proof requires one positive version or ID and rejects conflicting o
   ])
     assert.throws(() => parseBattleVersion(data));
   checkArenaArea({ areaArena: { id: 3 } });
+  checkArenaArea({ body: { areaArena: { phase: 1 } } });
+  checkArenaArea({ areaArena: { weekRank: 3, score: 0 } });
   for (const v of [
     {},
+    { body: { areaArena: {} } },
+    { areaArena: { unrelated: true } },
+    { areaArena: { id: 0, phase: -1, rank: 0 } },
+    { success: false, areaArena: { id: 3 } },
     { areaArena: [] },
     { areaArena: {} },
     { success: false, areaArena: {} },

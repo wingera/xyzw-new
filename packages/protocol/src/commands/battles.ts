@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { parseArenaArea, parseArenaCandidates } from "./arena/players.js";
+import {
+  arenaBody,
+  arenaObject,
+  parseArenaArea,
+  parseArenaCandidates,
+} from "./arena/players.js";
 
 const positive = z.union([
   z.int().positive(),
@@ -80,7 +85,15 @@ export function parseBattleId(data: unknown, targetId?: number) {
 }
 
 export function checkArenaArea(data: unknown) {
-  parseArenaArea(data);
+  // Empty off-hours replies are displayable but cannot authorize a fight.
+  const area = arenaObject.parse(arenaBody(data).areaArena);
+  const { rank } = parseArenaArea(data);
+  if (
+    !rank &&
+    !positive.safeParse(area.id).success &&
+    !positive.safeParse(area.phase).success
+  )
+    throw new Error("Missing arena area evidence");
 }
 
 // Numeric target IDs are required by fight_startareaarena. Display-only IDs

@@ -11,7 +11,7 @@ import { iso } from "../../plugins/auth.js";
 import { seal, sealBytes, unsealBytes } from "../auth/crypto.js";
 import { env, key as randomKey } from "../../test/client.js";
 import { saveRoleProfile } from "../roles/profile.js";
-import { accountBin, checkProfileServer } from "./direct.js";
+import { accountBin, checkLoginServer, checkProfileServer } from "./direct.js";
 import {
   binMetadata,
   recordScanIdentity,
@@ -103,6 +103,25 @@ test("refreshScannedBin updates scan BINs despite server rename, null accountDig
     }
   }
   db.$client.close();
+});
+
+test("explicit slot fields must agree even if the server number is missing or merged", () => {
+  const expected = 1_018_248;
+  for (const profile of [
+    { serverId: 18287, roleIndex: 0 },
+    { role: { serverId: 18287, index: "0" } },
+    { roleInfo: { serverId: 18287, roleIndex: 1, index: 0 } },
+    { role_info: { roleIndex: 2 } },
+    { serverId: expected, role: { index: 0 } },
+    { roleIndex: "invalid" },
+  ]) {
+    assert.throws(() => checkProfileServer(profile, expected, true));
+    assert.throws(() => checkLoginServer(profile, expected));
+  }
+  checkProfileServer({ role: { serverId: 18287, roleIndex: "1" } }, expected, true);
+  checkProfileServer({ role: { serverId: 18287, roleIndex: 0 } }, 18248, true);
+  checkLoginServer({ serverId: 18248, roleIndex: "1" }, expected);
+  assert.throws(() => checkLoginServer({ serverId: 18287 }, expected));
 });
 
 test("checkProfileServer and saveRoleProfile allow merged base server in the same slot with verified roleId while rejecting slot conflicts", () => {

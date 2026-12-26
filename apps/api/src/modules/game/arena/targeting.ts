@@ -132,8 +132,8 @@ export async function chooseArenaTarget(
           }
         }
       }
-      if (lineup && skipped.has(normalize(lineup))) {
-        onLog?.(`跳过对手 ${label}（流派 ${lineup}）`);
+      if (skipped.size && (!lineup || skipped.has(normalize(lineup)))) {
+        onLog?.(`跳过对手 ${label}（流派 ${lineup ?? "未核实"}）`);
         continue;
       }
       onLog?.(`选中对手 ${label}（${lineup ?? "未知流派"}）`);

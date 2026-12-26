@@ -169,11 +169,22 @@ export function readLoginServer(data: unknown) {
   return rosterServer(undefined, fields.data) ?? null;
 }
 
+function checkExplicitSlot(source: unknown, expectedSlot: number) {
+  const row = serverFields.parse(source);
+  for (const value of [row.roleIndex, row.index, row.role?.index]) {
+    if (value == null) continue;
+    const parsed = slot.safeParse(value);
+    if (!parsed.success || parsed.data !== expectedSlot)
+      throw new GameResponseError("fields");
+  }
+}
+
 // A displayed server number cannot disambiguate different slots of an account.
 export function checkLoginServer(data: unknown, expected: number) {
   const body = fields.parse(data);
   for (const source of [body, body.role, body.roleInfo, body.role_info]) {
     if (source == null) continue;
+    checkExplicitSlot(source, Math.floor(expected / 1_000_000));
     const actual = readLoginServer(source);
     if (actual !== undefined && actual !== expected)
       throw new GameResponseError("fields");
@@ -192,6 +203,8 @@ export function checkProfileServer(
   const expectedSlot = Math.floor(expected / 1_000_000);
   for (const source of [body, body.role, body.roleInfo, body.role_info]) {
     if (source == null) continue;
+    // Only a missing slot can mean an unprefixed merged host. Zero is explicit.
+    checkExplicitSlot(source, expectedSlot);
     const actual = readLoginServer(source);
     if (actual === undefined || actual === expected) continue;
     if (
