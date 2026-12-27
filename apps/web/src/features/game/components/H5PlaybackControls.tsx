@@ -7,6 +7,7 @@ import {
   H5_FPS_OPTIONS,
   applyH5FrameRateToWindow,
   getSameOriginH5Window,
+  initializeH5FrameRate,
   isH5FpsOption,
   loadSavedH5Fps,
   readH5FrameRateFromWindow,
@@ -37,19 +38,13 @@ export function H5PlaybackControls({
   useEffect(() => {
     const win = getSameOriginH5Window(frame);
     if (!win?.cc?.game) return;
-    const saved = loadSavedH5Fps();
-    if (saved !== null) {
-      try {
-        if (applyH5FrameRateToWindow(win, saved)) {
-          setFps(saved);
-        }
-      } catch {
-        // Keep UI usable even if runtime is still initializing.
-      }
-      return;
+    try {
+      initializeH5FrameRate(win);
+      const current = readH5FrameRateFromWindow(win);
+      if (current !== undefined) setFps(current);
+    } catch {
+      // Keep UI usable even if runtime is still initializing.
     }
-    const current = readH5FrameRateFromWindow(win);
-    if (current !== undefined) setFps(current);
   }, [frame]);
 
   function toggleAudio() {

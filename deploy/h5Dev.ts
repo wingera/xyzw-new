@@ -232,6 +232,94 @@ function installMonsterH5Helpers() {
   };
 }
 
+// Serialized into the packaged client and its dedicated worker. The worker
+// only accepts the same three static bundle families as the shipped launcher.
+function isGameBundleUrl(raw: unknown): raw is string {
+  return typeof raw === "string" && raw.length <= 1024 &&
+    /^https:\/\/xxz-xyzw-res\.hortorgames\.com\/remote\/(?:game|launcher|TEST_REMOTE_MODULE)\/[A-Za-z0-9_./-]+\.jsc$/.test(raw) &&
+    !raw.includes("..");
+}
+
+type BundleLoader = (url: string, complete: (code: string) => void) => Promise<void>;
+
+function bundleWorkerMain(allowed: typeof isGameBundleUrl) {
+  const scope = globalThis as unknown as {
+    loadJscAndDecode: BundleLoader;
+    onmessage(event: MessageEvent): void;
+    postMessage(data: unknown): void;
+  };
+  scope.onmessage = async ({ data }) => {
+    if (!Number.isSafeInteger(data?.id) || !allowed(data?.url)) return;
+    const { id, url } = data;
+    try {
+      await scope.loadJscAndDecode(url, (code) => scope.postMessage({ id, code }));
+    } catch {
+      scope.postMessage({ id, failed: true });
+    }
+  };
+}
+
+function installBundleWorker(allowed: typeof isGameBundleUrl) {
+  const client = window as Window & {
+    loadJscAndDecode?: BundleLoader;
+    __xyzwH5Abort?: AbortController;
+  };
+  const signal = client.__xyzwH5Abort?.signal;
+  const original = client.loadJscAndDecode;
+  if (!original || !signal || signal.aborted || typeof Worker !== "function") return;
+  let worker: Worker | undefined;
+  let disabled = false;
+  let sequence = 0;
+  let idle: number | undefined;
+  const pending = new Map<number, (code?: string) => void>();
+  function stop() {
+    clearTimeout(idle);
+    worker?.terminate();
+    worker = undefined;
+  }
+  function fail() {
+    disabled = true;
+    stop();
+    for (const finish of [...pending.values()]) finish();
+  }
+  signal.addEventListener("abort", fail, { once: true });
+  client.loadJscAndDecode = async (url, complete) => {
+    if (signal.aborted) return;
+    const fallback = () => original(url, (text) => {
+      if (!signal.aborted) complete(text);
+    });
+    if (disabled || !allowed(url)) return fallback();
+    clearTimeout(idle);
+    const code = await new Promise<string | undefined>((resolve) => {
+      const id = ++sequence;
+      const timeout = window.setTimeout(fail, 12_000);
+      pending.set(id, (text) => {
+        if (!pending.delete(id)) return;
+        clearTimeout(timeout);
+        if (!pending.size && worker) idle = window.setTimeout(stop, 15_000);
+        resolve(text);
+      });
+      try {
+        if (!worker) {
+          worker = new Worker("/game/bundle-worker.js");
+          worker.onerror = worker.onmessageerror = fail;
+          worker.onmessage = ({ data }) => {
+            const finish = pending.get(data?.id);
+            if (finish) finish(typeof data.code === "string" ? data.code : undefined);
+          };
+        }
+        worker.postMessage({ id, url });
+      } catch {
+        fail();
+      }
+    });
+    if (signal.aborted) return;
+    // Never replay a callback if script evaluation on the main thread fails.
+    if (code !== undefined) return complete(code);
+    return fallback();
+  };
+}
+
 function shell(layout: (typeof layouts)[number], clientBuild?: string) {
   let html = readFileSync(new URL("./h5Dev.html", import.meta.url), "utf8");
   for (const key of ["platform", "style", "settings", "defines", "main", "engine"] as const)
@@ -240,12 +328,15 @@ function shell(layout: (typeof layouts)[number], clientBuild?: string) {
   const monsterRuntime = existsSync(featureRuntimePath)
     ? readFileSync(featureRuntimePath, "utf8")
     : "";
+  const bundleWorker = clientBuild
+    ? "(" + installBundleWorker.toString() + ")(" + isGameBundleUrl.toString() + ");"
+    : "";
   return new Map([
     ["index.html", html],
     ["bridge.js", "(" + bridge.toString() + ")(" + bridgeArgs.join(",") + ");(" + installH5Gestures.toString() + ")()"],
     [
       "preview.js",
-      "(" +
+      bundleWorker + "(" +
         preview.toString() +
         ")(" +
         JSON.stringify(H5_SHARED_ASSET_DEFAULTS) +
@@ -254,6 +345,10 @@ function shell(layout: (typeof layouts)[number], clientBuild?: string) {
         ")",
     ],
     ["basis-worker.js", "(" + basisWorkerMain.toString() + ")()"],
+    // Reuse the verified local launcher unchanged. No remote code executes
+    // in the worker, and no session, device header or BIN is passed to it.
+    ["bundle-worker.js", "self.window = self; importScripts(" + JSON.stringify("./" + layout.main) +
+      ");(" + bundleWorkerMain.toString() + ")(" + isGameBundleUrl.toString() + ");"],
     [
       "feature-runtime.js",
       monsterRuntime + ";(" + installMonsterH5Helpers.toString() + ")();",
@@ -346,6 +441,7 @@ export function mountH5(directory: string): Connect.NextHandleFunction {
         name === "bridge.js" ||
         name === "preview.js" ||
         name === "basis-worker.js" ||
+        (name === "bundle-worker.js" && clientBuild) ||
         name === "feature-runtime.js" ||
         file
       ) {
@@ -998,38 +1094,20 @@ function bridge(login: string, clientBuild: string | null = null) {
       }
       report("features");
       reportFeatures("loading", availableScripts, loadedScripts, failedScripts);
-      try {
-        if (!(client as { __MONSTER_H5_BUILTINS__?: unknown }).__MONSTER_H5_BUILTINS__) {
-          await loadScript("feature-runtime.js", "H5 feature runtime failed to load");
-        }
-      } catch {
-        // Individual feature scripts report runtime-error if builtins are unavailable.
-      }
-
-      let authTerminatedReason: H5FeatureFailureReason | null = null;
-      for (const scriptName of availableScripts) {
-        if (signal.aborted) break;
-        const skipped = blocked.get(scriptName) ??
-          (dependencies.get(scriptName)?.some((parent) => !loadedScripts.includes(parent))
-            ? "dependency-failed"
-            : undefined);
-        if (skipped) {
-          failedScripts.push({ name: scriptName, reason: skipped });
-          continue;
-        }
-        if (expired()) {
-          failedScripts.push({ name: scriptName, reason: "aborted" });
-          continue;
-        }
-
-        if (authTerminatedReason) {
-          failedScripts.push({ name: scriptName, reason: authTerminatedReason });
-          continue;
-        }
-
+      // Fetch independent bundles ahead of evaluation, bounded by the next
+      // three positions. Never prefetch a dependency until its parent ran.
+      type Download = { code: string } | { reason: H5FeatureFailureReason };
+      const pending = new Map<string, Promise<Download>>();
+      let denied: H5FeatureFailureReason | undefined;
+      const skipReason = (name: string): H5FeatureFailureReason | undefined =>
+        blocked.get(name) ??
+        (dependencies.get(name)?.some((parent) => !loadedScripts.includes(parent))
+          ? "dependency-failed"
+          : undefined);
+      async function download(name: string): Promise<Download> {
         try {
           const response = await fetch(
-            "/api/h5/features/" + encodeURIComponent(scriptName) + "/bundle",
+            "/api/h5/features/" + encodeURIComponent(name) + "/bundle",
             {
               method: "GET",
               headers,
@@ -1039,85 +1117,65 @@ function bridge(login: string, clientBuild: string | null = null) {
               signal: loading,
             },
           );
-          if (expired()) throw loading.reason;
-
-          if (!response.ok) {
-            const reason: H5FeatureFailureReason =
-              response.status === 404
-                ? "not-found"
-                : response.status === 401
-                  ? "unauthorized"
-                  : response.status === 409
-                    ? "conflict"
-                    : "http-error";
-            failedScripts.push({ name: scriptName, reason });
-            if (reason === "unauthorized" || reason === "conflict") {
-              authTerminatedReason = reason;
-            }
-            reportFeatures(
-              "loading",
-              availableScripts,
-              loadedScripts,
-              failedScripts,
-            );
-            continue;
+          if (expired()) return { reason: denied ?? "aborted" };
+          if (response.status === 401 || response.status === 409) {
+            denied = response.status === 401 ? "unauthorized" : "conflict";
+            budget.abort();
+            return { reason: denied };
           }
-
-          const contentType = response.headers.get("content-type") ?? "";
-          if (
-            contentType &&
-            !/javascript|ecmascript/i.test(contentType)
-          ) {
-            failedScripts.push({ name: scriptName, reason: "invalid-bundle" });
-            reportFeatures(
-              "loading",
-              availableScripts,
-              loadedScripts,
-              failedScripts,
-            );
-            continue;
-          }
-
+          if (!response.ok)
+            return { reason: response.status === 404 ? "not-found" : "http-error" };
+          const type = response.headers.get("content-type");
+          if (type && !/javascript|ecmascript/i.test(type))
+            return { reason: "invalid-bundle" };
           const code = await response.text();
-          if (expired()) throw loading.reason;
-          if (!code.trim() || code.length > 512 * 1024) {
-            failedScripts.push({ name: scriptName, reason: "invalid-bundle" });
-            reportFeatures(
-              "loading",
-              availableScripts,
-              loadedScripts,
-              failedScripts,
-            );
-            continue;
-          }
-
-          const initialized = await initialize(code);
-          if (signal.aborted) break;
-          if (initialized) loadedScripts.push(scriptName);
-          else failedScripts.push({
-            name: scriptName,
-            reason: expired() ? "aborted" : "runtime-error",
-          });
-          reportFeatures(
-            "loading",
-            availableScripts,
-            loadedScripts,
-            failedScripts,
-          );
+          return code.trim() && code.length <= 512 * 1024
+            ? { code }
+            : { reason: "invalid-bundle" };
         } catch {
-          if (signal.aborted) break;
-          failedScripts.push({
-            name: scriptName,
-            reason: expired() ? "aborted" : "network-error",
-          });
-          reportFeatures(
-            "loading",
-            availableScripts,
-            loadedScripts,
-            failedScripts,
-          );
+          return { reason: denied ?? (expired() ? "aborted" : "network-error") };
         }
       }
+      function fillWindow(start: number) {
+        for (const name of availableScripts.slice(start, start + 3)) {
+          if (expired()) return;
+          if (!pending.has(name) && !skipReason(name))
+            pending.set(name, download(name));
+        }
+      }
+      if (!expired()) {
+        fillWindow(0);
+        if (!(client as { __MONSTER_H5_BUILTINS__?: unknown }).__MONSTER_H5_BUILTINS__) {
+          try {
+            await Promise.race([
+              loadScript("feature-runtime.js", "H5 feature runtime failed to load"),
+              stopped,
+            ]);
+          } catch {
+            // Each extension still reports its own initialization failure.
+          }
+        }
+      }
+      for (const [index, name] of availableScripts.entries()) {
+        if (signal.aborted) break;
+        fillWindow(index);
+        let reason = skipReason(name) ?? denied;
+        if (!reason && !expired()) {
+          const result = await Promise.race([pending.get(name), stopped]);
+          pending.delete(name);
+          if (signal.aborted) break;
+          if (!result || expired()) reason = denied ?? "aborted";
+          else if ("reason" in result) reason = result.reason;
+          else if (await initialize(result.code)) loadedScripts.push(name);
+          else reason = denied ?? (expired() ? "aborted" : "runtime-error");
+        } else {
+          reason ??= "aborted";
+        }
+        if (signal.aborted) break;
+        if (reason) failedScripts.push({ name, reason });
+        reportFeatures("loading", availableScripts, loadedScripts, failedScripts);
+      }
+      pending.clear();
 
       clearTimeout(timer);
       if (!signal.aborted) {
@@ -1205,7 +1263,12 @@ function preview(
     installRemoteAssetLoader?(): void;
     boot?(): Promise<void>;
     cc?: {
-      director?: { getScene?: () => unknown };
+      Director?: { EVENT_AFTER_SCENE_LAUNCH?: string };
+      director?: {
+        getScene?: () => unknown;
+        once?: (event: string, listener: () => void) => void;
+        off?: (event: string, listener: () => void) => void;
+      };
       renderer?: {
         device?: { ext?: (name: string) => unknown };
       };
@@ -1375,14 +1438,19 @@ function preview(
     const host = window.parent !== window ? window.parent : window.opener;
     host?.postMessage(message, location.origin);
   }
-  const watch = window.setInterval(() => {
+  const sceneEvent = client.cc?.Director?.EVENT_AFTER_SCENE_LAUNCH;
+  const onScene = () => {
     if (!settled && bootStarted && client.cc?.director?.getScene?.()) {
       settled = true;
       clearInterval(watch);
       clearTimeout(timeout);
+      if (sceneEvent) client.cc?.director?.off?.(sceneEvent, onScene);
       notify();
     }
-  }, 300);
+  };
+  // A real scene event avoids waiting up to 300 ms after the first scene.
+  // Keep the existing poll for older runtimes without Director events.
+  const watch = window.setInterval(onScene, 300);
   const timeout = window.setTimeout(
     () =>
       problem("游戏场景加载超时，请检查平台服务和资源。", "startup-timeout"),
@@ -1394,6 +1462,7 @@ function preview(
       settled = true;
       clearInterval(watch);
       clearTimeout(timeout);
+      if (sceneEvent) client.cc?.director?.off?.(sceneEvent, onScene);
     },
     { once: true },
   );
@@ -1627,8 +1696,7 @@ function preview(
     };
     const origEnsure = client.ensureBundleVers.bind(client);
     const origInstall = client.installRemoteAssetLoader.bind(client);
-    client.ensureBundleVers = async () => {
-      await origEnsure();
+    async function loadSharedIndex() {
       const platform =
         typeof client.PLATFORM === "string" && client.PLATFORM
           ? client.PLATFORM
@@ -1646,6 +1714,7 @@ function preview(
           "/api/v1/game-assets/index?" + query.toString(),
           {
             method: "GET",
+            priority: "low",
             credentials: "same-origin",
             cache: "no-store",
             redirect: "error",
@@ -1694,6 +1763,7 @@ function preview(
           string,
           { version: string; files: Map<string, SharedEntry> }
         >();
+        let processed = 0;
         for (const b of data.bundles) {
           if (
             typeof b?.name !== "string" ||
@@ -1703,6 +1773,10 @@ function preview(
             continue;
           const files = new Map<string, SharedEntry>();
           for (const f of b.files) {
+            if (++processed % 1024 === 0) {
+              await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+              if (client.__xyzwH5Abort?.signal.aborted) return;
+            }
             if (
               typeof f?.path !== "string" ||
               (f.format !== "png" && f.format !== "webp" && f.format !== "jpeg") ||
@@ -1754,18 +1828,28 @@ function preview(
           }
           bundles.set(b.name, { version: b.version, files });
         }
+        if (client.__xyzwH5Abort?.signal.aborted) return;
         sharedIndex = { releaseId: data.releaseId, bundles };
         postAssetStatus();
       } catch {
         sharedIndex = null;
       }
+    }
+    let requested = false;
+    client.ensureBundleVers = async () => {
+      // The release manifest is mandatory. An optional image index must not
+      // delay the launcher. Publish one complete mapping per game window.
+      if (!requested) {
+        requested = true;
+        void loadSharedIndex();
+      }
+      await origEnsure();
     };
     client.installRemoteAssetLoader = () => {
       origInstall();
       const downloader = client.cc?.assetManager?.downloader;
-      if (!sharedIndex || !downloader || typeof downloader.download !== "function")
+      if (!downloader || typeof downloader.download !== "function")
         return;
-      const activeIndex = sharedIndex;
       const origDownload = downloader.download.bind(downloader);
       const imageExts = new Set([".png", ".webp", ".jpg", ".jpeg"]);
       let resolvedKtx2Cap:
@@ -1837,7 +1921,8 @@ function preview(
       };
       downloader.download = (id, url, ext, options, onComplete) => {
         const lowerExt = typeof ext === "string" ? ext.toLowerCase() : "";
-        if (!imageExts.has(lowerExt))
+        const activeIndex = sharedIndex;
+        if (!activeIndex || !imageExts.has(lowerExt))
           return origDownload(id, url, ext, options, onComplete);
         const bundleVers =
           downloader.bundleVers ?? client._CCSettings?.bundleVers;
@@ -1985,6 +2070,7 @@ function preview(
     installSharedAssetHook();
     try {
       bootStarted = true;
+      if (sceneEvent) client.cc?.director?.once?.(sceneEvent, onScene);
       await client.boot();
     } catch {
       problem("游戏客户端启动失败，请检查资源和平台 SDK。");

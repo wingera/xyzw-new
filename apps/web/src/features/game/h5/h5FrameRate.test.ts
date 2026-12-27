@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyH5FrameRateToWindow,
+  initializeH5FrameRate,
   loadSavedH5Fps,
   readH5FrameRateFromWindow,
   saveH5Fps,
@@ -12,6 +13,7 @@ function createMockH5Window() {
   let nextRafId = 100;
   const rafQueue = new Map<number, FrameRequestCallback>();
   const clearedTimeouts: number[] = [];
+  const cancelled: number[] = [];
   let mainLoopCalls = 0;
 
   const game = {
@@ -48,6 +50,7 @@ function createMockH5Window() {
       rafQueue.delete(id);
     },
     cancelAnimFrame(id: number) {
+      cancelled.push(id);
       rafQueue.delete(id);
     },
     clearTimeout(id: number) {
@@ -68,7 +71,7 @@ function createMockH5Window() {
     return mainLoopCalls;
   }
 
-  return { win, game, director, clearedTimeouts, stepFrames };
+  return { win, game, director, clearedTimeouts, cancelled, stepFrames, rafQueue };
 }
 
 test("h5FrameRate persists and validates saved FPS preference", () => {
@@ -90,10 +93,11 @@ test("h5FrameRate persists and validates saved FPS preference", () => {
 });
 
 test("applyH5FrameRateToWindow enforces exact 15/30/60/120 FPS via pure rAF on 120Hz displays and blocks game resets", () => {
-  const { win, game, clearedTimeouts, stepFrames } = createMockH5Window();
+  const { win, game, clearedTimeouts, cancelled, stepFrames } = createMockH5Window();
 
   assert.equal(applyH5FrameRateToWindow(win, 120), true);
-  assert.ok(clearedTimeouts.includes(7), "previous Cocos intervalId must be cancelled");
+  assert.deepEqual(cancelled, [7]);
+  assert.deepEqual(clearedTimeouts, []);
   assert.equal(readH5FrameRateFromWindow(win), 120);
 
   // 120Hz display (8.333ms/frame) over 120 ticks (~1s): 120 FPS runs every tick
@@ -116,4 +120,31 @@ test("applyH5FrameRateToWindow enforces exact 15/30/60/120 FPS via pure rAF on 1
   // Switch to 15 FPS on 60Hz display (16.667ms/frame) over 60 ticks -> ~15 calls
   assert.equal(applyH5FrameRateToWindow(win, 15), true);
   assert.equal(stepFrames(60, 1000 / 60, 9000), 15);
+});
+
+test("120 FPS is capped on faster displays and cannot outrun the refresh rate", () => {
+  for (const hz of [60, 90, 120, 144, 165, 240]) {
+    const { win, stepFrames, rafQueue } = createMockH5Window();
+    applyH5FrameRateToWindow(win, 120);
+    assert.equal(stepFrames(hz * 10, 1000 / hz, 0), Math.min(hz, 120) * 10);
+    assert.equal(rafQueue.size, 1);
+  }
+});
+
+test("a stall drops obsolete deadlines and repeated setup preserves a user's choice", () => {
+  const { win, game, stepFrames, rafQueue } = createMockH5Window();
+  initializeH5FrameRate(win);
+  assert.equal(game.getFrameRate(), 60);
+  assert.equal(stepFrames(120, 1000 / 120, 0), 60);
+  applyH5FrameRateToWindow(win, 30);
+  initializeH5FrameRate(win);
+  assert.equal(game.getFrameRate(), 30);
+  assert.equal(stepFrames(1, 0, 1000), 1);
+  assert.equal(stepFrames(2, 1000 / 60, 1380), 1);
+  game._paused = true;
+  assert.equal(stepFrames(5, 1000 / 60, 1500), 0);
+  assert.equal(rafQueue.size, 0);
+  game._runMainLoop();
+  assert.equal(stepFrames(60, 1000 / 60, 2000), 30);
+  assert.equal(rafQueue.size, 1);
 });

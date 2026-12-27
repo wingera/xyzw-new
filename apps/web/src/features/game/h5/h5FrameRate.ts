@@ -43,11 +43,7 @@ export interface H5FrameWindow extends Window {
 
 interface H5FrameRateControllerState {
   targetFps: H5FpsOption;
-  locked: boolean;
-  lastRenderMs: number;
-  nativeRAF: (cb: FrameRequestCallback) => number;
-  nativeCAF: (id: number) => void;
-  origSetFrameRate: (fps: number) => void;
+  lastRenderMs: number | null;
 }
 
 export function isH5FpsOption(value: unknown): value is H5FpsOption {
@@ -142,31 +138,17 @@ function installFrameRateController(
   const nativeCAF = win.cancelAnimationFrame.bind(win);
   const state: H5FrameRateControllerState = {
     targetFps: initialFps,
-    locked: true,
-    lastRenderMs: 0,
-    nativeRAF,
-    nativeCAF,
-    origSetFrameRate: game.setFrameRate.bind(game),
+    lastRenderMs: null,
   };
 
-  // Stop any previously scheduled loop (could be a setTimeout ID from Cocos's
-  // built-in _stTimeWithRAF or a native rAF ID).
+  // Timer IDs and rAF IDs have independent namespaces. Only cancel via
+  // the scheduler selected by Cocos, never an unrelated timer with the same ID.
   const prevId = game._intervalId;
   if (prevId) {
     try {
-      win.cancelAnimFrame?.(prevId);
+      (win.cancelAnimFrame ?? nativeCAF).call(win, prevId);
     } catch {
-      // Ignore mismatch between setTimeout and rAF handles.
-    }
-    try {
-      win.clearTimeout(prevId);
-    } catch {
-      // Ignore.
-    }
-    try {
       nativeCAF(prevId);
-    } catch {
-      // Ignore.
     }
     game._intervalId = 0;
   }
@@ -186,7 +168,7 @@ function installFrameRateController(
       nativeCAF(game._intervalId);
       game._intervalId = 0;
     }
-    state.lastRenderMs = 0;
+    state.lastRenderMs = null;
     game._paused = false;
 
     const tick = (now: number) => {
@@ -195,22 +177,14 @@ function installFrameRateController(
         return;
       }
       game._intervalId = nativeRAF(tick);
-      const target = state.targetFps;
-      if (target < 120) {
-        const minInterval = 1000 / target;
-        if (
-          state.lastRenderMs > 0 &&
-          now - state.lastRenderMs < minInterval - FRAME_EPSILON_MS
-        ) {
-          return;
-        }
-        state.lastRenderMs =
-          state.lastRenderMs === 0
-            ? now
-            : Math.max(state.lastRenderMs + minInterval, now - minInterval);
-      } else {
-        state.lastRenderMs = now;
-      }
+      const interval = 1000 / state.targetFps;
+      const last = state.lastRenderMs;
+      if (last !== null && now - last < interval - FRAME_EPSILON_MS) return;
+      // Preserve sub-frame phase on non-divisible refresh rates (e.g. 144 Hz).
+      // Drop missed deadlines after a stall instead of drawing catch-up bursts.
+      state.lastRenderMs = last === null || now - last >= 2 * interval
+        ? now
+        : last + interval;
       director.mainLoop(now);
     };
 
@@ -219,13 +193,7 @@ function installFrameRateController(
 
   // Prevent internal game tasks (e.g. HighFPSStartTask / AFK idle handler)
   // from silently resetting the user's chosen FPS cap back to 30/60.
-  game.setFrameRate = (next: number) => {
-    if (state.locked) {
-      syncGameFrameMeta(game, director, state.targetFps);
-      return;
-    }
-    state.origSetFrameRate(next);
-  };
+  game.setFrameRate = () => syncGameFrameMeta(game, director, state.targetFps);
 
   game.getFrameRate = () => state.targetFps;
 
@@ -245,9 +213,8 @@ export function applyH5FrameRateToWindow(
   const game = win.cc.game;
   const controller = installFrameRateController(win, fps);
   if (controller) {
+    if (controller.targetFps !== fps) controller.lastRenderMs = null;
     controller.targetFps = fps;
-    controller.locked = true;
-    controller.lastRenderMs = 0;
     syncGameFrameMeta(game, win.cc.director, fps);
     if (game._prepared && !game._paused && !game._intervalId) {
       game._runMainLoop?.();
@@ -265,4 +232,14 @@ export function readH5FrameRateFromWindow(
   if (!win) return undefined;
   if (win.__xyzwFpsCtrl) return win.__xyzwFpsCtrl.targetFps;
   return win.cc?.game?.getFrameRate?.();
+}
+
+// Apply a preference when the scene is ready, even if the toolbar is hidden.
+// Leaving the storage empty keeps a deliberate per-device choice distinguishable.
+export function initializeH5FrameRate(win: H5FrameWindow | undefined) {
+  if (!win?.cc?.game || win.__xyzwFpsCtrl) return;
+  const saved = loadSavedH5Fps();
+  const current = readH5FrameRateFromWindow(win);
+  const target = saved ?? (current === 30 ? 60 : current);
+  if (isH5FpsOption(target)) applyH5FrameRateToWindow(win, target);
 }

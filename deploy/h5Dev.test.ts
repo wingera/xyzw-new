@@ -328,6 +328,7 @@ test("the packaged game and local server use the same complete project assets", 
 // login helper and scene. No downloaded engine, BIN or game service is used.
 function gamePage(
   mode: "success" | "login-error" | "boot-error" | "delayed-scene" = "success",
+  emitSceneEvent = false,
 ) {
   const files = bundledH5();
   const origin = "https://workbench.test";
@@ -374,6 +375,7 @@ function gamePage(
   }
   let boots = 0;
   let scene: object | null = mode === "delayed-scene" ? null : {};
+  let onScene: (() => void) | undefined;
   const canvases = new Map<string, { id: string }>();
   if (mode === "delayed-scene")
     canvases.set("LoadingCanvas", { id: "LoadingCanvas" });
@@ -410,7 +412,17 @@ function gamePage(
     AbortSignal,
     localStorage: {} as Storage,
     sessionStorage: {} as Storage,
-    cc: { director: { getScene: () => scene } },
+    cc: {
+      Director: emitSceneEvent ? { EVENT_AFTER_SCENE_LAUNCH: "after-scene" } : undefined,
+      director: {
+        getScene: () => scene,
+        once(event: string, callback: () => void) {
+          assert.equal(event, "after-scene");
+          onScene = callback;
+        },
+        off() { onScene = undefined; },
+      },
+    },
     async boot() {
       boots++;
       if (mode === "boot-error") throw new Error("synthetic failure");
@@ -463,6 +475,7 @@ function gamePage(
     launchScene() {
       assert.ok(canvases.has("GameCanvas"));
       scene = {};
+      onScene?.();
     },
     get boots() {
       return boots;
@@ -477,6 +490,19 @@ function gamePage(
     },
   };
 }
+
+test("a launched scene reports ready once without waiting for the polling interval", async () => {
+  const page = gamePage("delayed-scene", true);
+  page.authorize();
+  await page.parse();
+  assert.equal(page.messages.some((m) => m.type === "ready"), false);
+  page.addGameCanvas();
+  page.launchScene();
+  page.launchScene();
+  assert.equal(page.messages.filter((m) => m.type === "ready").length, 1);
+  assert.ok(![...page.timers.values()].some((item) => item.delay === 300));
+  page.leave();
+});
 
 test("a failed mandatory script stops before collection, even with a valid HTML entry", async () => {
   const html = String(bundledH5().get("index.html"));
@@ -713,6 +739,7 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
 
   async function runScenario(opts: {
     indexEnvelope: unknown;
+    delayIndex?: boolean;
     objectBytes?: Uint8Array;
     objectHandler?: (init?: RequestInit) => Promise<Response>;
     abortDuringObjectFetch?: boolean;
@@ -727,6 +754,8 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
     const objectSignals: Array<AbortSignal | undefined> = [];
     const origDownloadCalls: string[] = [];
     let completedImage: unknown = null;
+    let releaseIndex: (() => void) | undefined;
+    let installed = false;
     const listeners = new Map<string, Set<(event: unknown) => void>>();
     const listen = (name: string, fn: (event: unknown) => void) => {
       const group = listeners.get(name) ?? new Set();
@@ -825,6 +854,7 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
       async boot() {
         await this.ensureBundleVers();
         this.installRemoteAssetLoader();
+        installed = true;
       },
       async fetch(url: string, init?: RequestInit) {
         fetchedUrls.push(url);
@@ -839,6 +869,8 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
           });
         }
         if (url.startsWith("/api/v1/game-assets/index?")) {
+          if (opts.delayIndex)
+            await new Promise<void>((resolve) => { releaseIndex = resolve; });
           return Response.json(opts.indexEnvelope, { status: 200 });
         }
         if (url === objectUrl) {
@@ -873,6 +905,14 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
     fire("DOMContentLoaded");
     await new Promise<void>((resolve) => setTimeout(resolve, 25));
 
+    if (opts.delayIndex) {
+      assert.ok(installed, "shared mapping must never block game startup");
+      downloader.download("early", remoteUrl, ".png", {}, () => {});
+      assert.deepEqual(origDownloadCalls, [remoteUrl]);
+      assert.ok(releaseIndex);
+      releaseIndex();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
     if (opts.abortDuringObjectFetch) {
       let abortedSeen = false;
       downloader.download("hero", remoteUrl, ".png", {}, (_err, img) => {
@@ -942,6 +982,13 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
   assert.equal(lastHitStatus?.releaseId, "rel-20261220");
   assert.equal(lastHitStatus?.hits, 1);
   assert.equal(lastHitStatus?.fallbacks, 0);
+
+  const late = await runScenario({
+    delayIndex: true, indexEnvelope: { ok: true, data: indexData },
+  });
+  assert.deepEqual(late.origDownloadCalls, [remoteUrl]);
+  assert.equal(late.fetchedUrls.filter((u) => u === objectUrl).length, 1);
+  assert.ok(late.completedImage);
 
   // 2. Hash mismatch on shared object falls back to origin downloader exactly once
   const corrupted = new Uint8Array(pngBytes);
@@ -1765,6 +1812,7 @@ for (const pending of ["download", "initialization"] as const) {
       "/api/h5/sessions/context",
       "/api/h5/features/d1.js/bundle",
       "/api/h5/features/d2.js/bundle",
+      "/api/h5/features/d3.js/bundle",
     ]);
     const status = run.status();
     assert.equal(status?.phase, "settled");
@@ -1783,6 +1831,44 @@ for (const pending of ["download", "initialization"] as const) {
     }
     run.leave();
     assert.equal(run.sandbox.__cleanupCount, pending === "download" ? 1 : 2);
+  });
+}
+
+test("prefetch stays bounded, never runs later bundles early or fetches a pending dependency", async () => {
+  const run = await runFeatureScenario({
+    scripts: ["d1.js", "d2.js", "d3.js", "d4.js", "d5.js"],
+    pendingDownload: "d1.js",
+    featurePlan: { requires: { "d2.js": ["d1.js"] }, blocked: [] },
+    bundles: { "d3.js": { status: 200, body: "__initCount++" } },
+  });
+  assert.deepEqual(run.requests.slice(1).map(({ url }) => url), [
+    "/api/h5/features/d1.js/bundle", "/api/h5/features/d3.js/bundle",
+  ]);
+  assert.equal(run.sandbox.__initCount, 0);
+  run.leave();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(run.sandbox.__initCount, 0);
+  assert.equal(run.boots, 0);
+});
+
+for (const status of [401, 409]) {
+  test("parallel extension authorization failure " + status + " stops remaining work", async () => {
+    const run = await runFeatureScenario({
+      scripts: ["d1.js", "d2.js", "d3.js", "d4.js"],
+      pendingDownload: "d1.js",
+      bundles: {
+        "d2.js": { status },
+        "d3.js": { status: 200, body: "__initCount++" },
+      },
+    });
+    assert.equal(run.boots, 1);
+    assert.equal(run.sandbox.__initCount, 0);
+    assert.equal(run.requests.filter(({ url }) => url.endsWith("/context")).length, 1);
+    assert.ok(!run.requests.some(({ url }) => url.includes("d4.js")));
+    assert.deepEqual(run.status()?.loaded, []);
+    assert.deepEqual(run.status()?.failed, ["d1.js", "d2.js", "d3.js", "d4.js"].map(
+      (name) => ({ name, reason: status === 401 ? "unauthorized" : "conflict" }),
+    ));
   });
 }
 
@@ -1816,4 +1902,92 @@ test("a late login skips optional scripts to preserve scene startup time", async
   assert.equal(run.sandbox.__initCount, 0);
   assert.equal(run.boots, 1);
   run.leave();
+});
+
+test("packaged worker uses only the local launcher and recognized static bundle URLs", async () => {
+  const worker = String(bundledH5().get("bundle-worker.js"));
+  const calls: string[] = [];
+  const replies: unknown[] = [];
+  const scope = {
+    importScripts(url: string) {
+      assert.equal(url, "./main.2a00e.js");
+    },
+    async loadJscAndDecode(url: string, done: (source: string) => void) {
+      calls.push(url);
+      done("synthetic");
+    },
+    postMessage(msg: unknown) { replies.push(structuredClone(msg)); },
+    onmessage: async (_event: { data: unknown }) => {},
+  };
+  runInNewContext("globalThis.self = globalThis;" + worker, scope);
+  const url = "https://xxz-xyzw-res.hortorgames.com/remote/game/index.test.jsc";
+  for (const invalid of [
+    url + "?q=1", url + "#part", url.replace("game/", "unrelated/"),
+    url.replace("https:", "http:"), url.replace("game/", "game/../"),
+    url.replace(".com/", ".com.example.org/"), "/game/index.html",
+  ]) await scope.onmessage({ data: { id: 1, url: invalid } });
+  assert.deepEqual(calls, []);
+  await scope.onmessage({ data: { id: 2, url } });
+  assert.deepEqual(calls, [url]);
+  assert.deepEqual(replies, [{ id: 2, code: "synthetic" }]);
+});
+
+test("bundle callbacks are correlated, never replayed on throw, and abandoned on close", async () => {
+  const files = bundledH5();
+  const url = "https://xxz-xyzw-res.hortorgames.com/remote/launcher/index.demo.jsc";
+  const sent: Array<{ id: number; url: string }> = [];
+  let worker: MockWorker;
+  let stops = 0;
+  let fallback = 0;
+  const calls: string[] = [];
+  class MockWorker {
+    constructor(path: string) {
+      assert.equal(path, "/game/bundle-worker.js");
+      worker = this;
+    }
+    onmessage: (event: { data: object }) => void = () => {};
+    onerror: () => void = () => {};
+    postMessage(message: { id: number; url: string }) { sent.push(structuredClone(message)); }
+    terminate() { stops++; }
+  }
+  const create = () => {
+    const controller = new AbortController();
+    const win = {
+      Worker: MockWorker,
+      __xyzwH5Abort: controller,
+      __xyzwH5Ready: new Promise(() => {}),
+      async loadJscAndDecode(_url: string, done: (text: string) => void) {
+        fallback++;
+        done("fallback");
+      },
+      document: { querySelector: () => ({ hidden: true }) },
+      setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+      addEventListener() {},
+    };
+    runInNewContext("globalThis.window = globalThis;" + files.get("preview.js"), win);
+    return win;
+  };
+  const win = create();
+  const a = win.loadJscAndDecode(url, (text) => calls.push(text));
+  const b = win.loadJscAndDecode(url, (text) => calls.push(text));
+  assert.deepEqual(sent, [{ id: 1, url }, { id: 2, url }]);
+  worker!.onmessage({ data: { id: 2, code: "B" } });
+  worker!.onmessage({ data: { id: 1, code: "A" } });
+  worker!.onmessage({ data: { id: 1, code: "late" } });
+  await Promise.all([a, b]);
+  assert.deepEqual(calls, ["B", "A"]);
+  const failure = win.loadJscAndDecode(url, () => { throw new Error("callback"); });
+  worker!.onmessage({ data: { id: 3, code: "fail" } });
+  await assert.rejects(failure, /callback/);
+  assert.equal(fallback, 0);
+  const ended = win.loadJscAndDecode(url, (text) => calls.push(text));
+  win.__xyzwH5Abort.abort();
+  await ended;
+  assert.equal(stops, 1);
+  assert.equal(fallback, 0);
+  const retry = create().loadJscAndDecode(url, (text) => calls.push(text));
+  worker!.onerror();
+  await retry;
+  assert.equal(fallback, 1);
+  assert.deepEqual(calls, ["B", "A", "fallback"]);
 });

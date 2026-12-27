@@ -1,4 +1,5 @@
-import { memo, useCallback } from "react";
+import { memo, useCallback, useEffect, useRef } from "react";
+import { getSameOriginH5Window, initializeH5FrameRate } from "./h5FrameRate";
 import { Link } from "react-router";
 import { AlertCircle, Check, Loader2, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -99,8 +100,18 @@ export const EmbeddedGameFrame = memo(function EmbeddedGameFrame({
   isFocused,
   onFrameNode,
 }: EmbeddedGameFrameProps) {
+  const frame = useRef<HTMLIFrameElement | null>(null);
+  useEffect(() => {
+    if (session.phase !== "ready") return;
+    try {
+      initializeH5FrameRate(getSameOriginH5Window(frame.current));
+    } catch {
+      // An unsupported or unloading client keeps its original frame scheduler.
+    }
+  }, [session.phase, session.launchSeq]);
   const frameRef = useCallback(
     (node: HTMLIFrameElement | null) => {
+      frame.current = node;
       attachGameFrame(session.roleId, session.launchSeq, node);
       onFrameNode(session.roleId, node);
     },
