@@ -1042,3 +1042,55 @@ test("claimHangup5 runs despite claimHangup interval, empty chests skip without 
   );
   assert.equal(chests, 0);
 });
+
+test("daily.openBoxes3 falls back to single chest openings when multi-box number is rejected", async (t) => {
+  const { db, id } = setup();
+  t.after(() => db.$client.close());
+  const settings = RoleSettingValuesSchema.parse({
+    "daily.openBoxes3": true,
+    "daily.openBoxType": "wood",
+  });
+  const nowSec = Math.floor(Date.now() / 1000);
+  let chests = 10;
+  const numbers: number[] = [];
+  const warnings: string[] = [];
+  const send: Send = async (command, payload) => {
+    commands[command].payload.parse(payload ?? {});
+    if (command === "role_getroleinfo") {
+      return {
+        role: {
+          diamond: 0,
+          gold: 0,
+          items: { 2001: chests },
+          dailyTask: { dailyTime: nowSec, complete: {} },
+        },
+      };
+    }
+    if (command === "item_openbox") {
+      const n = Number(payload?.number);
+      numbers.push(n);
+      if (n !== 1 && n !== 10) {
+        throw new GameFailure("游戏服务拒绝请求（错误码 9999999）", true);
+      }
+      chests -= n;
+      return {};
+    }
+    return {};
+  };
+  await daily(
+    db,
+    id,
+    () => settings,
+    send,
+    (msg, level) => {
+      if (level === "warn") warnings.push(msg);
+    },
+    undefined,
+    undefined,
+    undefined,
+    async () => {},
+  );
+  assert.deepEqual(numbers, [3, 1, 1, 1]);
+  assert.equal(chests, 7);
+  assert.ok(warnings.some((w) => w.includes("错误码 9999999")));
+});

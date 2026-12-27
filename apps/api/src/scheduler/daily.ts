@@ -8,7 +8,11 @@ import { ne } from "drizzle-orm";
 import { AutomationKeySchema, type RoleSettingValues } from "@xyzw/contracts";
 import { formation } from "../modules/game/formation.js";
 import { fillMonthly, monthlyPeriod } from "../modules/game/monthly.js";
-import type { PaceWait } from "../modules/game/battles.js";
+import {
+  defaultPaceWait,
+  RESOURCE_CONSUME_PACE_MS,
+  type PaceWait,
+} from "../modules/game/battles.js";
 import type { Db } from "../db/client.js";
 import { dailyActions } from "../db/schema/game.js";
 import { gameDate, runScheduledResource, type Send } from "../modules/game/actions.js";
@@ -221,21 +225,37 @@ export async function daily(
     "daily.openBoxes3",
     async (s) => {
       const itemId = chestBox[s["daily.openBoxType"]][0];
-      await runScheduledResource(
-        (cmd, payload) => {
-          const latest = settings();
-          if (
-            cmd === "item_openbox" &&
-            (gameDate() !== day ||
-              !latest["daily.openBoxes3"] ||
-              latest["daily.openBoxType"] !== s["daily.openBoxType"])
-          )
-            throw new Error("Chest plan changed");
-          return send(cmd, payload);
-        },
-        { actionId: "chest", itemId, count: boxCount },
-        wait,
-      );
+      const openSend: Send = (cmd, payload) => {
+        const latest = settings();
+        if (
+          cmd === "item_openbox" &&
+          (gameDate() !== day ||
+            !latest["daily.openBoxes3"] ||
+            latest["daily.openBoxType"] !== s["daily.openBoxType"])
+        )
+          throw new Error("Chest plan changed");
+        return send(cmd, payload);
+      };
+      try {
+        await runScheduledResource(
+          openSend,
+          { actionId: "chest", itemId, count: boxCount },
+          wait,
+        );
+      } catch (error) {
+        if (!(error instanceof GameFailure && error.rejected && boxCount > 1))
+          throw error;
+        log("批量开箱被拒（" + error.message + "），改按单次开启补足", "warn");
+        const pace = wait ?? defaultPaceWait;
+        for (let i = 0; i < boxCount; i++) {
+          if (i > 0) await pace(RESOURCE_CONSUME_PACE_MS);
+          await runScheduledResource(
+            openSend,
+            { actionId: "chest", itemId, count: 1 },
+            wait,
+          );
+        }
+      }
     },
     boxCount > 0,
   );

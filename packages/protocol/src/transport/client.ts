@@ -366,7 +366,9 @@ export function createClient(
               const detail = REJECTION_MESSAGES.get(msg.code);
               waiter.finish(
                 undefined,
-                detail ? `游戏服务拒绝请求（${detail}）` : "游戏服务拒绝请求",
+                detail
+                  ? `游戏服务拒绝请求（${detail}）`
+                  : `游戏服务拒绝请求（错误码 ${msg.code}）`,
               );
               return;
             }

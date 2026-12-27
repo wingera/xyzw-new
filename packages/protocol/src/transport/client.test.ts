@@ -289,7 +289,7 @@ test("known camp and activity rejection codes return human-readable Chinese mess
     [7900023, "游戏服务拒绝请求（已达到使用次数上限）"],
     [12400000, "游戏服务拒绝请求（挂机奖励领取过于频繁）"],
     [12400160, "游戏服务拒绝请求（请先开始功法残卷收集）"],
-    [9999999, "游戏服务拒绝请求"],
+    [9999999, "游戏服务拒绝请求（错误码 9999999）"],
   ] as const) {
     const pending = client.sendCommand("role", {
       command: "club_getinfo",
