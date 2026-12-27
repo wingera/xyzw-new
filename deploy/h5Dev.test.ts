@@ -740,6 +740,7 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
   async function runScenario(opts: {
     indexEnvelope: unknown;
     delayIndex?: boolean;
+    closeBeforeDraw?: boolean;
     objectBytes?: Uint8Array;
     objectHandler?: (init?: RequestInit) => Promise<Response>;
     abortDuringObjectFetch?: boolean;
@@ -755,6 +756,7 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
     const origDownloadCalls: string[] = [];
     let completedImage: unknown = null;
     let releaseIndex: (() => void) | undefined;
+    let afterDraw: (() => void) | undefined;
     let installed = false;
     const listeners = new Map<string, Set<(event: unknown) => void>>();
     const listen = (name: string, fn: (event: unknown) => void) => {
@@ -846,7 +848,15 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
       GAME_VERSION: "1.89.8-wx",
       _CCSettings: { bundleVers: { game: "637cb" } },
       cc: {
-        director: { getScene: () => ({}) },
+        Director: { EVENT_AFTER_DRAW: "draw" },
+        director: {
+          getScene: () => ({}),
+          once(key: string, callback: () => void) {
+            assert.equal(key, "draw");
+            afterDraw = callback;
+          },
+          off() { afterDraw = undefined; },
+        },
         assetManager: { downloader },
       },
       async ensureBundleVers() {},
@@ -905,6 +915,18 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
     fire("DOMContentLoaded");
     await new Promise<void>((resolve) => setTimeout(resolve, 25));
 
+    assert.ok(installed && afterDraw);
+    assert.ok(!fetchedUrls.some((url) => url.includes("/game-assets/index")));
+    const draw = afterDraw;
+    if (opts.closeBeforeDraw) {
+      fire("pagehide");
+      assert.equal(afterDraw, undefined);
+      draw();
+      assert.ok(!fetchedUrls.some((url) => url.includes("/game-assets/index")));
+      return { messages, fetchedUrls, objectSignals, origDownloadCalls, completedImage, abortedSeen: false };
+    }
+    draw();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     if (opts.delayIndex) {
       assert.ok(installed, "shared mapping must never block game startup");
       downloader.download("early", remoteUrl, ".png", {}, () => {});
@@ -989,6 +1011,7 @@ test("packaged preview.js parses { ok: true, data, meta } shared asset index, hi
   assert.deepEqual(late.origDownloadCalls, [remoteUrl]);
   assert.equal(late.fetchedUrls.filter((u) => u === objectUrl).length, 1);
   assert.ok(late.completedImage);
+  await runScenario({ closeBeforeDraw: true, indexEnvelope: { ok: true, data: indexData } });
 
   // 2. Hash mismatch on shared object falls back to origin downloader exactly once
   const corrupted = new Uint8Array(pngBytes);

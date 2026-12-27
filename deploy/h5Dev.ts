@@ -1263,7 +1263,7 @@ function preview(
     installRemoteAssetLoader?(): void;
     boot?(): Promise<void>;
     cc?: {
-      Director?: { EVENT_AFTER_SCENE_LAUNCH?: string };
+      Director?: { EVENT_AFTER_SCENE_LAUNCH?: string; EVENT_AFTER_DRAW?: string };
       director?: {
         getScene?: () => unknown;
         once?: (event: string, listener: () => void) => void;
@@ -1837,13 +1837,23 @@ function preview(
     }
     let requested = false;
     client.ensureBundleVers = async () => {
-      // The release manifest is mandatory. An optional image index must not
-      // delay the launcher. Publish one complete mapping per game window.
-      if (!requested) {
-        requested = true;
-        void loadSharedIndex();
-      }
       await origEnsure();
+      const signal = client.__xyzwH5Abort?.signal;
+      if (requested || signal?.aborted) return;
+      requested = true;
+      // Low priority alone cannot prevent a large index from blocking the
+      // tiny internal bundle on a shared connection. Let Cocos draw first.
+      const event = client.cc?.Director?.EVENT_AFTER_DRAW;
+      const director = client.cc?.director;
+      const begin = () => {
+        if (!signal?.aborted) void loadSharedIndex();
+      };
+      if (event && director?.once) {
+        director.once(event, begin);
+        signal?.addEventListener("abort", () => director.off?.(event, begin), { once: true });
+      } else {
+        begin();
+      }
     };
     client.installRemoteAssetLoader = () => {
       origInstall();
