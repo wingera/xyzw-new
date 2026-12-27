@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { readEnv } from "../../config/env.js";
 import { gameData } from "../../config/gameData.js";
 import { openDatabase } from "../../db/client.js";
 import { auditLogs } from "../../db/schema/auth.js";
@@ -1066,4 +1067,23 @@ test("bundled deploy/h5-scripts/manifest.json loads all 26 H5 scripts cleanly wi
   const f5 = loaded.features.find((f) => f.id === "f5");
   assert.deepEqual(f4?.conflictsWith, ["f5"]);
   assert.deepEqual(f5?.conflictsWith, ["f4"]);
+});
+
+test("bundled deploy/study-answers.json loads cleanly by default outside test env and allows empty opt-out", () => {
+  const answersPath = join(process.cwd(), "../../deploy/study-answers.json");
+  const loaded = gameData({ STUDY_ANSWERS_PATH: answersPath });
+  assert.equal(loaded.answers.size, 581);
+
+  const devEnv = readEnv({
+    ...env(),
+    NODE_ENV: "development",
+    STUDY_ANSWERS_PATH: undefined,
+  });
+  assert.ok(devEnv.STUDY_ANSWERS_PATH?.endsWith("study-answers.json"));
+  const optOut = readEnv({
+    ...env(),
+    NODE_ENV: "development",
+    STUDY_ANSWERS_PATH: "",
+  });
+  assert.equal(optOut.STUDY_ANSWERS_PATH, undefined);
 });

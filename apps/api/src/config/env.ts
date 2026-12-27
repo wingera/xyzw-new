@@ -6,6 +6,23 @@ import { z } from "zod";
 const bundledH5Manifest = fileURLToPath(
   new URL("../../../../deploy/h5-scripts/manifest.json", import.meta.url),
 );
+const bundledStudyAnswers = fileURLToPath(
+  new URL("../../../../deploy/study-answers.json", import.meta.url),
+);
+
+function resolveBundledPath(
+  input: string | undefined,
+  source: NodeJS.ProcessEnv,
+  bundled: string,
+) {
+  if (
+    input === undefined &&
+    source.NODE_ENV !== "test" &&
+    existsSync(bundled)
+  )
+    return bundled;
+  return input === "" ? undefined : input;
+}
 
 const secret = z
   .string()
@@ -147,18 +164,18 @@ const envSchema = z
 export type Env = z.output<typeof envSchema>;
 
 export function readEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const manifestInput = source.H5_FEATURE_MANIFEST;
-  const defaultManifest =
-    manifestInput === undefined &&
-    source.NODE_ENV !== "test" &&
-    existsSync(bundledH5Manifest)
-      ? bundledH5Manifest
-      : manifestInput === ""
-        ? undefined
-        : manifestInput;
   const result = envSchema.safeParse({
     ...source,
-    H5_FEATURE_MANIFEST: defaultManifest,
+    H5_FEATURE_MANIFEST: resolveBundledPath(
+      source.H5_FEATURE_MANIFEST,
+      source,
+      bundledH5Manifest,
+    ),
+    STUDY_ANSWERS_PATH: resolveBundledPath(
+      source.STUDY_ANSWERS_PATH,
+      source,
+      bundledStudyAnswers,
+    ),
     TASK_CRON_ENABLED:
       source.TASK_CRON_ENABLED ??
       (source.NODE_ENV === "production" ? "false" : "true"),

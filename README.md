@@ -170,7 +170,7 @@ node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))'
 | `GAME_WS_ENDPOINT` / `GAME_WS_ALLOWED_HOSTS` | 否 | 游戏服 WSS 连接地址及允许的主机白名单，移除后可禁用游戏直连 |
 | `IMPORT_ALLOWED_HOSTS` | 否 | 远程角色 JSON 导入允许的受信任 HTTPS 域名白名单，留空默认关闭 |
 | `SMTP_URL` / `SMTP_FROM` | 否 | 邮件重置密码所需的 SMTPS 连接与发件人地址（需成对配置） |
-| `STUDY_ANSWERS_PATH` | 否 | 可选的每周咸鱼学堂题库 JSON 文件路径（默认不加载本地文件，`.env.example` 与 `initEnv` 默认指向 `./data/answer.json`；需自备该文件或在角色设置中开启「同版游戏题表」） |
+| `STUDY_ANSWERS_PATH` | 否 | 可选的每周咸鱼学堂题库 JSON 文件路径（未设置且非测试环境自动加载内置 `deploy/study-answers.json`；设为空字符串可显式关闭） |
 | `H5_FEATURE_MANIFEST` | 否 | 可选的 H5 扩展功能清单文件路径 |
 | `GAME_ASSETS_ROOT` | 否 | 可选的 H5 共享静态资源根目录（须位于 Web 根目录与数据库目录之外且不含符号链接） |
 | `GAME_ASSETS_REMOTE_SYNC` | 否 | 是否允许管理员在后台触发固定官方源的受控资源同步，默认 `false`（需配合 `GAME_ASSETS_ROOT`） |
@@ -237,7 +237,7 @@ TASK_CRON_ENABLED=false npm run dev:api
 生产环境采用 **Node.js 24 + Nginx** 方案：
 
 1. 在仓库根目录执行 `npm ci && npm run build && npm run test`。
-2. 备份现有 SQLite 数据库，并通过进程管理器注入生产环境变量（`NODE_ENV=production`、HTTPS 域名 `CORS_ORIGINS`、持久化 `DB_PATH` 及独立密钥），以单实例运行 `npm -w @xyzw/api start`；生产环境如需后台定时任务，请显式设置 `TASK_CRON_ENABLED=true`（每周自动答题本地题库可配 `STUDY_ANSWERS_PATH=./data/answer.json`）。
+2. 备份现有 SQLite 数据库，并通过进程管理器注入生产环境变量（`NODE_ENV=production`、HTTPS 域名 `CORS_ORIGINS`、持久化 `DB_PATH` 及独立密钥），以单实例运行 `npm -w @xyzw/api start`；生产环境如需后台定时任务，请显式设置 `TASK_CRON_ENABLED=true`（每周自动答题未指定 `STUDY_ANSWERS_PATH` 时默认自动加载内置 `deploy/study-answers.json`）。
 3. 部署前端静态构建产物 `apps/web/dist/`（包含自动生成的 `game/` 目录），并在 HTTPS 站点中参考引入 [deploy/nginx/xyzw.conf](deploy/nginx/xyzw.conf)。
 
 完整的上线检查、H5 内嵌策略、可选外部授权上游及共享资源中心配置请参阅 [deploy/README.md](deploy/README.md)。

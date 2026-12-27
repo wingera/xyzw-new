@@ -257,6 +257,7 @@ test("bundled h5-scripts manifest and scripts are accepted by release check whil
   put("deploy/h5-scripts/manifest.json", "{}");
   put("deploy/h5-scripts/runtime.js", "/* runtime */");
   put("deploy/h5-scripts/d2.js", "/* d2 */");
+  put("deploy/study-answers.json", '[{"name":"q1","value":1}]');
   assert.equal(run("check").status, 0);
 
   put("deploy/h5-scripts/d1.js", "/* removed monster bundle */");

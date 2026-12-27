@@ -22,6 +22,4 @@ let text = readFileSync(file + ".example", "utf8").replace(
   },
 );
 if (initialized.size !== required.size) throw new Error("配置示例缺少必要字段");
-if (!/^STUDY_ANSWERS_PATH=/m.test(text))
-  text += "\nSTUDY_ANSWERS_PATH=./data/answer.json\n";
 writeFileSync(file, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
