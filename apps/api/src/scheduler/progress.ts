@@ -18,6 +18,39 @@ const booking = z.object({
     statistics: z.record(z.string(), z.int()),
   }),
 });
+function parseMatchRoom(room: unknown) {
+  const active = z
+    .union([
+      matchRoom,
+      z.object({ roomInfo: matchRoom }).transform((v) => v.roomInfo),
+    ])
+    .safeParse(room);
+  if (active.success) return active.data;
+  const record = z.record(z.string(), z.unknown()).safeParse(room);
+  if (record.success) {
+    const candidate =
+      record.data.roomInfo !== undefined
+        ? record.data.roomInfo
+        : record.data;
+    if (candidate === null) return null;
+    const nested = z.record(z.string(), z.unknown()).safeParse(candidate);
+    if (nested.success) {
+      const { roomId, startTime } = nested.data;
+      const isEmptyId =
+        roomId === undefined ||
+        roomId === null ||
+        roomId === 0 ||
+        roomId === "0";
+      const isEmptyTime =
+        startTime === undefined ||
+        startTime === null ||
+        startTime === 0 ||
+        startTime === "0";
+      if (isEmptyId && isEmptyTime) return null;
+    }
+  }
+  throw active.error;
+}
 export async function runMatch(
   send: Send,
   settings: Settings,
@@ -25,14 +58,15 @@ export async function runMatch(
   reserve: (
     key: "event.reserveMatchGold" | "event.reserveMatchGold.reward",
   ) => boolean,
+  log?: (text: string, level?: "warn") => void,
 ) {
   const room = await send("pkroom_getfightroominfo");
-  const { roomId, startTime } = z
-    .union([
-      matchRoom,
-      z.object({ roomInfo: matchRoom }).transform((v) => v.roomInfo),
-    ])
-    .parse(room);
+  const parsed = parseMatchRoom(room);
+  if (!parsed) {
+    log?.("暂无开放中的官方赛事房间，已跳过预约");
+    return;
+  }
+  const { roomId, startTime } = parsed;
   const read = async () => {
     const { role } = booking.parse(await send("role_getroleinfo"));
     if (role.dailyTask.dailyTime !== stamp)

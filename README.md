@@ -170,7 +170,7 @@ node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))'
 | `GAME_WS_ENDPOINT` / `GAME_WS_ALLOWED_HOSTS` | 否 | 游戏服 WSS 连接地址及允许的主机白名单，移除后可禁用游戏直连 |
 | `IMPORT_ALLOWED_HOSTS` | 否 | 远程角色 JSON 导入允许的受信任 HTTPS 域名白名单，留空默认关闭 |
 | `SMTP_URL` / `SMTP_FROM` | 否 | 邮件重置密码所需的 SMTPS 连接与发件人地址（需成对配置） |
-| `STUDY_ANSWERS_PATH` | 否 | 可选的每周咸鱼学堂题库 JSON 文件路径（默认 `./data/answer.json`） |
+| `STUDY_ANSWERS_PATH` | 否 | 可选的每周咸鱼学堂题库 JSON 文件路径（默认不加载本地文件，`.env.example` 与 `initEnv` 默认指向 `./data/answer.json`；需自备该文件或在角色设置中开启「同版游戏题表」） |
 | `H5_FEATURE_MANIFEST` | 否 | 可选的 H5 扩展功能清单文件路径 |
 | `GAME_ASSETS_ROOT` | 否 | 可选的 H5 共享静态资源根目录（须位于 Web 根目录与数据库目录之外且不含符号链接） |
 | `GAME_ASSETS_REMOTE_SYNC` | 否 | 是否允许管理员在后台触发固定官方源的受控资源同步，默认 `false`（需配合 `GAME_ASSETS_ROOT`） |

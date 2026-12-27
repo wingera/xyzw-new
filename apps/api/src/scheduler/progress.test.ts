@@ -276,6 +276,34 @@ test("book and claim only the same room, including negative claimed IDs", async 
     t.mock.timers.tick(5000);
   }
   assert.deepEqual(actions, ["pkroom_appoint", "pkroom_appointreward"]);
+
+  const notes: string[] = [];
+  for (const inactive of [
+    {},
+    { roomInfo: null },
+    { roomInfo: {} },
+    { roomId: 0, startTime: 0 },
+  ]) {
+    await runMatch(
+      checked(async (cmd) => {
+        assert.equal(cmd, "pkroom_getfightroominfo");
+        return inactive;
+      }),
+      () => v,
+      dailyTime,
+      () => true,
+      (text) => notes.push(text),
+    );
+  }
+  assert.equal(notes.length, 4);
+  await assert.rejects(() =>
+    runMatch(
+      checked(async () => ({ roomId: 42 })),
+      () => v,
+      dailyTime,
+      () => true,
+    ),
+  );
 });
 
 test("legacy and tower reward thresholds exclude claimed and incomplete tasks", async () => {

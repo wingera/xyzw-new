@@ -664,7 +664,7 @@ export async function daily(
   );
   await run(
     "event.reserveMatchGold",
-    () => runMatch(send, settings, current!.dailyTime, reserve),
+    () => runMatch(send, settings, current!.dailyTime, reserve, log),
     !!current,
     false,
   );
