@@ -30,6 +30,8 @@ import { runLegacy, runProgress, runMatch, towerClub } from "./progress.js";
 import { genieKeys, runGenie } from "./genie.js";
 import { runSkin } from "./skin.js";
 import { runStay, stayKeys } from "./stay.js";
+import { GameFailure } from "./gameFailure.js";
+import { readAssets } from "../modules/game/resources.js";
 import { recordDailyOutcome } from "../modules/task-control/dailyStatus.js";
 import { claimAchievements } from "./achievements.js";
 import { weeklyQuiz } from "./study.js";
@@ -132,6 +134,8 @@ export async function daily(
     if (!claimed.changes) log("当日已尝试，跳过 " + key);
     return claimed.changes === 1;
   }
+  const SKIPPED = Symbol("skipped");
+  const ALREADY = Symbol("already");
   async function run(
     key: Switch,
     work: (v: RoleSettingValues) => Promise<unknown>,
@@ -157,15 +161,15 @@ export async function daily(
     if (gameDate() !== day) throw new Error("Task day changed");
     if (once && !reserve(key)) return;
     try {
-      await work(v);
-      if (current)
+      const result = await work(v);
+      if (current && result !== ALREADY)
         recordDailyOutcome(
           db,
           id,
           day.replaceAll("/", "-"),
           key,
-          "pending",
-          "等待官方进度确认",
+          result === SKIPPED ? "skipped" : "pending",
+          result === SKIPPED ? "未满足执行条件或已达设定目标" : "等待官方进度确认",
         );
     } catch (error) {
       if (current)
@@ -196,16 +200,27 @@ export async function daily(
     )
   )
     log("缺少当日进度，跳过依赖进度的任务", "warn");
+  const chestBox = {
+    wood: [2001, "wooden-chest"],
+    bronze: [2002, "bronze-chest"],
+    gold: [2003, "golden-chest"],
+    platinum: [2004, "platinum-chest"],
+    diamond: [2005, "diamond-chest"],
+  } as const;
+  const chestCount = (() => {
+    try {
+      return readAssets(initial)[chestBox[v["daily.openBoxType"]][1]] ?? undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  const boxTarget = remaining(7, 3);
+  const boxCount =
+    chestCount === undefined ? boxTarget : Math.min(boxTarget, chestCount);
   await run(
     "daily.openBoxes3",
     async (s) => {
-      const itemId = {
-        wood: 2001,
-        bronze: 2002,
-        gold: 2003,
-        platinum: 2004,
-        diamond: 2005,
-      }[s["daily.openBoxType"]];
+      const itemId = chestBox[s["daily.openBoxType"]][0];
       await runScheduledResource(
         (cmd, payload) => {
           const latest = settings();
@@ -218,11 +233,11 @@ export async function daily(
             throw new Error("Chest plan changed");
           return send(cmd, payload);
         },
-        { actionId: "chest", itemId, count: remaining(7, 3) },
+        { actionId: "chest", itemId, count: boxCount },
         wait,
       );
     },
-    remaining(7, 3) > 0,
+    boxCount > 0,
   );
   await run(
     "daily.recruitEnable",
@@ -372,29 +387,28 @@ export async function daily(
         runProgress(send, settings, key, current!.dailyTime, () =>
           reserve(key),
         ),
-      remaining(hang ? 5 : 6, hang ? 5 : 3) > 0 &&
-        (!hang || !v["daily.claimHangup"] || ready),
+      remaining(hang ? 5 : 6, hang ? 5 : 3) > 0,
       false,
     );
   }
-  await run(
-    "daily.claimGongfa",
-    () =>
-      runLegacy(send, settings, "daily.claimGongfa", () =>
-        reserve("daily.claimGongfa"),
-      ),
-    !!current,
-    false,
-  );
-  await run(
-    "daily.gongfaRaiseCap",
-    () =>
-      runLegacy(send, settings, "daily.gongfaRaiseCap", () =>
-        reserve("daily.gongfaRaiseCap"),
-      ),
-    !!current,
-    false,
-  );
+  for (const key of ["daily.claimGongfa", "daily.gongfaRaiseCap"] as const) {
+    await run(
+      key,
+      async () => {
+        try {
+          await runLegacy(send, settings, key, () => reserve(key));
+        } catch (error) {
+          if (error instanceof GameFailure && error.rejected) {
+            log("跳过 " + key + "：" + error.message, "warn");
+            return SKIPPED;
+          }
+          throw error;
+        }
+      },
+      !!current,
+      false,
+    );
+  }
   if (current) await shopClub(send, settings, current.dailyTime, reserve);
   for (const key of stayKeys)
     await run(
@@ -468,11 +482,11 @@ export async function daily(
           weekday === 5 &&
           now.getUTCHours() < 12)
       )
-        return;
+        return SKIPPED;
       if (!plan.purchaseCnt || !plan.purchaseItemList.length) {
         if (!next["daily.blackMarketFallbackBuy"]) {
           log("游戏内黑市采购清单为空，跳过采购", "warn");
-          return;
+          return SKIPPED;
         }
         if (
           !(await fallbackBuy(
@@ -484,9 +498,9 @@ export async function daily(
             options,
           ))
         )
-          return;
+          return SKIPPED;
       } else {
-        if (!reserve("daily.blackMarket")) return;
+        if (!reserve("daily.blackMarket")) return ALREADY;
         await send("store_purchase");
       }
       const after = z

@@ -14,6 +14,7 @@ import {
   writeSettings,
 } from "../modules/roles/settings.js";
 import type { Send } from "../modules/game/actions.js";
+import { GameFailure } from "./gameFailure.js";
 import { daily } from "./daily.js";
 import { fallbackGoods, goods, shopKeys } from "./shops.js";
 import { knockout, runApex } from "./apex.js";
@@ -953,4 +954,91 @@ test("the three cash purchases and automatic mail deletion are inert even if imp
   );
   assert.deepEqual(sent, ["role_getroleinfo"]);
   assert.ok(disabled.every((k) => warnings.some((s) => s.includes(k))));
+});
+
+test("claimHangup5 runs despite claimHangup interval, empty chests skip without locking, and rejected legacy skips cleanly", async (t) => {
+  const { db, id } = setup();
+  t.after(() => db.$client.close());
+  const settings = RoleSettingValuesSchema.parse({
+    "daily.claimHangup": true,
+    "daily.claimHangup5": true,
+    "daily.hangupDuration": "8h5m",
+    "daily.openBoxes3": true,
+    "daily.openBoxType": "diamond",
+    "daily.claimGongfa": true,
+    "daily.gongfaRaiseCap": true,
+    "other.claimMail": true,
+  });
+  const nowSec = Math.floor(Date.now() / 1000);
+  let chests = 0;
+  let hangupClaims = 0;
+  let mailClaims = 0;
+  const complete: Record<string, number> = { 5: 4 };
+  let hangLastTime = nowSec - 60;
+  const warnings: string[] = [];
+  const send: Send = async (command, payload) => {
+    commands[command].payload.parse(payload ?? {});
+    if (command === "role_getroleinfo") {
+      return {
+        role: {
+          diamond: 0,
+          gold: 0,
+          items: { 2005: chests },
+          hangUp: { lastTime: hangLastTime },
+          dailyTask: { dailyTime: nowSec, complete },
+        },
+      };
+    }
+    if (command === "system_claimhangupreward") {
+      hangupClaims++;
+      hangLastTime = Math.floor(Date.now() / 1000);
+      complete[5] = -1;
+      return {};
+    }
+    if (command === "legacy_getinfo") {
+      throw new GameFailure("游戏服务拒绝请求（模块未开启）", true);
+    }
+    if (command === "item_openbox") {
+      chests -= Number(payload?.number ?? 0);
+      return {};
+    }
+    if (command === "mail_claimallattachment") {
+      mailClaims++;
+      return {};
+    }
+    return {};
+  };
+  await daily(
+    db,
+    id,
+    () => settings,
+    send,
+    (msg, level) => {
+      if (level === "warn") warnings.push(msg);
+    },
+    undefined,
+    undefined,
+    undefined,
+    async () => {},
+  );
+  assert.equal(hangupClaims, 1);
+  assert.equal(mailClaims, 1);
+  assert.equal(
+    warnings.filter((w) => w.includes("游戏服务拒绝请求（模块未开启）")).length,
+    2,
+  );
+  // Adding chests later in the same day still allows openBoxes3 to run because the earlier empty check did not reserve.
+  chests = 2;
+  await daily(
+    db,
+    id,
+    () => settings,
+    send,
+    () => {},
+    undefined,
+    undefined,
+    undefined,
+    async () => {},
+  );
+  assert.equal(chests, 0);
 });

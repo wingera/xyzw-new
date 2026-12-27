@@ -150,12 +150,13 @@ export async function runProgress(
     const { role } = progress.parse(await send("role_getroleinfo"));
     if (role.dailyTask.dailyTime !== stamp)
       throw new Error("Progress date changed");
-    const n = role.dailyTask.complete[condition];
+    // The game server omits dailyTask.complete keys while today's count is 0.
+    const n = role.dailyTask.complete[condition] ?? 0;
     return { count: n === -1 ? goal : n, last: role.hangUp?.lastTime };
   };
   let result = await read();
   let started = false;
-  while (result.count !== undefined && result.count < goal) {
+  while (result.count < goal) {
     if (hang) {
       if (!result.last || result.last * 1000 > Date.now()) return;
       const wait = result.last * 1000 + 5000 - Date.now();
@@ -195,10 +196,12 @@ export async function runLegacy(
   if (!settings()[key]) return;
   if (key === "daily.claimGongfa") {
     const start = role.hangUpBeginTime;
-    if (!start || start + 60 > Date.now() / 1000 || !reserve()) return;
+    const startMs = start && start < 1e12 ? start * 1000 : start;
+    if (!startMs || startMs + 60_000 > Date.now() || !reserve()) return;
     await send("legacy_claimhangup");
     const after = (await read()).hangUpBeginTime;
-    if (after === undefined || (after !== 0 && after <= start))
+    const afterMs = after && after < 1e12 ? after * 1000 : after;
+    if (afterMs === undefined || (afterMs !== 0 && afterMs <= startMs))
       throw new Error("Legacy claim not confirmed");
     return;
   }

@@ -166,14 +166,41 @@ test("daily progress requires current, increasing counts and stops on opt-out", 
     /not confirmed/,
   );
   delete complete[6];
+  v["daily.goldTouch"] = true;
+  let unconfirmedGold = false;
+  const resetSend = checked(async (cmd) => {
+    if (cmd === "role_getroleinfo")
+      return {
+        role: { dailyTask: { dailyTime, complete }, hangUp: { lastTime } },
+      };
+    if (cmd === "system_buygold") {
+      gold++;
+      if (!unconfirmedGold) complete[6] = (complete[6] ?? 0) + 1;
+      return {};
+    }
+    assert.fail(cmd);
+  });
   await runProgress(
-    send,
+    resetSend,
     () => v,
     "daily.goldTouch",
     dailyTime,
     () => true,
   );
-  assert.equal(gold, 2);
+  assert.equal(gold, 5);
+  delete complete[6];
+  unconfirmedGold = true;
+  await assert.rejects(
+    runProgress(
+      resetSend,
+      () => v,
+      "daily.goldTouch",
+      dailyTime,
+      () => true,
+    ),
+    /not confirmed/,
+  );
+  assert.equal(gold, 6);
 });
 
 test("genie honors slots and counters, stops on defeat and confirms weekly sweep", async () => {
@@ -483,4 +510,26 @@ test("genie and deep sea use confirmed fifth and sixth presets, never unverified
   settings["dungeon.lampEnable"] = false;
   await run();
   assert.deepEqual(used, [1, 5]);
+});
+
+test("legacy claim supports 13-digit millisecond hangUpBeginTime", async () => {
+  const v = RoleSettingValuesSchema.parse({ "daily.claimGongfa": true });
+  const roleLegacy = { hangUpBeginTime: Date.now() - 120_000 };
+  let claimed = 0;
+  const send = checked(async (cmd) => {
+    if (cmd === "legacy_getinfo") return { roleLegacy };
+    if (cmd === "legacy_claimhangup") {
+      claimed++;
+      roleLegacy.hangUpBeginTime = Date.now();
+      return {};
+    }
+    assert.fail(cmd);
+  });
+  await runLegacy(
+    send,
+    () => v,
+    "daily.claimGongfa",
+    () => true,
+  );
+  assert.equal(claimed, 1);
 });

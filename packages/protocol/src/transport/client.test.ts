@@ -274,6 +274,7 @@ test("known camp and activity rejection codes return human-readable Chinese mess
   });
   await client.connect("role", randomUUID());
   for (const [code, expected] of [
+    [200160, "游戏服务拒绝请求（模块未开启）"],
     [400000, "游戏服务拒绝请求（未解锁该功能或道具不存在）"],
     [400010, "游戏服务拒绝请求（物品数量不足）"],
     [700020, "游戏服务拒绝请求（已经领取过这个任务）"],
