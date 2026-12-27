@@ -138,7 +138,7 @@ export function buildApp(
         env.WECHAT_DIRECT_SCAN &&
         !env.AUTHORIZED_GAME_ORIGIN &&
         env.GAME_WS_ENDPOINT === "wss://xxz-xyzw.hortorgames.com/agent"
-        ? directRenewal(db, env.TOKEN_ENCRYPTION_KEY, adapter, wechat)
+        ? directRenewal(db, env.TOKEN_ENCRYPTION_KEY, adapter, wechat, api.log)
         : undefined,
       options.wait,
     );

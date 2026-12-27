@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lte, ne } from "drizzle-orm";
 import { z } from "zod";
-import { bon, H5_BIN_MAX_BYTES, unpack } from "@xyzw/protocol";
+import { bon, H5_BIN_MAX_BYTES, prepareH5Bin, unpack } from "@xyzw/protocol";
 import type { Db } from "../../db/client.js";
 import { bins } from "../../db/schema/workbench.js";
 import { scannedRoles } from "../../db/schema/game.js";
@@ -14,7 +14,7 @@ import {
   gameRoleId,
   readLoginRoleId,
   readLoginServer,
-  checkLoginServer,
+  checkProfileServer,
   type DirectRole,
 } from "./direct.js";
 
@@ -219,29 +219,26 @@ export function storedGameRoleId(key: string, row: Role) {
 }
 
 export function hasDirectLogin(key: string, row: Role, source: ScanSource) {
+  if (source.hasScan) return true;
   const saved = unsealBytes(
     key,
     "role:" + row.userId + ":" + row.id,
     Buffer.from(row.encrypted, "base64"),
   );
   try {
-    const data: unknown = JSON.parse(saved.toString("utf8"));
-    const login = z
-      .object({
-        sessId: z.int().positive(),
-        connId: z.int().positive(),
-        isRestore: z.literal(0),
-      })
-      .catchall(z.unknown())
-      .parse(data);
-    const id = readLoginRoleId(login);
-    checkLoginServer(login, source.serverId);
-    return (
-      (!id || id === source.gameRoleId) &&
-      [login.roleToken, login.role_token, login.token, login.gameToken].some(
-        (v) => typeof v === "string" && !!v.trim(),
-      )
-    );
+    const raw = saved.toString("utf8");
+    let data: unknown;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      // A manually pasted raw string token has no structured identity to conflict.
+      return true;
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+    const id = readLoginRoleId(data);
+    if (id && id !== source.gameRoleId) return false;
+    checkProfileServer(data, source.serverId, id === source.gameRoleId);
+    return true;
   } catch {
     return false;
   } finally {
@@ -315,37 +312,106 @@ export function saveScannedBin(
     .run();
 }
 
-// An upload that matches an H5 identity is still user-provided input. Only a
-// file produced by a verified direct login can be used for unattended renewal.
-export function scanSource(db: Db, role: Role) {
+export type ScanSourceDiagnostic = {
+  reason:
+    | "stored_server_null"
+    | "scan_role_mismatch"
+    | "scan_stored_role_mismatch"
+    | "scan_stored_slot_mismatch"
+    | "duplicate_scan_owner"
+    | "missing_known_role_id"
+    | "role_stored_mismatch"
+    | "conflicting_scan_owner"
+    | "no_bin_rows"
+    | "bin_filter_mismatch"
+    | "ambiguous_bins";
+  hasScan: boolean;
+  hasAccountDigest: boolean;
+  rowCount: number;
+  scanBackedCount: number;
+};
+
+// Allow unattended renewal from any linked BIN whose H5 identity cleanly
+// resolves this role (verified direct scan, import-bin, or verified upload),
+// provided identity metadata does not conflict; directRenewal still verifies
+// the returned game profile identity and server slot before updating the role.
+export function scanSource(
+  db: Db,
+  role: Role,
+  key?: string,
+  onDiagnostic?: (diag: ScanSourceDiagnostic) => void,
+) {
   const scan = db
     .select()
     .from(scannedRoles)
     .where(eq(scannedRoles.roleId, role.id))
     .get();
-  if (!scan?.accountDigest || scan.gameRoleId !== role.gameRoleId) return;
-  const owners = db
-    .select({ id: roles.id })
-    .from(roles)
-    .innerJoin(scannedRoles, eq(scannedRoles.roleId, roles.id))
-    .where(
-      and(
-        eq(roles.userId, role.userId),
-        isNull(roles.deletedAt),
-        eq(scannedRoles.gameRoleId, scan.gameRoleId),
-        eq(scannedRoles.serverId, scan.serverId),
-      ),
+  const report = (
+    reason: ScanSourceDiagnostic["reason"],
+    rowCount = 0,
+    scanBackedCount = 0,
+  ): undefined => {
+    onDiagnostic?.({
+      reason,
+      hasScan: !!scan,
+      hasAccountDigest: !!scan?.accountDigest,
+      rowCount,
+      scanBackedCount,
+    });
+    return undefined;
+  };
+  const stored = !scan && key ? storedGameIdentity(key, role) : undefined;
+  if (!scan && stored?.serverId === null) return report("stored_server_null");
+
+  let expectedRoleId: string;
+  if (scan) {
+    if (role.gameRoleId && scan.gameRoleId !== role.gameRoleId)
+      return report("scan_role_mismatch");
+    const owners = db
+      .select({ id: roles.id })
+      .from(roles)
+      .innerJoin(scannedRoles, eq(scannedRoles.roleId, roles.id))
+      .where(
+        and(
+          eq(roles.userId, role.userId),
+          isNull(roles.deletedAt),
+          eq(scannedRoles.gameRoleId, scan.gameRoleId),
+          eq(scannedRoles.serverId, scan.serverId),
+        ),
+      )
+      .limit(2)
+      .all();
+    if (owners.length !== 1 || owners[0]?.id !== role.id)
+      return report("duplicate_scan_owner");
+    expectedRoleId = scan.gameRoleId;
+  } else {
+    const knownRoleId = role.gameRoleId ?? stored?.gameRoleId;
+    if (!knownRoleId) return report("missing_known_role_id");
+    if (
+      role.gameRoleId &&
+      stored?.gameRoleId &&
+      role.gameRoleId !== stored.gameRoleId
     )
-    .limit(2)
-    .all();
-  if (
-    owners.length !== 1 ||
-    owners[0]?.id !== role.id ||
-    (/^\d+服$/.test(role.server) &&
-      role.server !== (scan.serverId % 1_000_000) - 27 + "服")
-  )
-    return;
-  const files = db
+      return report("role_stored_mismatch");
+    const conflictingOwner = db
+      .select({ id: roles.id })
+      .from(roles)
+      .innerJoin(scannedRoles, eq(scannedRoles.roleId, roles.id))
+      .where(
+        and(
+          eq(roles.userId, role.userId),
+          ne(roles.id, role.id),
+          isNull(roles.deletedAt),
+          eq(scannedRoles.gameRoleId, knownRoleId),
+        ),
+      )
+      .limit(1)
+      .get();
+    if (conflictingOwner) return report("conflicting_scan_owner");
+    expectedRoleId = knownRoleId;
+  }
+
+  const rawRows = db
     .select({
       id: bins.id,
       sha256: bins.sha256,
@@ -354,34 +420,93 @@ export function scanSource(db: Db, role: Role) {
       serverId: bins.fileServerId,
       gameRoleId: bins.scanGameRoleId,
       declared: bins.declaredRoleId,
+      encrypted: bins.encrypted,
     })
     .from(bins)
     .where(
       and(
         eq(bins.userId, role.userId),
         eq(bins.roleId, role.id),
-        isNotNull(bins.scanGameRoleId),
+        lte(bins.sizeBytes, H5_BIN_MAX_BYTES),
       ),
     )
-    .limit(2)
+    .orderBy(asc(isNull(bins.scanGameRoleId)), desc(bins.uploadedAt), desc(bins.id))
+    .limit(50)
     .all();
-  const file = files[0];
-  if (
-    files.length !== 1 ||
-    !file ||
-    file.size > H5_BIN_MAX_BYTES ||
-    file.account !== scan.accountDigest ||
-    file.serverId !== scan.serverId ||
-    file.gameRoleId !== scan.gameRoleId ||
-    (file.declared && file.declared !== scan.gameRoleId)
-  )
-    return;
+  if (!rawRows.length) return report("no_bin_rows", 0, 0);
+
+  const rows = rawRows.map((file) => {
+    if (file.serverId != null || !key) return file;
+    let unsealed: Buffer | undefined;
+    try {
+      unsealed = unsealBytes(
+        key,
+        "bin:" + role.userId + ":" + file.id,
+        file.encrypted,
+      );
+      const meta = binMetadata(key, role.userId, unsealed);
+      return {
+        ...file,
+        account: file.account ?? meta.fileAccount,
+        serverId: meta.fileServerId,
+        declared: file.declared ?? meta.declaredRoleId,
+      };
+    } catch {
+      return file;
+    } finally {
+      unsealed?.fill(0);
+    }
+  });
+
+  const matching = rows.filter((file) => {
+    if (!file.serverId || file.serverId <= 0) return false;
+    if (file.gameRoleId && file.declared && file.gameRoleId !== file.declared)
+      return false;
+    if (scan) {
+      if (file.serverId !== scan.serverId) return false;
+      if (scan.accountDigest && file.account !== scan.accountDigest)
+        return false;
+      if (file.gameRoleId && file.gameRoleId !== scan.gameRoleId) return false;
+      if (file.declared && file.declared !== scan.gameRoleId) return false;
+      return (
+        file.gameRoleId === scan.gameRoleId ||
+        file.declared === scan.gameRoleId ||
+        (!!scan.accountDigest && file.account === scan.accountDigest)
+      );
+    }
+    if (stored?.serverId != null) {
+      if (file.serverId !== stored.serverId) return false;
+    } else if (/^\d+服$/.test(role.server)) {
+      if (role.server !== (file.serverId % 1_000_000) - 27 + "服")
+        return false;
+    }
+    return (file.gameRoleId ?? file.declared) === expectedRoleId;
+  });
+
+  const scanBacked = matching.filter((file) => file.gameRoleId !== null);
+  if (!matching.length)
+    return report(
+      "bin_filter_mismatch",
+      rows.length,
+      rows.filter((file) => file.gameRoleId !== null).length,
+    );
+  const pool = scanBacked.length ? scanBacked : matching;
+  const first = pool[0]!;
+  const distinctServers = new Set(pool.map((file) => file.serverId));
+  const distinctAccounts = new Set(
+    pool.map((file) => file.account).filter((v): v is string => v !== null),
+  );
+  if (distinctServers.size > 1 || distinctAccounts.size > 1)
+    return report("ambiguous_bins", rows.length, scanBacked.length);
+
   return {
-    id: file.id,
-    sha256: file.sha256,
-    account: scan.accountDigest,
-    serverId: scan.serverId,
-    gameRoleId: scan.gameRoleId,
+    id: first.id,
+    sha256: first.sha256,
+    account: first.account,
+    serverId: first.serverId!,
+    gameRoleId: expectedRoleId,
+    scanBacked: first.gameRoleId !== null,
+    hasScan: !!scan,
   };
 }
 
@@ -392,7 +517,9 @@ function linkedSource(role: Role, source: ScanSource) {
     eq(bins.userId, role.userId),
     eq(bins.roleId, role.id),
     eq(bins.sha256, source.sha256),
-    eq(bins.scanGameRoleId, source.gameRoleId),
+    source.scanBacked
+      ? eq(bins.scanGameRoleId, source.gameRoleId)
+      : isNull(bins.scanGameRoleId),
     lte(bins.sizeBytes, H5_BIN_MAX_BYTES),
   );
 }
@@ -413,17 +540,20 @@ export function openScanSource(
     "bin:" + role.userId + ":" + source.id,
     file.encrypted,
   );
-  const meta = binMetadata(key, role.userId, raw);
-  if (
-    createHash("sha256").update(raw).digest("hex") !== source.sha256 ||
-    meta.fileAccount !== source.account ||
-    meta.fileServerId !== source.serverId ||
-    (meta.declaredRoleId && meta.declaredRoleId !== source.gameRoleId)
-  ) {
+  try {
+    const meta = binMetadata(key, role.userId, raw);
+    if (
+      createHash("sha256").update(raw).digest("hex") !== source.sha256 ||
+      meta.fileAccount !== source.account ||
+      meta.fileServerId !== source.serverId ||
+      (meta.declaredRoleId && meta.declaredRoleId !== source.gameRoleId)
+    ) {
+      throw conflict();
+    }
+    return prepareH5Bin(raw);
+  } finally {
     raw.fill(0);
-    throw conflict();
   }
-  return raw;
 }
 
 export function refreshScannedBin(

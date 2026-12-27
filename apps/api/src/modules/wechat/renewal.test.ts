@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as next } from "node:timers/promises";
@@ -10,6 +11,8 @@ import { auditLogs } from "../../db/schema/auth.js";
 import { roles } from "../../db/schema/roles.js";
 import { bins } from "../../db/schema/workbench.js";
 import { bindings, scannedRoles } from "../../db/schema/game.js";
+import { iso } from "../../plugins/auth.js";
+import { seal, sealBytes } from "../auth/crypto.js";
 import { account, env, fixture, key } from "../../test/client.js";
 import { sample } from "../game/resources.js";
 import { accountBin } from "./direct.js";
@@ -122,6 +125,12 @@ async function setup(t: TestContext, overrides: NodeJS.ProcessEnv = {}) {
           };
         if (command === "presetteam_getinfo")
           return { command, ok: true, data: {} };
+        if (command === "fight_startlevel")
+          return { command, ok: true, data: { ver: 1 } };
+        if (command === "fight_calcleveltime")
+          return { command, ok: false, errorMessage: "游戏服务拒绝请求" };
+        if (command === "legionwar_getgoldmonthwarrank")
+          return { command, ok: true, data: { legionList: [] } };
         throw new Error("Unexpected command");
       },
     },
@@ -174,6 +183,7 @@ async function setup(t: TestContext, overrides: NodeJS.ProcessEnv = {}) {
       .all();
   return {
     db,
+    encryptionKey,
     state,
     marker,
     clients,
@@ -322,19 +332,18 @@ test("an expired grant, wrong slot, foreign role or unverifiable probe never rot
   }
 });
 
-test("manual, provider, ambiguous or unbound files and a disabled or non-official channel never exchange", async (t) => {
+test("provider, unverified, ambiguous or unbound files and a disabled or non-official channel never exchange", async (t) => {
   for (const mode of [
-    "manual",
+    "unverified_manual",
     "provider",
-    "multiple",
+    "ambiguous",
     "unlinked",
-    "uid",
     "metadata",
     "disabled",
     "renewal_off",
     "channel",
   ]) {
-    const { db, role, read, state, addFile } = await setup(
+    const { db, encryptionKey, role, read, state } = await setup(
       t,
       mode === "disabled"
         ? { WECHAT_DIRECT_SCAN: "false" }
@@ -347,13 +356,35 @@ test("manual, provider, ambiguous or unbound files and a disabled or non-officia
               }
             : {},
     );
-    if (mode === "manual") db.update(bins).set({ scanGameRoleId: null }).run();
+    if (mode === "unverified_manual") {
+      db.update(bins).set({ scanGameRoleId: null }).run();
+      db.update(scannedRoles).set({ accountDigest: null }).run();
+    }
     if (mode === "provider")
       db.insert(bindings).values({ roleId: role.id, encrypted: key() }).run();
-    if (mode === "multiple") addFile();
-    if (mode === "unlinked") db.update(bins).set({ roleId: null }).run();
-    if (mode === "uid")
+    if (mode === "ambiguous") {
       db.update(scannedRoles).set({ accountDigest: null }).run();
+      db.update(bins).set({ scanGameRoleId: null, declaredRoleId: gameRoleId }).run();
+      const extraBytes = accountBin({ uid: uid + 1, roleId: gameRoleId }, serverId);
+      const extraId = randomUUID();
+      db.insert(bins)
+        .values({
+          id: extraId,
+          userId: role.userId,
+          roleId: role.id,
+          filename: "other.bin",
+          sizeBytes: extraBytes.length,
+          sha256: createHash("sha256").update(extraBytes).digest("hex"),
+          uploadedAt: iso(),
+          encrypted: sealBytes(encryptionKey, "bin:" + role.userId + ":" + extraId, extraBytes),
+          scanGameRoleId: null,
+          fileServerId: serverId,
+          declaredRoleId: gameRoleId,
+          fileAccount: accountDigest(encryptionKey, role.userId, uid + 1),
+        })
+        .run();
+    }
+    if (mode === "unlinked") db.update(bins).set({ roleId: null }).run();
     if (mode === "metadata") db.update(bins).set({ fileServerId: 1028 }).run();
     await read(502);
     assert.equal(state.exchanges, 0, mode);
@@ -466,4 +497,153 @@ test("pausing the role during a renewal prevents even the replacement socket fro
   await read(409);
   assert.equal(state.connections, 1);
   assert.ok(current().encrypted === role.encrypted);
+});
+
+test("roles with H5-matched manual BIN, multiple BINs, null accountDigest, merged server label, or raw token renew cleanly", async (t) => {
+  for (const mode of ["manual_matched", "multiple_scan", "null_uid", "renamed_server", "raw_token"]) {
+    const { db, encryptionKey, read, state, current, role, addFile, id } = await setup(t);
+    if (mode === "manual_matched") db.update(bins).set({ scanGameRoleId: null }).run();
+    if (mode === "multiple_scan") addFile();
+    if (mode === "null_uid") db.update(scannedRoles).set({ accountDigest: null }).run();
+    if (mode === "renamed_server")
+      db.update(roles).set({ server: "9999服" }).where(eq(roles.id, id)).run();
+    if (mode === "raw_token")
+      db.update(roles)
+        .set({
+          encrypted: seal(
+            encryptionKey,
+            "role:" + role.userId + ":" + id,
+            "plain-raw-token-value",
+          ),
+        })
+        .where(eq(roles.id, id))
+        .run();
+    await read(200);
+    assert.equal(state.exchanges, 1, mode);
+    assert.equal(current().power, 45, mode);
+  }
+});
+
+test("scheduled pushing-levels triggers renewal when fight_startlevel reports expired credentials", async (t) => {
+  const { state, a, id } = await setup(t);
+  const run = c.TaskRunSummarySchema.parse(
+    await a.call("/tasks/" + id + "/run", 200, {
+      modules: ["pushing-levels"],
+    }),
+  );
+  await next();
+  assert.equal(state.exchanges, 1);
+  assert.deepEqual(state.calls.slice(0, 2), ["fight_startlevel", "role_getroleinfo"]);
+  const logs = c.TaskLogListSchema.parse(
+    await a.call("/tasks/runs/" + run.id + "/logs", 200, undefined, "GET"),
+  );
+  assert.ok(!logs.items.some((r) => r.message.includes("凭证已过期")));
+});
+
+test("merged same-slot host serverId or stale roleId in stored login and quick rankings actions renew cleanly", async (t) => {
+  const { db, encryptionKey, state, read, role, id } = await setup(t);
+  state.auth.serverId = 1_001_005;
+  db.update(roles)
+    .set({
+      encrypted: seal(
+        encryptionKey,
+        "role:" + role.userId + ":" + id,
+        JSON.stringify({
+          roleId: "999999",
+          serverId: 1_001_009,
+          token: key(),
+          sessId: 11,
+          connId: 12,
+          isRestore: 0,
+        }),
+      ),
+    })
+    .where(eq(roles.id, id))
+    .run();
+  await read(200);
+  assert.equal(state.exchanges, 1);
+
+  const goldBoard = await setup(t);
+  await goldBoard.a.call(goldBoard.base + "/rankings", 200, {
+    board: "gold",
+    group: 1,
+  });
+  assert.equal(goldBoard.state.exchanges, 1);
+  assert.deepEqual(goldBoard.state.calls, [
+    "legionwar_getgoldmonthwarrank",
+    "role_getroleinfo",
+    "legionwar_getgoldmonthwarrank",
+  ]);
+});
+
+test("authuser alias roleId matching trusted stored login renews when WS probe proves target gameRoleId", async (t) => {
+  const { db, encryptionKey, state, read, role, id, current } = await setup(t);
+  state.auth = { roleId: "88001", roleToken: key() };
+  db.update(roles)
+    .set({
+      encrypted: seal(
+        encryptionKey,
+        "role:" + role.userId + ":" + id,
+        JSON.stringify({
+          roleId: "88001",
+          roleToken: key(),
+          sessId: 21,
+          connId: 22,
+          isRestore: 0,
+        }),
+      ),
+    })
+    .where(eq(roles.id, id))
+    .run();
+  await read(200);
+  assert.equal(state.exchanges, 1);
+  assert.deepEqual(state.calls, ["role_getroleinfo", "role_getroleinfo"]);
+
+  const foreignAuth = await setup(t);
+  foreignAuth.state.auth = { roleId: "99999", roleToken: key() };
+  foreignAuth.db
+    .update(roles)
+    .set({
+      encrypted: seal(
+        foreignAuth.encryptionKey,
+        "role:" + foreignAuth.role.userId + ":" + foreignAuth.id,
+        JSON.stringify({
+          roleId: "88001",
+          roleToken: key(),
+          sessId: 21,
+          connId: 22,
+          isRestore: 0,
+        }),
+      ),
+    })
+    .where(eq(roles.id, foreignAuth.id))
+    .run();
+  await foreignAuth.read(502);
+  assert.equal(foreignAuth.state.connections, 1);
+
+  const foreignProbe = await setup(t);
+  foreignProbe.state.auth = { roleId: "88001", roleToken: key() };
+  foreignProbe.state.profile.roleId = "88001";
+  foreignProbe.db
+    .update(roles)
+    .set({
+      encrypted: seal(
+        foreignProbe.encryptionKey,
+        "role:" + foreignProbe.role.userId + ":" + foreignProbe.id,
+        JSON.stringify({
+          roleId: "88001",
+          roleToken: key(),
+          sessId: 21,
+          connId: 22,
+          isRestore: 0,
+        }),
+      ),
+    })
+    .where(eq(roles.id, foreignProbe.id))
+    .run();
+  const prevEncrypted = foreignProbe.current().encrypted;
+  await foreignProbe.read(502);
+  assert.equal(foreignProbe.state.connections, 2);
+  assert.equal(foreignProbe.current().encrypted, prevEncrypted);
+  assert.notEqual(current().encrypted, role.encrypted);
 });
