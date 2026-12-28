@@ -1381,7 +1381,7 @@ function preview(
     const origSend = NativeWS.prototype.send;
     NativeWS.prototype.send = function (
       this: WebSocket,
-      data: string | ArrayBufferLike | Blob | ArrayBufferView,
+      data: Parameters<WebSocket["send"]>[0],
     ) {
       if (isTapActive()) emit("out", this.url || "", data);
       return origSend.call(this, data);

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { bundledH5, localH5 } from "../../deploy/h5Dev";
+import { bundledH5, localH5 } from "../../deploy/h5Dev.ts";
 import { defineConfig, type Connect } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -34,7 +34,7 @@ export default defineConfig({
   resolve: {
     alias: {
       // 将 @ 映射到前端源码目录 apps/web/src
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   build: {
