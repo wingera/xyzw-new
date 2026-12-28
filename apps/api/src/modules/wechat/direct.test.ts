@@ -1715,7 +1715,7 @@ test("batch preview bounds input, verifies selection again and rolls back every 
 });
 
 test("a partial roster or disagreeing role identifiers cannot create false unique matches", async () => {
-  const hundred = Array.from({ length: 100 }, (_, i) => ({
+  const maxRoles = Array.from({ length: c.MAX_AUTHORIZED_ROLES }, (_, i) => ({
     roleId: i + 1,
     serverId: i + 100,
   }));
@@ -1724,9 +1724,9 @@ test("a partial roster or disagreeing role identifiers cannot create false uniqu
       fakeTransport({ serverList: () => gameReply({ roles: rows }) }),
       combUser,
     );
-  assert.equal((await read(hundred)).length, 100);
-  await assert.rejects(read([...hundred, { roleId: 101, serverId: 100 }]));
-  await assert.rejects(read([...hundred, { roleId: 1, serverId: 200 }]));
+  assert.equal((await read(maxRoles)).length, c.MAX_AUTHORIZED_ROLES);
+  await assert.rejects(read([...maxRoles, { roleId: c.MAX_AUTHORIZED_ROLES + 1, serverId: 100 }]));
+  await assert.rejects(read([...maxRoles, { roleId: 1, serverId: 200 }]));
   await assert.rejects(read([{ roleId: 7, id: 9, serverId: 100 }]));
 });
 

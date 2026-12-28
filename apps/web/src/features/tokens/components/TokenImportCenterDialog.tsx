@@ -69,8 +69,10 @@ import {
 } from "@/features/tokens/importRefresh";
 import {
   formatWxRolePower,
+  formatWxSelectAllLabel,
   hasDuplicateWxRoleNames,
   hasWxRolePower,
+  toggleAllWxRoleSelection,
   toggleWxRoleSelection,
 } from "@/features/tokens/wxRoleDisplay";
 import {
@@ -1847,15 +1849,11 @@ export function TokenImportCenterDialog({
                       type="button"
                       disabled={wxImporting}
                       onClick={() =>
-                        setSelectedWxIds(
-                          selectedWxIds.length === wxRoles.length
-                            ? []
-                            : wxRoles.map((role) => role.id)
-                        )
+                        setSelectedWxIds(toggleAllWxRoleSelection(selectedWxIds, wxRoles))
                       }
                       className="text-[12px] font-medium text-[var(--accent-primary)] transition-opacity hover:opacity-80 disabled:opacity-40 cursor-pointer"
                     >
-                      {selectedWxIds.length === wxRoles.length ? "清空选择" : "全选"}
+                      {formatWxSelectAllLabel(selectedWxIds.length, wxRoles.length)}
                     </button>
                   )}
                 </div>

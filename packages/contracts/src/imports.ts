@@ -21,6 +21,8 @@ export const ImportUrlSchema = z.strictObject({
   name: name.optional(),
   server: server.optional(),
 });
+export const MAX_AUTHORIZED_ROLES = 500;
+export const MAX_SCAN_IMPORT_ROLES = 100;
 export const AuthorizedRoleSchema = z.strictObject({
   id: z.string().min(1).max(128),
   name,
@@ -32,7 +34,7 @@ export const AuthorizedRoleSchema = z.strictObject({
 export const AuthorizedRolesSchema = z.object({
   items: z
     .array(AuthorizedRoleSchema)
-    .max(100)
+    .max(MAX_AUTHORIZED_ROLES)
     .refine((items) => new Set(items.map((r) => r.id)).size === items.length),
 });
 export const ScanParamsSchema = z.strictObject({ scanId: z.uuid() });
@@ -55,7 +57,7 @@ export const ScanImportSchema = z
     ids: z
       .array(AuthorizedRoleSchema.shape.id)
       .min(1)
-      .max(100)
+      .max(MAX_SCAN_IMPORT_ROLES)
       .refine((ids) => new Set(ids).size === ids.length),
     template: z
       .string()

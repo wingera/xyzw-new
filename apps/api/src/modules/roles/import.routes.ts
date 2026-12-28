@@ -281,13 +281,14 @@ export function importRoutes(
                 : "微信授权换取游戏账号失败，请重新扫码。",
             ),
           );
-          const roles = await listGameRoles(wechatTransport, combUser).catch(
-            (error: unknown) =>
-              fail(
-                error instanceof GameResponseError
-                  ? "读取角色列表失败。" + error.message
-                  : "微信授权已完成，读取游戏角色列表失败，请稍后重新扫码。",
-              ),
+          const roles = await listGameRoles(wechatTransport, combUser, (diag) =>
+            app.log.warn({ event: "wechat.direct.serverlist_failed", ...diag }),
+          ).catch((error: unknown) =>
+            fail(
+              error instanceof GameResponseError
+                ? "读取角色列表失败。" + error.message
+                : "微信授权已完成，读取游戏角色列表失败，请稍后重新扫码。",
+            ),
           );
           const current = scan(req, id);
           current.direct = {
@@ -665,6 +666,11 @@ export function importRoutes(
           avatarUrl = profile?.avatarUrl ?? null;
           return { roleId: profile?.gameRoleId, reason: verifyReason };
         },
+        {
+          allowMergedServer: true,
+          onDiagnostic: (diag) =>
+            app.log.warn({ event: "wechat.direct.authuser_failed", ...diag }),
+        },
       );
       const label = template.replace(/\{(server|name)\}/g, (_, key: string) =>
         key === "server" ? role.server : role.name,
@@ -986,9 +992,9 @@ export function importRoutes(
           eq(scannedRoles.accountDigest, scanRow.accountDigest),
         ),
       )
-      .limit(101)
+      .limit(c.MAX_AUTHORIZED_ROLES + 1)
       .all();
-    if (rows.length > 100) throw conflict();
+    if (rows.length > c.MAX_AUTHORIZED_ROLES) throw conflict();
     const pair = freshDirect(req);
     const live = pair?.[1].direct;
     const approved =
