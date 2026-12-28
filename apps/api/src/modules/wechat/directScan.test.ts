@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import * as c from "@xyzw/contracts";
-import { bon, pack } from "@xyzw/protocol";
+import { bon, pack, unpack } from "@xyzw/protocol";
 import {
   createStubProtocolAdapter,
   type GameProtocolAdapter,
@@ -304,4 +304,180 @@ test("QR scan import allows merged host, bare sub-role host, zero serverId, and 
   await d.call("register", 200, account());
   const badProbeScan = await startScan(d);
   await d.call(badProbeScan + "/import", 502, { ids: ["440462810"] });
+});
+
+test("standalone single BIN imports multiple roles of the same account without QR scan and binds matched H5 files", async (t) => {
+  const client = await setup(t, async (input) => {
+    if (input.url.pathname === "/login/serverlist") {
+      return gameReply({
+        roles: {
+          "1018248": { roleId: "440462810", name: "坤2", serverId: 18248, power: 5000 },
+          "18248": { roleId: "337016382", name: "基础号", serverId: 18248, power: 8000 },
+        },
+      });
+    }
+    if (input.url.pathname === "/login/authuser" && input.body instanceof Uint8Array) {
+      const req = bon.decode(unpack(input.body, 8192)) as { serverId: number };
+      return gameReply({
+        roleId: req.serverId === 1_018_248 ? "440462810" : "337016382",
+        serverId: req.serverId === 1_018_248 ? 18287 : 18232,
+        roleToken: "ws-secret",
+      });
+    }
+    throw new Error("unexpected " + input.url.href);
+  })();
+  await client.call("register", 200, account());
+  const original = accountBin(combUser, 1_018_248);
+  const previewRes = await client.app.inject({
+    method: "POST",
+    url: "/api/v1/roles/import-bin/preview",
+    cookies: client.cookies,
+    headers: {
+      "x-csrf-token": client.token,
+      "content-type": "multipart/form-data; boundary=single",
+    },
+    payload: Buffer.concat([
+      Buffer.from('--single\r\nContent-Disposition: form-data; name="file"; filename="kun2.bin"\r\n\r\n'),
+      original,
+      Buffer.from("\r\n--single--\r\n"),
+    ]),
+  });
+  assert.equal(previewRes.statusCode, 200);
+  assert.doesNotMatch(previewRes.body, /raw-scan-secret|combUser|encrypted/);
+  const preview = c.BinImportPreviewSchema.parse(previewRes.json().data);
+  assert.equal(preview.matchedRoleId, "440462810");
+  assert.deepEqual(
+    preview.items.map((item) => item.id),
+    ["337016382", "440462810"],
+  );
+
+  // Import BOTH roles from the single BIN preview (including the non-matched role on same account)
+  const imported = c.BatchImportRolesResponseSchema.parse(
+    await client.call("/roles/import-bin", 200, {
+      uploadToken: preview.uploadToken,
+      ids: ["440462810", "337016382"],
+      template: "{server}-{name}",
+    }),
+  );
+  assert.equal(imported.importedCount, 2);
+  for (const role of imported.items) {
+    const h5 = c.H5IdentitySchema.parse(
+      await client.call(`/game/roles/${role.id}/h5/identity`, 200, undefined, "GET"),
+    );
+    assert.equal(h5.state, "matched");
+  }
+  const bins = c.BinListSchema.parse(await client.call("/bins", 200, undefined, "GET")).items;
+  assert.equal(bins.length, 2);
+  const kunBin = bins.find((b) => b.fileServerId === 1_018_248)!;
+  assert.equal(kunBin.source, "manual_upload");
+  const dl = await client.app.inject({
+    url: `/api/v1/bins/${kunBin.id}/download`,
+    cookies: client.cookies,
+  });
+  assert.ok(dl.rawPayload.equals(original));
+
+  // Account-level BIN with serverId: null also previews all roles cleanly
+  const accountOnly = accountBin(combUser, null);
+  const nullServerRes = await client.app.inject({
+    method: "POST",
+    url: "/api/v1/roles/import-bin/preview",
+    cookies: client.cookies,
+    headers: {
+      "x-csrf-token": client.token,
+      "content-type": "multipart/form-data; boundary=acct",
+    },
+    payload: Buffer.concat([
+      Buffer.from('--acct\r\nContent-Disposition: form-data; name="file"; filename="acct.bin"\r\n\r\n'),
+      accountOnly,
+      Buffer.from("\r\n--acct--\r\n"),
+    ]),
+  });
+  assert.equal(nullServerRes.statusCode, 200);
+  const nullPreview = c.BinImportPreviewSchema.parse(nullServerRes.json().data);
+  assert.equal(nullPreview.matchedRoleId, null);
+  assert.equal(nullPreview.items.length, 2);
+});
+
+test("standalone batch BIN preview supports multiple accounts in one batch and caps distinct accounts at 10", async (t) => {
+  const client = await setup(t, async (input) => {
+    assert.ok(input.body instanceof Uint8Array);
+    const req = bon.decode(unpack(input.body, 8192)) as {
+      info: { uid: number };
+      serverId: number | null;
+    };
+    if (input.url.pathname === "/login/serverlist") {
+      if (req.info.uid === 1) {
+        return gameReply({
+          roles: { "1028": { roleId: "a1", name: "甲", serverId: 1028, power: 100 } },
+        });
+      }
+      if (req.info.uid === 2) {
+        return gameReply({
+          roles: { "2028": { roleId: "b1", name: "乙", serverId: 2028, power: 200 } },
+        });
+      }
+      return gameReply({ roles: {} });
+    }
+    if (input.url.pathname === "/login/authuser") {
+      return gameReply({
+        roleId: req.info.uid === 1 ? "a1" : "b1",
+        serverId: req.serverId,
+        roleToken: "ws-secret",
+      });
+    }
+    throw new Error("unexpected " + input.url.href);
+  })();
+  await client.call("register", 200, account());
+
+  async function batchUpload(files: Buffer[], expectedStatus = 200) {
+    const payload = Buffer.concat([
+      ...files.flatMap((file, i) => [
+        Buffer.from(
+          `--multi\r\nContent-Disposition: form-data; name="file"; filename="acct-${i}.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+        ),
+        file,
+        Buffer.from("\r\n"),
+      ]),
+      Buffer.from("--multi--\r\n"),
+    ]);
+    const res = await client.app.inject({
+      method: "POST",
+      url: "/api/v1/roles/import-bin/batch/preview",
+      cookies: client.cookies,
+      headers: {
+        "x-csrf-token": client.token,
+        "content-type": "multipart/form-data; boundary=multi",
+      },
+      payload,
+    });
+    assert.equal(res.statusCode, expectedStatus);
+    return res.json().data as unknown;
+  }
+
+  const binA = accountBin({ uid: 1, token: "tok-a" }, 1028);
+  const binB = accountBin({ uid: 2, token: "tok-b" }, 2028);
+  const preview = c.BinBatchPreviewSchema.parse(await batchUpload([binA, binB], 200));
+  assert.deepEqual(
+    preview.items.map((i) => i.id),
+    ["a1", "b1"],
+  );
+  const imported = c.BatchImportRolesResponseSchema.parse(
+    await client.call("/roles/import-bin", 200, {
+      uploadToken: preview.uploadToken,
+      ids: ["a1", "b1"],
+    }),
+  );
+  assert.equal(imported.importedCount, 2);
+  for (const role of imported.items) {
+    const h5 = c.H5IdentitySchema.parse(
+      await client.call(`/game/roles/${role.id}/h5/identity`, 200, undefined, "GET"),
+    );
+    assert.equal(h5.state, "matched");
+  }
+
+  // > 10 distinct accounts in one batch rejected with 400
+  const elevenAccounts = Array.from({ length: 11 }, (_, i) =>
+    accountBin({ uid: 100 + i, token: "t" }, 1028),
+  );
+  await batchUpload(elevenAccounts, 400);
 });

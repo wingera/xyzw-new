@@ -133,7 +133,7 @@ export function describeBinPreviewFileStatus(
       return {
         label: "未匹配角色",
         tone: "warn",
-        description: "未在当前扫码账号的已授权角色列表中找到对应角色。",
+        description: "未在该 BIN 所属游戏账号的角色列表中找到对应区服角色。",
       };
     case "ambiguous":
       return {

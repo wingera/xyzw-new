@@ -78,6 +78,7 @@ export const SwitchServerSchema = z.strictObject({
 export const BinImportPreviewSchema = AuthorizedRolesSchema.extend({
   uploadToken: z.uuid(),
   expiresAt: z.iso.datetime(),
+  matchedRoleId: AuthorizedRoleSchema.shape.id.nullable().optional(),
 });
 export const BIN_PREVIEW_FILES = 50;
 export const BIN_PREVIEW_FILE_BYTES = 1024 * 1024;
@@ -126,6 +127,6 @@ export const BinBatchPreviewSchema = BinImportPreviewSchema.extend({
   });
 export type BinBatchPreview = z.infer<typeof BinBatchPreviewSchema>;
 export const BinImportRequestSchema = ScanImportSchema.extend({
-  ids: ScanImportSchema.shape.ids.max(BIN_PREVIEW_FILES),
+  ids: ScanImportSchema.shape.ids.max(MAX_SCAN_IMPORT_ROLES),
   uploadToken: z.uuid(),
 });
