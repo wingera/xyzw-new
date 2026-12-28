@@ -481,3 +481,246 @@ test("standalone batch BIN preview supports multiple accounts in one batch and c
   );
   await batchUpload(elevenAccounts, 400);
 });
+
+test("standalone BIN import accepts heterogeneous .bin fields and verifies H5 identity cleanly", async (t) => {
+  const client = await setup(t, async (input) => {
+    if (input.url.pathname === "/login/serverlist") {
+      return gameReply({
+        roles: {
+          "1018248": { roleId: "440462810", name: "坤2", serverId: 18248, power: 5000 },
+        },
+      });
+    }
+    if (input.url.pathname === "/login/authuser") {
+      return gameReply({ roleId: "440462810", serverId: 18287, roleToken: "ws-secret" });
+    }
+    throw new Error("unexpected " + input.url.href);
+  })();
+  await client.call("register", 200, account());
+
+  const uploadSingle = async (bytes: Buffer, name: string) => {
+    const res = await client.app.inject({
+      method: "POST",
+      url: "/api/v1/roles/import-bin/preview",
+      cookies: client.cookies,
+      headers: {
+        "x-csrf-token": client.token,
+        "content-type": "multipart/form-data; boundary=het",
+      },
+      payload: Buffer.concat([
+        Buffer.from(`--het\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\n\r\n`),
+        bytes,
+        Buffer.from("\r\n--het--\r\n"),
+      ]),
+    });
+    assert.equal(res.statusCode, 200);
+    return c.BinImportPreviewSchema.parse(res.json().data);
+  };
+
+  // String serverId, zero roleId, JSON-string info
+  const rawStr = pack(
+    bon.encode({
+      platform: "hortor",
+      serverId: "1018248",
+      roleId: 0,
+      info: JSON.stringify(combUser),
+    }),
+    true,
+  );
+  const preview = await uploadSingle(rawStr, "slot1-str.bin");
+  assert.equal(preview.matchedRoleId, "440462810");
+  const imported = c.BatchImportRolesResponseSchema.parse(
+    await client.call("/roles/import-bin", 200, {
+      uploadToken: preview.uploadToken,
+      ids: ["440462810"],
+    }),
+  );
+  assert.equal(imported.importedCount, 1);
+  const h5 = c.H5IdentitySchema.parse(
+    await client.call(`/game/roles/${imported.items[0]!.id}/h5/identity`, 200, undefined, "GET"),
+  );
+  assert.equal(h5.state, "matched");
+
+  // Reusing consumed preview token returns an actionable 409 message
+  const stale = c.ApiErrorBodySchema.shape.error.parse(
+    await client.call("/roles/import-bin", 409, {
+      uploadToken: preview.uploadToken,
+      ids: ["440462810"],
+    }),
+  );
+  assert.match(stale.message, /预览已过期或失效/);
+
+  // Empty-uid info with empty string roleId also succeeds for a new account
+  const client2 = await setup(t, async (input) => {
+    if (input.url.pathname === "/login/serverlist") {
+      return gameReply({
+        roles: {
+          "1018248": { roleId: "440462810", name: "坤2", serverId: 18248, power: 5000 },
+        },
+      });
+    }
+    if (input.url.pathname === "/login/authuser") {
+      return gameReply({ roleId: "440462810", serverId: 18287, roleToken: "ws-secret" });
+    }
+    throw new Error("unexpected " + input.url.href);
+  })();
+  await client2.call("register", 200, account());
+  const rawNoUid = pack(
+    bon.encode({
+      platform: "hortor",
+      serverId: 1_018_248n,
+      roleId: "",
+      info: { uid: "", token: "tok" },
+    }),
+    true,
+  );
+  const res2 = await client2.app.inject({
+    method: "POST",
+    url: "/api/v1/roles/import-bin/preview",
+    cookies: client2.cookies,
+    headers: {
+      "x-csrf-token": client2.token,
+      "content-type": "multipart/form-data; boundary=nouid",
+    },
+    payload: Buffer.concat([
+      Buffer.from('--nouid\r\nContent-Disposition: form-data; name="file"; filename="nouid.bin"\r\n\r\n'),
+      rawNoUid,
+      Buffer.from("\r\n--nouid--\r\n"),
+    ]),
+  });
+  assert.equal(res2.statusCode, 200);
+  const preview2 = c.BinImportPreviewSchema.parse(res2.json().data);
+  const imp2 = c.BatchImportRolesResponseSchema.parse(
+    await client2.call("/roles/import-bin", 200, {
+      uploadToken: preview2.uploadToken,
+      ids: ["440462810"],
+    }),
+  );
+  const h5Two = c.H5IdentitySchema.parse(
+    await client2.call(`/game/roles/${imp2.items[0]!.id}/h5/identity`, 200, undefined, "GET"),
+  );
+  assert.equal(h5Two.state, "matched");
+});
+
+test("subslot BIN import reconciles existing manual unprefixed/merged/alias roles while enforcing slot isolation and paused diagnostics", async (t) => {
+  const makeClient = async () => {
+    const adapter: GameProtocolAdapter = {
+      ...createStubProtocolAdapter(),
+      getStatus: () => "disconnected",
+      async connect() {},
+      async sendCommand(_, { command }) {
+        if (command === "role_getroleinfo") {
+          return {
+            command,
+            ok: true,
+            data: { role: { roleId: "440462810", serverId: 18287, name: "坤2", diamond: 1, gold: 1, items: {} } },
+          };
+        }
+        return { command, ok: true, data: {} };
+      },
+    };
+    const client = await setup(
+      t,
+      async (input) => {
+        if (input.url.pathname === "/login/serverlist") {
+          return gameReply({
+            roles: {
+              "1018248": { roleId: "440462810", name: "坤2", serverId: 18248, power: 5000 },
+            },
+          });
+        }
+        if (input.url.pathname === "/login/authuser") {
+          return gameReply({ roleId: "440462810", serverId: 18287, roleToken: "ws-secret" });
+        }
+        throw new Error("unexpected " + input.url.href);
+      },
+      adapter,
+    )();
+    await client.call("register", 200, account());
+    return client;
+  };
+
+  const previewSlot1 = async (client: Awaited<ReturnType<typeof makeClient>>) => {
+    const bin = accountBin(combUser, 1_018_248);
+    const res = await client.app.inject({
+      method: "POST",
+      url: "/api/v1/roles/import-bin/preview",
+      cookies: client.cookies,
+      headers: {
+        "x-csrf-token": client.token,
+        "content-type": "multipart/form-data; boundary=s1",
+      },
+      payload: Buffer.concat([
+        Buffer.from('--s1\r\nContent-Disposition: form-data; name="file"; filename="s1.bin"\r\n\r\n'),
+        bin,
+        Buffer.from("\r\n--s1--\r\n"),
+      ]),
+    });
+    assert.equal(res.statusCode, 200);
+    return c.BinImportPreviewSchema.parse(res.json().data);
+  };
+
+  // 1) Manual role with unprefixed base serverId + merged display server label succeeds on subslot 1 BIN import
+  const c1 = await makeClient();
+  const manual = c.RoleSummarySchema.parse(
+    await c1.call("/roles", 200, {
+      name: "坤2",
+      server: "18260服",
+      rawToken: JSON.stringify({ roleId: "440462810", serverId: 18248, roleToken: "old" }),
+    }),
+  );
+  await c1.call(`/game/roles/${manual.id}/resources/refresh`, 200, {});
+  const p1 = await previewSlot1(c1);
+  const res1 = c.BatchImportRolesResponseSchema.parse(
+    await c1.call("/roles/import-bin", 200, { uploadToken: p1.uploadToken, ids: ["440462810"] }),
+  );
+  assert.equal(res1.outcomes?.[0]?.roleId, manual.id);
+  const h5 = c.H5IdentitySchema.parse(
+    await c1.call(`/game/roles/${manual.id}/h5/identity`, 200, undefined, "GET"),
+  );
+  assert.equal(h5.state, "matched");
+
+  // Pausing the now-scanned role yields an actionable 409 message instead of generic conflict
+  await c1.saveSettings(`/roles/${manual.id}/settings`, {
+    pausedUntil: new Date(Date.now() + 120_000).toISOString(),
+  });
+  const p1Paused = await previewSlot1(c1);
+  const pausedErr = c.ApiErrorBodySchema.shape.error.parse(
+    await c1.call("/roles/import-bin", 409, { uploadToken: p1Paused.uploadToken, ids: ["440462810"] }),
+  );
+  assert.match(pausedErr.message, /暂停|冷却/);
+
+  // 2) Manual role with Hortor alias roleId whose WS profile verified gameRoleId = 440462810 succeeds
+  const c2 = await makeClient();
+  const aliasRole = c.RoleSummarySchema.parse(
+    await c2.call("/roles", 200, {
+      name: "坤2",
+      server: "18221服",
+      rawToken: JSON.stringify({ roleId: "alias-999", serverId: 18287, roleToken: "old" }),
+    }),
+  );
+  await c2.call(`/game/roles/${aliasRole.id}/resources/refresh`, 200, {});
+  const p2 = await previewSlot1(c2);
+  const res2 = c.BatchImportRolesResponseSchema.parse(
+    await c2.call("/roles/import-bin", 200, { uploadToken: p2.uploadToken, ids: ["440462810"] }),
+  );
+  assert.equal(res2.outcomes?.[0]?.roleId, aliasRole.id);
+
+  // 3) Explicit cross-slot conflict (roleIndex: 0 or slot 2 serverId) MUST still reject with 409
+  for (const conflictingToken of [
+    { roleId: "440462810", serverId: 18248, roleIndex: 0, roleToken: "old" },
+    { roleId: "440462810", serverId: 2_018_248, roleToken: "old" },
+  ]) {
+    const cx = await makeClient();
+    await cx.call("/roles", 200, {
+      name: "18221服-坤2",
+      server: "18221服",
+      rawToken: JSON.stringify(conflictingToken),
+    });
+    const px = await previewSlot1(cx);
+    const err = c.ApiErrorBodySchema.shape.error.parse(
+      await cx.call("/roles/import-bin", 409, { uploadToken: px.uploadToken, ids: ["440462810"] }),
+    );
+    assert.match(err.message, /区服槽位/);
+  }
+});

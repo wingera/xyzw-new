@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { FastifyRequest } from "fastify";
+import type { FastifyBaseLogger, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   BIN_MAX_BYTES,
@@ -22,8 +22,47 @@ import {
   type DirectRole,
   type ServerListDiagnostic,
 } from "./direct.js";
-import { accountDigest } from "./roleFiles.js";
+import { accountDigest, type SameRoleConflictReason } from "./roleFiles.js";
 import type { WechatTransport } from "./transport.js";
+
+export type BinImportConflictReason =
+  | "preview_invalid"
+  | "preview_target_missing"
+  | "preview_changed"
+  | "role_paused"
+  | "role_busy"
+  | "reserve_conflict"
+  | "renew_state_changed"
+  | "existing_role_server_conflict"
+  | "upload_identity_unmatched"
+  | SameRoleConflictReason;
+
+const BIN_CONFLICT_MESSAGES: Record<BinImportConflictReason, string> = {
+  preview_invalid: "当前 BIN 预览已过期或失效，请重新选择 .bin 文件解析",
+  preview_target_missing: "当前 BIN 预览中未找到所选角色，请重新解析后重试",
+  preview_changed: "导入过程中 BIN 预览已过期或被替换，请重新选择 .bin 文件解析",
+  role_paused: "所选角色当前处于暂停或防顶号冷却中，请先恢复后再导入",
+  role_busy: "所选角色正在执行任务或已打开 H5，请稍后再试",
+  reserve_conflict: "所选角色正在执行任务、已打开 H5 或系统维护中，请稍后再试",
+  duplicate_scanned_role: "检测到同一游戏角色存在重复记录，无法自动覆盖导入",
+  account_mismatch: "该角色已绑定其他微信账号，无法用当前凭证覆盖导入",
+  duplicate_profiled_role: "检测到同一游戏角色存在重复记录，无法自动覆盖导入",
+  stored_server_conflict: "该角色已存在且保存的区服槽位与当前选择冲突，无法覆盖导入",
+  renew_state_changed: "导入过程中角色状态或凭证已变化，请刷新后重试",
+  existing_role_server_conflict:
+    "该角色已存在但绑定的区服槽位与当前选择不一致，请先检查已有角色",
+  upload_identity_unmatched:
+    "上传的 BIN 原件与所选角色身份核验未通过，请重新上传",
+};
+
+export function binImportConflict(
+  log: Pick<FastifyBaseLogger, "warn">,
+  reason: BinImportConflictReason,
+  detail?: Record<string, unknown>,
+): never {
+  log.warn({ event: "wechat.bin_import.conflict", reason, ...detail });
+  throw new ApiError(409, "CONFLICT", BIN_CONFLICT_MESSAGES[reason]);
+}
 
 const MAX_COMB_USER = 64 * 1024;
 const MAX_BATCH_BIN_ACCOUNTS = 10;

@@ -93,7 +93,13 @@ const loginServer = z
   .union([
     z.int(),
     z
+      .bigint()
+      .positive()
+      .max(1_000_000_000n)
+      .transform(Number),
+    z
       .string()
+      .trim()
       .regex(/^\d{1,10}$/)
       .transform(Number),
   ])

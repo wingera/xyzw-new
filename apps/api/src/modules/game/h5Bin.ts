@@ -103,7 +103,7 @@ export function compareMetadata(
   if (
     expected.conflicting ||
     (serverId !== undefined && serverId !== fileServerId) ||
-    (/^\d+服$/.test(server) && server !== displayServer) ||
+    (serverId === undefined && /^\d+服$/.test(server) && server !== displayServer) ||
     (declaredId && scanGameRoleId && declaredId !== scanGameRoleId) ||
     (fileRoleId && gameRoleId && fileRoleId !== gameRoleId) ||
     (account && fileAccount && account !== fileAccount)

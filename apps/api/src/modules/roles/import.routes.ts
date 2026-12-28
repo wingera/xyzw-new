@@ -49,6 +49,7 @@ import {
 } from "../wechat/roleFiles.js";
 import { previewContext, type BinPreview } from "../wechat/binPreview.js";
 import {
+  binImportConflict,
   previewStandaloneBatchBins,
   previewStandaloneSingleBin,
   type BinImportSession,
@@ -421,8 +422,11 @@ export function importRoutes(
         ),
       )
       .all();
-    if (existing.some(({ role }) => tasks.h5State(role) !== "ready"))
-      throw conflict();
+    for (const { role } of existing) {
+      const state = tasks.h5State(role);
+      if (state === "paused") binImportConflict(app.log, "role_paused", { state });
+      if (state !== "ready") binImportConflict(app.log, "role_busy", { state });
+    }
     return existing;
   }
 
@@ -510,8 +514,11 @@ export function importRoutes(
               : null;
             const selected = direct?.roles.get(id);
             const providerRole = linked?.get(id);
+            const slot = selected ? Math.floor(selected.serverId / 1_000_000) : undefined;
             const previous = selected
-              ? sameImportedRole(db, key, owner, input, selected, account)
+              ? sameImportedRole(db, key, owner, input, selected, account, (reason) =>
+                  binImportConflict(app.log, reason, { slot }),
+                )
               : providerRole
                 ? tasks.role(owner, providerRole)
                 : undefined;
@@ -525,13 +532,9 @@ export function importRoutes(
                 (previous.gameRoleId && previous.gameRoleId !== selected.id) ||
                 tasks.h5State(previous) !== "ready")
             )
-              throw conflict();
-            if (
-              selected &&
-              !previous &&
-              existing.some((r) => r.gameRoleId === id)
-            )
-              throw conflict();
+              binImportConflict(app.log, "renew_state_changed", { slot });
+            if (selected && !previous && existing.some((r) => r.gameRoleId === id))
+              binImportConflict(app.log, "existing_role_server_conflict", { slot });
             let name = input.name;
             for (
               let index = 1;
@@ -588,7 +591,9 @@ export function importRoutes(
                       ...meta,
                     })
                     .run();
-                  if (h5Identity(db, key, refreshedTarget, { binId: fileId }).state !== "matched") throw conflict();
+                  const checked = h5Identity(db, key, refreshedTarget, { binId: fileId });
+                  if (checked.state !== "matched")
+                    binImportConflict(app.log, "upload_identity_unmatched", { fileState: checked.state, slot });
                 } else if (linkRoleFile(db, refreshedTarget, matchFiles(direct).get(id))) linkedExisting = true;
                 else saveScannedBin(db, key, refreshedTarget, selected.id, bin);
               }
@@ -830,25 +835,35 @@ export function importRoutes(
           preview.allowAccountRoles ? preview.roleAccount.has(roleId) : preview.files.has(roleId),
         )
       )
-        throw conflict();
+        binImportConflict(app.log, "preview_invalid", {
+          hasPreview: !!preview,
+          expired: !!preview && preview.expiresAt <= iso(),
+          busy: !!preview?.busy,
+          tokenMatch: !!preview && preview.uploadToken === req.body.uploadToken,
+        });
       const targets = req.body.ids.map((roleId) => {
         const accountKey = preview.roleAccount.get(roleId);
         const account = accountKey ? preview.accounts.get(accountKey) : undefined;
         const role = account?.roles.get(roleId);
-        if (!account || !role) throw conflict();
+        if (!account || !role) binImportConflict(app.log, "preview_target_missing");
         return { account, role };
       });
       const recheck = () => {
         const latest = binPreviews.get(current.session.id);
-        if (latest !== preview || latest.expiresAt <= iso()) throw conflict();
+        if (latest !== preview || latest.expiresAt <= iso())
+          binImportConflict(app.log, "preview_changed", { expired: !!latest && latest.expiresAt <= iso() });
       };
       const buffers: Buffer[] = [];
       preview.busy = true;
       try {
-        preview.releaseScan = tasks.reserveDirectScan(
-          current.user.id,
-          targets.map(({ role }) => ({ gameRoleId: role.id, serverId: role.serverId })),
-        );
+        try {
+          preview.releaseScan = tasks.reserveDirectScan(
+            current.user.id,
+            targets.map(({ role }) => ({ gameRoleId: role.id, serverId: role.serverId })),
+          );
+        } catch {
+          binImportConflict(app.log, "reserve_conflict", { count: targets.length });
+        }
         const entries: Entry[] = [];
         for (const { account, role } of targets) {
           const entry = await exchangeRoleEntry(

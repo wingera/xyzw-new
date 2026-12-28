@@ -18,11 +18,53 @@ import {
   type DirectRole,
 } from "./direct.js";
 
+function parseBinObject(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+const optionalEmptyZero = <T extends z.ZodType>(schema: T) =>
+  z.preprocess(
+    (v) =>
+      v == null ||
+      v === 0 ||
+      v === 0n ||
+      (typeof v === "string" && /^0*$/.test(v.trim()))
+        ? undefined
+        : v,
+    schema.optional(),
+  );
+
+const binServerId = z
+  .union([
+    z.int(),
+    z
+      .bigint()
+      .positive()
+      .max(1_000_000_000n)
+      .transform(Number),
+    z
+      .string()
+      .trim()
+      .regex(/^\d{1,10}$/)
+      .transform(Number),
+  ])
+  .pipe(z.int().positive().max(1e9));
+
 export const fileIdentity = z.object({
   platform: z.literal("hortor"),
-  serverId: z.int().positive().max(1e9),
-  roleId: gameRoleId.optional(),
-  info: z.object({ uid: identifier.optional() }).optional(),
+  serverId: binServerId,
+  roleId: optionalEmptyZero(gameRoleId),
+  info: z
+    .preprocess(
+      parseBinObject,
+      z.object({ uid: optionalEmptyZero(identifier) }),
+    )
+    .optional(),
 });
 
 export function accountDigest(key: string, owner: string, uid: unknown) {
@@ -142,6 +184,39 @@ export function matchingRoleFiles(
   return matches;
 }
 
+export type SameRoleConflictReason =
+  | "duplicate_scanned_role"
+  | "account_mismatch"
+  | "duplicate_profiled_role"
+  | "stored_server_conflict";
+
+function storedProfileServerOk(
+  key: string,
+  row: Role,
+  expectedServerId: number,
+) {
+  const saved = unsealBytes(
+    key,
+    "role:" + row.userId + ":" + row.id,
+    Buffer.from(row.encrypted, "base64"),
+  );
+  try {
+    let data: unknown;
+    try {
+      data = JSON.parse(saved.toString("utf8"));
+    } catch {
+      return true;
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return true;
+    checkProfileServer(data, expectedServerId, true);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    saved.fill(0);
+  }
+}
+
 export function sameImportedRole(
   db: Db,
   key: string,
@@ -149,7 +224,12 @@ export function sameImportedRole(
   input: Pick<Role, "name" | "server">,
   selected: DirectRole,
   account: string | null,
+  onConflict?: (reason: SameRoleConflictReason) => never,
 ) {
+  const fail = (reason: SameRoleConflictReason): never => {
+    if (onConflict) onConflict(reason);
+    throw conflict();
+  };
   const known = db
     .select({ role: roles, account: scannedRoles.accountDigest })
     .from(roles)
@@ -164,10 +244,10 @@ export function sameImportedRole(
     )
     .limit(2)
     .all();
-  if (known.length > 1) throw conflict();
+  if (known.length > 1) fail("duplicate_scanned_role");
   const match = known[0];
   if (match) {
-    if (match.account && match.account !== account) throw conflict();
+    if (match.account && match.account !== account) fail("account_mismatch");
     return match.role;
   }
   const profiled = db
@@ -182,7 +262,7 @@ export function sameImportedRole(
     )
     .limit(2)
     .all();
-  if (profiled.length > 1) throw conflict();
+  if (profiled.length > 1) fail("duplicate_profiled_role");
   const row =
     profiled[0] ??
     db
@@ -206,11 +286,9 @@ export function sameImportedRole(
   if (scan) return;
   const identity = storedGameIdentity(key, row);
   const stored = identity?.gameRoleId;
-  if (row.gameRoleId === selected.id && stored && stored !== selected.id)
-    throw conflict();
   if ((row.gameRoleId ?? stored) !== selected.id) return;
-  if (identity?.serverId != null && identity.serverId !== selected.serverId)
-    throw conflict();
+  if (!storedProfileServerOk(key, row, selected.serverId))
+    fail("stored_server_conflict");
   return row;
 }
 
