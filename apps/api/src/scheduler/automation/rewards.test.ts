@@ -165,9 +165,7 @@ test("major event claims use completed month dates and fresh server ranks, then 
   await f.run();
   assert.equal(f.actions.length, 0);
   f.handlers.legionwar_getmajoreventslist = ({ date }) =>
-    date === "2026/11/29"
-      ? {}
-      : { warType: 2, legionRankList: [{ id: 401 }] };
+    date === "2026/11/29" ? {} : { warType: 2, legionRankList: [{ id: 401 }] };
   f.handlers.legion_claimwarrankreward = ({ date }) => {
     f.actor.statistics["war:rank:reward:" + date] = 1;
   };
@@ -226,4 +224,18 @@ test("the monthly cheer window is rechecked after a late rank response", async (
   assert.equal(f.actions.length, 0);
   await f.run();
   assert.equal(f.actions.length, 0);
+});
+
+test("a null special-event map does not invalidate verified normal quiz progress", async (t) => {
+  const f = automationFixture(t);
+  f.settings({ "other.unlockSkinAdventure": true });
+  Object.assign(f.actor.study, { actTotCplTaskMap: null });
+  f.handlers.study_unlockskin = ({ id }) => {
+    f.actor.study.unlockedSkin[Number(id)] = 1;
+  };
+  await f.run();
+  assert.deepEqual(
+    f.actions.map((a) => a.payload.id),
+    [10250, 10950],
+  );
 });

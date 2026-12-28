@@ -187,6 +187,8 @@ export async function apexPlan(ctx: Inspect, key: Key): Promise<Plan> {
   );
   const used = buyRecord[shopId] ?? 0;
   if (used >= limit) return skip("本月已达逐鹿商店兑换上限");
+  if (ctx.role.items && !Object.hasOwn(ctx.role.items, 16002))
+    return skip("背包中未找到盐山金币，已跳过兑换");
   const cost = expense(ctx.role, 16002, price);
   return {
     reason: "核对商品与盐山金币后兑换一份",

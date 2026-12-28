@@ -1,5 +1,5 @@
 import cron, { type ScheduledTask } from "node-cron";
-import { isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { GameModuleKey } from "@xyzw/shared";
 import {
@@ -7,20 +7,47 @@ import {
   type SystemScheduleItem,
   type SystemSchedules,
   type SystemSwitchSchedule,
+  type UpdateTaskScheduleRequest,
 } from "@xyzw/contracts";
 import type { Db } from "../db/client.js";
-import { systemSchedules, systemTaskSchedules } from "../db/schema/workbench.js";
+import {
+  configs,
+  systemSchedules,
+  systemTaskSchedules,
+} from "../db/schema/workbench.js";
 import { roles, type Role } from "../db/schema/roles.js";
 import { paused, readSettings } from "../modules/roles/settings.js";
 import { iso } from "../plugins/auth.js";
 import { ApiError } from "../plugins/errorHandler.js";
+import { users } from "../db/schema/auth.js";
+import { readAutomation } from "../modules/roles/automationApproval.js";
+import { scheduledPlan, type ScheduleScope } from "./schedules/plan.js";
 
-function resolveModuleForTaskKey(taskKey: string): GameModuleKey {
-  if (taskKey.startsWith("club.camp")) return "camp-challenge";
-  if (taskKey.startsWith("event.apex")) return "apex-challenge";
-  if (taskKey.startsWith("push.")) return "pushing-levels";
-  return "daily-tasks";
+export const invalidSchedule = () =>
+  new ApiError(400, "VALIDATION_ERROR", "请检查五段 Cron 表达式与任务模块");
+export function validateCron(value: string) {
+  const expression = value.split(/\s+/).join(" ");
+  const fields = expression.split(" ");
+  if (
+    fields.length !== 5 ||
+    !fields.every((field) =>
+      field
+        .split(",")
+        .every((part) =>
+          /^(?:\*|\d{1,2}(?:-\d{1,2})?)(?:\/[1-9]\d?)?$/.test(part),
+        ),
+    ) ||
+    !cron.validate(expression)
+  )
+    throw invalidSchedule();
+  return expression;
 }
+
+type Timer = {
+  task: ScheduledTask;
+  roles: Set<string>;
+  switches: Set<string>;
+};
 
 export function createSystemSchedulesController(opts: {
   app: FastifyInstance;
@@ -29,20 +56,15 @@ export function createSystemSchedulesController(opts: {
   isClosing: () => boolean;
   isMaintenance: () => boolean;
   gameBusy: (roleId: string) => boolean;
-  startModule: (role: Role, moduleKey: GameModuleKey) => void;
-  validateCron: (expression: string) => string;
+  start: (role: Role, modules: GameModuleKey[], scope?: ScheduleScope) => void;
 }) {
-  const {
-    app,
-    db,
-    cronEnabled,
-    isClosing,
-    isMaintenance,
-    gameBusy,
-    startModule,
-    validateCron,
-  } = opts;
-  const switchTimers = new Map<string, ScheduledTask>();
+  const { app, db, cronEnabled, isClosing, isMaintenance, gameBusy, start } =
+    opts;
+  const timers = new Map<string, Timer>();
+  const rolePatterns = new Map<string, string>();
+  const managed = new Set<string>();
+  const lastRun = new Map<string, number>();
+  let lastTick = -1;
 
   function read(): SystemSchedules {
     const rows = db.select().from(systemSchedules).all();
@@ -73,51 +95,134 @@ export function createSystemSchedulesController(opts: {
     return { items, switches, updatedAt: latestUpdatedAt };
   }
 
+  // Whichever callback fires first sees all matching expressions, including
+  // the role plan. A fast job may finish before the next callback arrives.
+  function dispatch(source: Timer, date: Date, scheduled: boolean) {
+    if (isClosing() || isMaintenance()) return;
+    const minute = Math.floor(date.getTime() / 60000);
+    if (scheduled && minute <= lastTick) return;
+    if (scheduled) lastTick = minute;
+    const at = new Date(minute * 60000);
+    const due = new Set<string>();
+    const dueRoles = new Set<string>();
+    for (const timer of timers.values()) {
+      if (timer !== source && !timer.task.match(at)) continue;
+      for (const key of timer.switches) due.add(key);
+      for (const id of timer.roles) dueRoles.add(id);
+    }
+    const targets = db
+      .select({ role: roles, modules: configs.enabledModules })
+      .from(roles)
+      .innerJoin(users, eq(users.id, roles.userId))
+      .innerJoin(configs, eq(configs.roleId, roles.id))
+      .where(
+        and(
+          isNull(roles.deletedAt),
+          eq(users.status, "active"),
+          eq(roles.autoTaskEnabled, true),
+          eq(configs.enabled, true),
+        ),
+      )
+      .all();
+    for (const { role, modules } of targets) {
+      const id = role.id;
+      if ((!dueRoles.has(id) && !due.size) || lastRun.get(id) === minute)
+        continue;
+      try {
+        if (gameBusy(id)) continue;
+        const settings = readSettings(db, role);
+        if (paused(settings)) continue;
+        if (!managed.size) {
+          start(role, modules);
+        } else {
+          const plan = scheduledPlan(
+            settings.values,
+            dueRoles.has(id) ? modules : [],
+            managed,
+            due,
+            () => readAutomation(db, role).approval.options,
+          );
+          if (!plan.modules.length) continue;
+          start(role, plan.modules, plan.scope);
+        }
+        lastRun.set(id, minute);
+      } catch (err) {
+        if (!(err instanceof ApiError)) app.log.error("调度失败");
+      }
+    }
+  }
+
+  function timerFor(expression: string) {
+    const existing = timers.get(expression);
+    if (existing) return existing;
+    const task = cron.schedule(
+      expression,
+      ({ date, execution }) => {
+        const current = timers.get(expression);
+        if (current?.task === task)
+          dispatch(current, date, execution?.reason === "scheduled");
+      },
+      { timezone: "Asia/Shanghai", noOverlap: true, unref: true },
+    );
+    const timer = {
+      task,
+      roles: new Set<string>(),
+      switches: new Set<string>(),
+    };
+    timers.set(expression, timer);
+    return timer;
+  }
+
+  function removeUnused(pattern: string, timer: Timer) {
+    if (timer.roles.size || timer.switches.size) return;
+    timers.delete(pattern);
+    void timer.task.destroy();
+  }
+
+  function unschedule(id: string) {
+    const pattern = rolePatterns.get(id);
+    if (!pattern) return;
+    rolePatterns.delete(id);
+    lastRun.delete(id);
+    const timer = timers.get(pattern);
+    if (timer) {
+      timer.roles.delete(id);
+      removeUnused(pattern, timer);
+    }
+  }
+
+  function schedule(id: string, config: UpdateTaskScheduleRequest) {
+    if (!cronEnabled || !config.enabled) return unschedule(id);
+    const pattern = config.cronExpression;
+    if (rolePatterns.get(id) === pattern) return;
+    unschedule(id);
+    timerFor(pattern).roles.add(id);
+    rolePatterns.set(id, pattern);
+  }
+
   function clear() {
-    for (const timer of switchTimers.values()) void timer.destroy();
-    switchTimers.clear();
+    for (const { task } of timers.values()) void task.destroy();
+    timers.clear();
+    managed.clear();
+    rolePatterns.clear();
+    lastRun.clear();
   }
 
   function apply() {
-    clear();
     if (!cronEnabled) return;
-    const current = read();
-    for (const sw of current.switches) {
+    managed.clear();
+    for (const timer of timers.values()) timer.switches.clear();
+    for (const sw of read().switches) {
+      // A disabled or invalid override must not fall through to a role timer.
+      managed.add(sw.taskKey);
       if (!sw.enabled) continue;
-      let validCron: string;
       try {
-        validCron = validateCron(sw.cronExpression);
+        timerFor(validateCron(sw.cronExpression)).switches.add(sw.taskKey);
       } catch {
-        continue;
+        app.log.warn("无效的开关调度计划，已跳过");
       }
-      const moduleKey = resolveModuleForTaskKey(sw.taskKey);
-      const task = cron.schedule(
-        validCron,
-        () => {
-          if (isClosing() || switchTimers.get(sw.taskKey) !== task || isMaintenance())
-            return;
-          const activeRoles = db
-            .select()
-            .from(roles)
-            .where(isNull(roles.deletedAt))
-            .all();
-          for (const targetRole of activeRoles) {
-            if (gameBusy(targetRole.id)) continue;
-            try {
-              const settings = readSettings(db, targetRole);
-              if (paused(settings)) continue;
-              const flag = (settings.values as Record<string, unknown>)[sw.taskKey];
-              if (flag !== true) continue;
-              startModule(targetRole, moduleKey);
-            } catch (err) {
-              if (!(err instanceof ApiError)) app.log.error("开关调度失败");
-            }
-          }
-        },
-        { timezone: "Asia/Shanghai", noOverlap: true, unref: true },
-      );
-      switchTimers.set(sw.taskKey, task);
     }
+    for (const [pattern, timer] of timers) removeUnused(pattern, timer);
   }
 
   function save(
@@ -164,5 +269,13 @@ export function createSystemSchedulesController(opts: {
     return read();
   }
 
-  return { read, apply, save, clear, size: () => switchTimers.size };
+  return {
+    read,
+    apply,
+    save,
+    clear,
+    schedule,
+    unschedule,
+    size: () => timers.size,
+  };
 }

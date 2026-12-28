@@ -66,7 +66,7 @@ const study = z.object({
   unlockedSkin: flags,
   totRightNum: uint,
   totCplTaskNum: uint,
-  actTotCplTaskMap: z.record(z.string(), uint).optional(),
+  actTotCplTaskMap: z.record(z.string(), uint).nullish(),
 });
 async function skin(ctx: Inspect): Promise<Plan> {
   const rules = await ctx.rules();

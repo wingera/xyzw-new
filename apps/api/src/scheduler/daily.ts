@@ -4,7 +4,8 @@ import {
   dataVersion,
 } from "./automation/definitions.js";
 import { z } from "zod";
-import { ne } from "drizzle-orm";
+import { signIn, state } from "./dailyState.js";
+import { reserveOnce } from "./automation/reservation.js";
 import { AutomationKeySchema, type RoleSettingValues } from "@xyzw/contracts";
 import { formation } from "../modules/game/formation.js";
 import { fillMonthly, monthlyPeriod } from "../modules/game/monthly.js";
@@ -14,8 +15,11 @@ import {
   type PaceWait,
 } from "../modules/game/battles.js";
 import type { Db } from "../db/client.js";
-import { dailyActions } from "../db/schema/game.js";
-import { gameDate, runScheduledResource, type Send } from "../modules/game/actions.js";
+import {
+  gameDate,
+  runScheduledResource,
+  type Send,
+} from "../modules/game/actions.js";
 import { dream, jar } from "../modules/game/helpers.js";
 import { shanghaiDay } from "../modules/game/reports.js";
 import {
@@ -34,7 +38,7 @@ import { runLegacy, runProgress, runMatch, towerClub } from "./progress.js";
 import { genieKeys, runGenie } from "./genie.js";
 import { runSkin } from "./skin.js";
 import { runStay, stayKeys } from "./stay.js";
-import { GameFailure } from "./gameFailure.js";
+import { GameFailure, unavailableReward } from "./gameFailure.js";
 import { readAssets } from "../modules/game/resources.js";
 import { recordDailyOutcome } from "../modules/task-control/dailyStatus.js";
 import { claimAchievements } from "./achievements.js";
@@ -52,24 +56,6 @@ const purchaseConfig = z.object({
     )
     .max(100),
 });
-const counters = z.record(z.string(), counter);
-const state = z.object({
-  levelId: counter.optional(),
-  dailyTask: z
-    .object({
-      dailyTime: counter.positive(),
-      complete: z.record(z.string(), z.int().min(-1)),
-    })
-    .optional(),
-  statistics: z.record(z.string(), z.int()).optional(),
-  statisticsTime: counters.optional(),
-  signInReward: counters.optional(),
-  cardTime: z
-    .record(z.string(), z.object({ lastClaimTime: counter.optional() }))
-    .optional(),
-  hangUp: z.object({ lastTime: counter.optional() }).optional(),
-});
-
 type Switch = {
   [K in keyof RoleSettingValues]: RoleSettingValues[K] extends boolean
     ? K
@@ -126,17 +112,9 @@ export async function daily(
   function reserve(key: Switch | "event.reserveMatchGold.reward") {
     if (gameDate() !== day) throw new Error("Task day changed");
     // A failed reply cannot prove that the game did not apply the action.
-    const claimed = db
-      .insert(dailyActions)
-      .values({ roleId: id, key, day })
-      .onConflictDoUpdate({
-        target: [dailyActions.roleId, dailyActions.key],
-        set: { day },
-        setWhere: ne(dailyActions.day, day),
-      })
-      .run();
-    if (!claimed.changes) log("当日已尝试，跳过 " + key);
-    return claimed.changes === 1;
+    const claimed = reserveOnce(db, id, key, day);
+    if (!claimed) log("当日已尝试，跳过 " + key);
+    return claimed;
   }
   const SKIPPED = Symbol("skipped");
   const ALREADY = Symbol("already");
@@ -173,9 +151,16 @@ export async function daily(
           day.replaceAll("/", "-"),
           key,
           result === SKIPPED ? "skipped" : "pending",
-          result === SKIPPED ? "未满足执行条件或已达设定目标" : "等待官方进度确认",
+          result === SKIPPED
+            ? "未满足执行条件或已达设定目标"
+            : "等待官方进度确认",
         );
     } catch (error) {
+      if (unavailableReward(key, error)) {
+        log(key + " 已跳过 · " + error.message, "warn");
+        return;
+      }
+      log(key + " 执行中断，请核对本轮结果", "warn");
       if (current)
         recordDailyOutcome(
           db,
@@ -213,7 +198,9 @@ export async function daily(
   } as const;
   const chestCount = (() => {
     try {
-      return readAssets(initial)[chestBox[v["daily.openBoxType"]][1]] ?? undefined;
+      return (
+        readAssets(initial)[chestBox[v["daily.openBoxType"]][1]] ?? undefined
+      );
     } catch {
       return undefined;
     }
@@ -438,10 +425,18 @@ export async function daily(
       !!current,
       false,
     );
+  const sign = signIn.safeParse(initial);
+  if (v["daily.loginReward"] && !sign.success)
+    log(
+      "daily.loginReward 签到记录 signInReward 缺失或格式异常，已跳过",
+      "warn",
+    );
   await run(
     "daily.loginReward",
     () => send("system_signinreward"),
-    !!current && Object.values(data?.signInReward ?? {}).every(available),
+    !!current &&
+      sign.success &&
+      Object.values(sign.data.role.signInReward).some((stamp) => stamp < 0),
   );
   await run("daily.dailyDeal", () =>
     send("discount_claimreward", { discountId: 1 }),
@@ -624,7 +619,10 @@ export async function daily(
             ? "已回读确认 " + receipt.confirmed + " 次；"
             : "";
           if (key === failed) {
-            log(prefix + confirmed + "本次操作结果未确认，已停止后续写入", "warn");
+            log(
+              prefix + confirmed + "本次操作结果未确认，已停止后续写入",
+              "warn",
+            );
           } else {
             const detail =
               receipt.detail ??

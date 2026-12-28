@@ -133,3 +133,14 @@ test("Apex stops on a monthly limit, stale month or insufficient currency, and r
   await f.execute();
   assert.equal(f.actions.length, 1);
 });
+
+test("no entry for salt-mountain coins is reported without authorizing an exchange", async (t) => {
+  const f = setup(t);
+  f.settings({ "event.apexShopEnable": true, "event.apexShopCookie": true });
+  delete f.actor.items[16002];
+  const item = (await f.preview("event.apexShopCookie")).items[0]!;
+  assert.equal(item.status, "unavailable");
+  assert.match(item.reason, /盐山金币/);
+  await f.execute();
+  assert.deepEqual(f.actions, []);
+});

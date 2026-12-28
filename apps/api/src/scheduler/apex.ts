@@ -86,16 +86,20 @@ export async function runApex(
   roleId: string,
   send: Send,
   settings: Settings,
+  log?: (message: string) => void,
 ) {
   const slot = knockout(),
     day = gameDate(),
     initial = settings();
   if (
-    !slot ||
     !initial["event.apexEnable"] ||
     !(initial["event.apexAutoBet"] || initial["event.apexAutoCheer"])
   )
     return;
+  if (!slot) {
+    log?.("当前不在逐鹿竞猜或助威时段，已跳过");
+    return;
+  }
   const { round, scheduleId, first } = slot;
   const read = async () => {
     const info = state.parse(await send("apex_getroleinfo")).apexRoleInfo;

@@ -1,4 +1,5 @@
 import { commandFailure, GameFailure } from "./gameFailure.js";
+import { taskFailure, taskReads } from "./schedules/report.js";
 import { runExtras } from "./automation/extras.js";
 import { reserveOnce } from "./automation/reservation.js";
 import { torchSession } from "./automation/torch.js";
@@ -9,7 +10,7 @@ import {
 } from "./automation/definitions.js";
 import { runAutomation } from "./automation/runner.js";
 import { randomUUID } from "node:crypto";
-import cron, { type ScheduledTask } from "node-cron";
+import { scheduledSettings, type ScheduleScope } from "./schedules/plan.js";
 import { isNull, and, eq, isNotNull, count, desc } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type {
@@ -25,7 +26,11 @@ import type {
 } from "@xyzw/contracts";
 import type { Db } from "../db/client.js";
 import { configs, runs, logs } from "../db/schema/workbench.js";
-import { createSystemSchedulesController } from "./systemSchedules.js";
+import {
+  createSystemSchedulesController,
+  invalidSchedule,
+  validateCron,
+} from "./systemSchedules.js";
 import { roles, type Role } from "../db/schema/roles.js";
 import { scannedRoles } from "../db/schema/game.js";
 import { users } from "../db/schema/auth.js";
@@ -39,7 +44,12 @@ import {
   readSettings,
   recordLoginConflict,
 } from "../modules/roles/settings.js";
-import { action, apexProgress, push, type Send } from "../modules/game/actions.js";
+import {
+  action,
+  apexProgress,
+  push,
+  type Send,
+} from "../modules/game/actions.js";
 import type { PaceWait } from "../modules/game/battles.js";
 import { daily } from "./daily.js";
 import { operationBatch } from "../modules/task-control/operationLogs.js";
@@ -64,25 +74,7 @@ type Job = {
   abort?: AbortController;
   pushing?: boolean;
 };
-const invalid = () =>
-  new ApiError(400, "VALIDATION_ERROR", "请检查五段 Cron 表达式与任务模块");
-export function validateCron(value: string) {
-  const expression = value.split(/\s+/).join(" ");
-  const fields = expression.split(" ");
-  if (
-    fields.length !== 5 ||
-    !fields.every((field) =>
-      field
-        .split(",")
-        .every((part) =>
-          /^(?:\*|\d{1,2}(?:-\d{1,2})?)(?:\/[1-9]\d?)?$/.test(part),
-        ),
-    ) ||
-    !cron.validate(expression)
-  )
-    throw invalid();
-  return expression;
-}
+export { validateCron };
 export function createScheduler(
   app: FastifyInstance,
   db: Db,
@@ -171,7 +163,6 @@ export function createScheduler(
         h5.busyIdentity(row.owner, row.identity))
     );
   }
-  const timers = new Map<string, ScheduledTask>();
   // A push can be asleep for several minutes, with no outgoing commands to check.
   let windowTimer: NodeJS.Timeout | undefined;
   function watchWindows() {
@@ -302,6 +293,7 @@ export function createScheduler(
     level: "info" | "warn" | "error" = "info",
     category?: PushLogCategory,
   ) {
+    if (jobs.get(job.run.roleId) !== job) return;
     const publish = append(job, message, level, category);
     publish();
   }
@@ -343,11 +335,17 @@ export function createScheduler(
       payload: { runId: id, roleId, status, message },
     });
   }
-  async function execute(job: Job, modules: GameModuleKey[]) {
+  async function execute(
+    job: Job,
+    modules: GameModuleKey[],
+    scope?: ScheduleScope,
+  ) {
     const { roleId: id, userId } = job.run;
     const active = () => jobs.get(id) === job;
     if (!active()) return;
     transition(job, "running", "任务执行中");
+    let stage = "建立游戏连接";
+    let readsOnly = true;
     let failure: string | undefined;
     let failureCategory: PushLogCategory = "connection";
     try {
@@ -363,6 +361,11 @@ export function createScheduler(
         connection(userId, id);
         failure = "游戏协议未配置";
         return;
+      }
+      if (scope) {
+        const keys = [...scope.keys];
+        if (scope.extras) keys.push("日常附加任务");
+        if (keys.length) log(job, "本轮定时项 " + keys.join("、"));
       }
       const connected = connectGame(current);
       connection(userId, id);
@@ -387,16 +390,21 @@ export function createScheduler(
           return;
         }
         const send = batch.wrap(async (command, payload) => {
+          stage = module + " / " + command;
+          if (!taskReads.has(command)) readsOnly = false;
           const data = await session.send(command, payload);
           log(
             job,
-            "已完成 " + command,
+            "已收到回包 " + command,
             "info",
             job.pushing ? "detail" : undefined,
           );
           return data;
         }, module);
-        const v = readSettings(db, current).values;
+        stage = module;
+        const settings = () =>
+          scheduledSettings(readSettings(db, current).values, scope);
+        const v = settings();
         const readOptions = () => readAutomation(db, current).approval.options;
         if (
           module === "daily-tasks" ||
@@ -410,23 +418,31 @@ export function createScheduler(
             send,
             definitions,
             (text, level) => log(job, text, level),
+            scope?.keys,
           );
         }
         switch (module) {
           case "daily-tasks":
-            await daily(
-              db,
-              id,
-              () => readSettings(db, current).values,
-              send,
-              (message, level) => log(job, message, level),
-              assets.answers,
-              definitions,
-              readOptions, wait,
-            );
-            await runExtras(db, current, send, definitions, (message, level) =>
-              log(job, message, level),
-            );
+            if (!scope || scope.daily)
+              await daily(
+                db,
+                id,
+                settings,
+                send,
+                (message, level) => log(job, message, level),
+                assets.answers,
+                definitions,
+                readOptions,
+                wait,
+              );
+            if (!scope || scope.extras)
+              await runExtras(
+                db,
+                current,
+                send,
+                definitions,
+                (message, level) => log(job, message, level),
+              );
             break;
           case "lineup-assistant":
             await send("presetteam_getinfo");
@@ -442,13 +458,19 @@ export function createScheduler(
             await action(db, id, { actionId: "salt" }, send);
             break;
           case "camp-challenge":
+            if (
+              scope &&
+              !v["club.campAutoChallenge"] &&
+              !v["club.campClaimTasks"]
+            )
+              break;
             await syncCamp(
               db,
               id,
               send,
               await runCamp(
                 send,
-                () => readSettings(db, current).values,
+                settings,
                 () => readCampStrategy(db, current),
                 (message) => log(job, message),
                 definitions,
@@ -460,7 +482,9 @@ export function createScheduler(
             );
             break;
           case "apex-challenge": {
-            await runApex(db, id, send, () => readSettings(db, current).values);
+            await runApex(db, id, send, settings, (message) =>
+              log(job, message),
+            );
             const { rounds } = await apexProgress(send);
             log(
               job,
@@ -504,9 +528,9 @@ export function createScheduler(
       if (error instanceof PushStopped) failureCategory = "lineup";
       else if (error instanceof GameFailure) failureCategory = "connection";
       failure =
-        error instanceof GameFailure || error instanceof PushStopped
+        error instanceof PushStopped
           ? error.message
-          : "任务执行失败";
+          : taskFailure(error, stage);
     } finally {
       if (active()) {
         try {
@@ -520,7 +544,10 @@ export function createScheduler(
           transition(
             job,
             failure ? "failed" : "succeeded",
-            failure ?? "任务已完成",
+            failure ??
+              (job.run.trigger === "schedule" && readsOnly
+                ? "已完成检查，未下发操作"
+                : "任务已完成"),
             failure ? failureCategory : "progress",
           );
         }
@@ -531,6 +558,7 @@ export function createScheduler(
     current: Role,
     trigger: Run["trigger"],
     requested?: GameModuleKey[],
+    scope?: ScheduleScope,
   ) {
     const id = current.id;
     if (closing || isMaintenance())
@@ -540,7 +568,7 @@ export function createScheduler(
       db.select().from(configs).where(eq(configs.roleId, id)).get()
         ?.enabledModules ?? ["daily-tasks"];
     const modules = [...new Set(selected)];
-    if (!modules.length) throw invalid();
+    if (!modules.length) throw invalidSchedule();
     const run: Run = {
       id: randomUUID(),
       roleId: id,
@@ -567,7 +595,7 @@ export function createScheduler(
     watchWindows();
     transition(job, "queued", run.summary);
     job.done = new Promise<void>((resolve) => setImmediate(resolve))
-      .then(() => execute(job, modules))
+      .then(() => execute(job, modules, scope))
       .catch(() => {
         app.log.error("任务状态写入失败");
       });
@@ -612,39 +640,17 @@ export function createScheduler(
     for (const [id, job] of jobs)
       if (!owner || job.run.userId === owner) stop(id);
   }
-  function unschedule(id: string) {
-    void timers.get(id)?.destroy();
-    timers.delete(id);
-  }
-  function schedule(
-    owner: string,
-    id: string,
-    config: UpdateTaskScheduleRequest,
-  ) {
-    unschedule(id);
-    if (!cronEnabled || !config.enabled) return;
-    const task = cron.schedule(
-      config.cronExpression,
-      () => {
-        if (
-          closing ||
-          timers.get(id) !== task ||
-          isMaintenance() ||
-          gameBusy(id)
-        )
-          return;
-        try {
-          const current = role(owner, id);
-          if (current.autoTaskEnabled && !paused(readSettings(db, current)))
-            start(current, "schedule", config.enabledModules);
-        } catch (err) {
-          if (!(err instanceof ApiError)) app.log.error("调度失败");
-        }
-      },
-      { timezone: "Asia/Shanghai", noOverlap: true, unref: true },
-    );
-    timers.set(id, task);
-  }
+  const sysSchedules = createSystemSchedulesController({
+    app,
+    db,
+    cronEnabled,
+    isClosing: () => closing,
+    isMaintenance,
+    gameBusy,
+    start: (target, modules, scope) =>
+      start(target, "schedule", modules, scope),
+  });
+  const { schedule, unschedule } = sysSchedules;
   function save(current: Role, config: UpdateTaskScheduleRequest) {
     const roleId = current.id;
     const values = {
@@ -652,7 +658,8 @@ export function createScheduler(
       cronExpression: validateCron(config.cronExpression),
       updatedAt: iso(),
     };
-    if (config.enabled && !config.enabledModules.length) throw invalid();
+    if (config.enabled && !config.enabledModules.length)
+      throw invalidSchedule();
     db.transaction(() => {
       db.insert(configs)
         .values({ roleId, ...values })
@@ -663,7 +670,7 @@ export function createScheduler(
         .where(and(eq(roles.id, roleId), eq(roles.userId, current.userId)))
         .run();
     });
-    schedule(current.userId, roleId, values);
+    schedule(roleId, values);
     if (!values.enabled && jobs.get(roleId)?.run.trigger === "schedule")
       stop(roleId);
     return { ...values, roleId, roleName: current.name };
@@ -709,8 +716,7 @@ export function createScheduler(
       .where(eq(configs.roleId, current.id))
       .get();
     if (!config) return;
-    if (config.enabled !== timers.has(current.id))
-      schedule(current.userId, current.id, config);
+    schedule(current.id, config);
     if (!config.enabled && jobs.get(current.id)?.run.trigger === "schedule")
       stop(current.id);
     connection(current.userId, current.id);
@@ -747,23 +753,12 @@ export function createScheduler(
     syncConfig(role);
     roleChanged(role);
   }
-  const sysSchedules = createSystemSchedulesController({
-    app,
-    db,
-    cronEnabled,
-    isClosing: () => closing,
-    isMaintenance,
-    gameBusy,
-    startModule: (targetRole, moduleKey) => start(targetRole, "schedule", [moduleKey]),
-    validateCron,
-  });
   sysSchedules.apply();
   app.addHook("onClose", async () => {
     closing = true;
     unsubscribe?.();
     clearTimeout(windowTimer);
     sysSchedules.clear();
-    for (const id of timers.keys()) unschedule(id);
     const pending = [...jobs.values()].map((job) => job.done);
     stopAll();
     await Promise.allSettled(pending);
@@ -811,7 +806,11 @@ export function createScheduler(
         send,
         async (target) => {
           if (!battlefieldEnabled)
-            throw new ApiError(503, "PROTOCOL_UNCONFIGURED", "尚未配置战场服务");
+            throw new ApiError(
+              503,
+              "PROTOCOL_UNCONFIGURED",
+              "尚未配置战场服务",
+            );
           check();
           await connectGame(session.current(), target);
           await send("war_enterbattlefield", {
@@ -842,7 +841,7 @@ export function createScheduler(
         .from(configs)
         .where(eq(configs.enabled, true))
         .get()?.n ?? 0,
-    timers: timers.size + sysSchedules.size(),
+    timers: sysSchedules.size(),
     interactive: interactive.size,
     jobs: jobs.size,
   });

@@ -190,6 +190,7 @@ export async function runAutomation(
   send: Send,
   definitions: Definitions,
   log: Log,
+  selected?: ReadonlySet<string>,
 ) {
   let state = readAutomation(db, role);
   // Re-evaluate shortfalls after free rewards, and evaluate camp reward
@@ -204,7 +205,12 @@ export async function runAutomation(
           ? 1
           : 0;
   const active = AutomationKeySchema.options
-    .filter((k) => automationModule(k) === module && state.values[k])
+    .filter(
+      (k) =>
+        automationModule(k) === module &&
+        state.values[k] &&
+        (!selected || selected.has(k)),
+    )
     .sort((a, b) => priority(a) - priority(b));
   if (!active.length) return;
   if (!state.approval.gameRoleId) {
