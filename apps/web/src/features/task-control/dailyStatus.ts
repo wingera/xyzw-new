@@ -150,6 +150,7 @@ export interface DailyStatusSummaryCounts {
   hasSnapshot: boolean;
   isConfigVerified: boolean;
   total: number;
+  completed: number;
   claimed: number;
   claimable: number;
   reached: number;
@@ -167,6 +168,7 @@ export function summarizeDailyStatus(
       hasSnapshot: false,
       isConfigVerified: false,
       total: 0,
+      completed: 0,
       claimed: 0,
       claimable: 0,
       reached: 0,
@@ -200,6 +202,7 @@ export function summarizeDailyStatus(
     hasSnapshot: data.sampledAt !== null && data.items.length > 0,
     isConfigVerified: data.configVersion !== null,
     total: data.items.length,
+    completed: claimed + claimable + reached,
     claimed,
     claimable,
     reached,

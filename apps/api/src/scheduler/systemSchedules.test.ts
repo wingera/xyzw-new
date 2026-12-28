@@ -139,11 +139,11 @@ test("a signed sign-in map does not stop unrelated daily work before the first c
       ["daily.friendGold", morning],
     ],
   );
-  f.player.items[2001] = 4;
+  f.player.items[2001] = 14;
   f.player.signInReward = { 1: -1798387200, 2: -2 };
   await f.trigger(morning);
   assert.equal(f.history()[0]?.status, "succeeded", f.messages().join(" | "));
-  assert.equal(f.player.items[2001], 1);
+  assert.equal(f.player.items[2001], 4);
   assert.ok(f.calls.includes("friend_batch"));
   assert.ok(!f.calls.includes("system_signinreward"));
 });
@@ -541,7 +541,7 @@ test("a dream session must start in the current two-day period and remain stable
   await assert.rejects(current("dungeon_buymerchant"), /Dream day changed/);
 });
 
-test("the saved per-role wood batch reaches only its own scheduled action and records ten once", async (t) => {
+test("default 10-chest batch opens ten once without opt-in and records the receipt", async (t) => {
   const f = await setup(
     t,
     "07:59",
@@ -558,23 +558,6 @@ test("the saved per-role wood batch reaches only its own scheduled action and re
   f.player.items[2001] = 120;
   await f.trigger("59 7 * * *");
   assert.ok(!f.calls.includes("item_openbox"));
-  const path = f.path + "/automation";
-  const prior = AutomationApprovalSchema.parse(
-    await f.a.call(path, 200, undefined, "GET"),
-  );
-  assert.ok(prior.gameRoleId);
-  await f.a.call(
-    path,
-    200,
-    {
-      expectedUpdatedAt: prior.updatedAt,
-      expectedSettingsUpdatedAt: prior.settingsUpdatedAt,
-      expectedGameRoleId: prior.gameRoleId,
-      grants: [],
-      options: { "daily.woodenChestBatchSize": 10 },
-    },
-    "PUT",
-  );
   t.mock.timers.tick(60000);
   await f.trigger(morning);
   await f.trigger(morning);
@@ -593,4 +576,79 @@ test("the saved per-role wood batch reaches only its own scheduled action and re
       .some((m) => m.includes("消耗 10 个") && m.includes("目标已达成")),
   );
   assert.equal(f.history().at(-1)?.status, "succeeded");
+});
+
+test("unknown keys persisted in role_settings are stripped on read so scheduling never halts", async (t) => {
+  const f = await setup(
+    t,
+    "08:00",
+    {
+      "daily.friendGold": true,
+    },
+    [["daily.friendGold", morning]],
+  );
+  // Simulate stray/legacy key persisted directly in role_settings.settings JSON
+  const raw = f.db.$client
+    .prepare("select settings from role_settings limit 1")
+    .pluck()
+    .get() as string;
+  const corrupted = {
+    ...(JSON.parse(raw) as Record<string, unknown>),
+    "daily.woodenChestBatchSize": 10,
+    "legacy.unknownFlag": true,
+  };
+  f.db.$client
+    .prepare("update role_settings set settings = ?")
+    .run(JSON.stringify(corrupted));
+
+  // Reading via API and dispatching scheduled tasks must both succeed without ZodError
+  const loaded = (await f.a.call(f.path, 200, undefined, "GET")) as {
+    values: Record<string, unknown>;
+  };
+  assert.equal(loaded.values["daily.friendGold"], true);
+  assert.equal("daily.woodenChestBatchSize" in loaded.values, false);
+  assert.equal("legacy.unknownFlag" in loaded.values, false);
+
+  await f.trigger(morning);
+  assert.ok(f.calls.includes("friend_batch"));
+  assert.equal(f.history().length, 1);
+  assert.equal(f.history()[0]?.status, "succeeded");
+});
+
+test("dispatch failure logs include roleId and safe error summary instead of bare 调度失败", async (t) => {
+  const f = await setup(
+    t,
+    "08:00",
+    {
+      "daily.friendGold": true,
+    },
+    [["daily.friendGold", morning]],
+  );
+  // Corrupt a known key's type so RoleSettingsSchema still rejects it even after unknown-key stripping
+  const raw = f.db.$client
+    .prepare("select settings from role_settings limit 1")
+    .pluck()
+    .get() as string;
+  const invalidKnown = {
+    ...(JSON.parse(raw) as Record<string, unknown>),
+    "daily.openBoxType": "invalid_chest_type",
+  };
+  f.db.$client
+    .prepare("update role_settings set settings = ?")
+    .run(JSON.stringify(invalidKnown));
+
+  const logged: unknown[][] = [];
+  const origError = f.a.app.log.error.bind(f.a.app.log);
+  f.a.app.log.error = ((...args: unknown[]) => {
+    logged.push(args);
+    return (origError as (...a: unknown[]) => unknown)(...args);
+  }) as typeof f.a.app.log.error;
+
+  await f.trigger(morning);
+  assert.equal(f.history().length, 0);
+  assert.ok(logged.length >= 1, "expected dispatch error log");
+  const joined = logged.map((entry) => JSON.stringify(entry)).join("\n");
+  assert.match(joined, /调度失败/);
+  assert.match(joined, /roleId/);
+  assert.match(joined, /ZodError|invalid_value|daily\.openBoxType/);
 });

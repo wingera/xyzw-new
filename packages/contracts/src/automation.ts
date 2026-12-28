@@ -161,9 +161,10 @@ export const AutomationOptionsSchema = z.strictObject({
   ...DailyExtrasSchema.shape,
   "push.torch": PushTorchSchema.optional(),
   "living.quizFromGameTable": z.literal(true).optional(),
-  // Explicit per-role opt-in for one full wooden chest batch. It does not
-  // enable daily opening or change any other chest type or manual action.
-  "daily.woodenChestBatchSize": z.literal(10).optional(),
+  // Daily chest batch size: omitted or 10 opens a full batch of 10 (default,
+  // matching game client behavior when stock >= 10); explicit 3 opts out to
+  // the legacy remaining 1–3 count.
+  "daily.woodenChestBatchSize": z.literal([3, 10]).optional(),
   "club.campFormation": z.literal("current").optional(),
   "dungeon.lampSlot": z.enum(["5", "6"]).optional(),
   "dungeon.deepSeaSlot": z.enum(["5", "6"]).optional(),

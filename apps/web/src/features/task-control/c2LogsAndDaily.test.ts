@@ -199,6 +199,7 @@ test("C2 dailyStatus: enforces needsRefresh, blocks historical refresh, separate
   const verifiedSummary = summarizeDailyStatus(verified);
   assert.equal(verifiedSummary.hasSnapshot, true);
   assert.equal(verifiedSummary.isConfigVerified, true);
+  assert.equal(verifiedSummary.completed, 3);
   assert.equal(verifiedSummary.claimed, 1);
   assert.equal(verifiedSummary.claimable, 2);
   assert.equal(verifiedSummary.incomplete, 1);
@@ -228,6 +229,7 @@ test("C2 dailyStatus: enforces needsRefresh, blocks historical refresh, separate
   });
   const unverifiedSummary = summarizeDailyStatus(configUnavailable);
   assert.equal(unverifiedSummary.isConfigVerified, false);
+  assert.equal(unverifiedSummary.completed, 1);
   assert.equal(unverifiedSummary.claimable, 0);
   assert.equal(unverifiedSummary.reached, 1);
 

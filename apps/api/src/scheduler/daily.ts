@@ -1,7 +1,6 @@
 import {
   automationDefinitions,
   type Definitions,
-  dataVersion,
 } from "./automation/definitions.js";
 import { z } from "zod";
 import { signIn, state } from "./dailyState.js";
@@ -32,7 +31,15 @@ import {
 import { signup } from "./signup.js";
 import { mergeBox } from "./mergeBox.js";
 import { fallbackBuy, shopClub, shopKeys, type ReadOptions } from "./shops.js";
-import { runLegacy, runProgress, runMatch, towerClub } from "./progress.js";
+import {
+  runDailyArena,
+  runFishPointExchange,
+  runFreeGacha,
+  runLegacy,
+  runMatch,
+  runProgress,
+  towerClub,
+} from "./progress.js";
 import { genieKeys, runGenie } from "./genie.js";
 import { runSkin } from "./skin.js";
 import { runStay, stayKeys } from "./stay.js";
@@ -274,23 +281,17 @@ export async function daily(
   );
   await run(
     "daily.arena",
-    (s) =>
-      formation(send, s["daily.arenaFormation"], () =>
-        runScheduledResource(
-          (cmd, payload) => {
-            const latest = settings();
-            if (
-              gameDate() !== day ||
-              !latest["daily.arena"] ||
-              latest["daily.arenaFormation"] !== s["daily.arenaFormation"]
-            )
-              throw new Error("Arena plan changed");
-            return send(cmd, payload);
-          },
-          { actionId: "arena", count: 1 },
-          wait,
-        ),
-      ),
+    async (s) =>
+      (await runDailyArena(
+        send,
+        settings,
+        s["daily.arenaFormation"],
+        day,
+        log,
+        wait,
+      )) === "skipped"
+        ? SKIPPED
+        : undefined,
     remaining(13, 1) > 0 && monthlyPeriod().arenaOpen,
   );
   await run(
@@ -387,8 +388,13 @@ export async function daily(
     await run(
       key,
       () =>
-        runProgress(send, settings, key, current!.dailyTime, () =>
-          reserve(key),
+        runProgress(
+          send,
+          settings,
+          key,
+          current!.dailyTime,
+          () => reserve(key),
+          wait,
         ),
       remaining(hang ? 5 : 6, hang ? 5 : 3) > 0,
       false,
@@ -698,7 +704,7 @@ export async function daily(
     await runGenie(send, settings, current.dailyTime, reserve, options);
   await run(
     "event.skinEnable",
-    () => runSkin(send, settings, () => reserve("event.skinEnable")),
+    () => runSkin(send, settings, () => reserve("event.skinEnable"), definitions, log),
     !!current,
     false,
   );
@@ -710,51 +716,35 @@ export async function daily(
   );
   await run(
     "event.gachaWorkshop",
-    async () => {
-      const version = dataVersion.safeParse(
-        await send("system_getdatabundlever"),
-      ).data;
-      const rules =
-        version &&
-        (await definitions(version.dataBundleVer).catch(() => undefined));
-      const active = z
-        .object({
-          gachaFreeDay: z.array(z.int().min(1).max(7)).min(1).max(7),
-          gachaFreeNum: z.literal(1),
-        })
-        .safeParse(rules?.GachaConstant).data;
-      if (!active || !active.gachaFreeDay.includes(weekday || 7)) {
-        log("无已核实的当日免费扭蛋，已跳过", "warn");
-        return;
-      }
-      const before = z
-        .object({ role: state })
-        .parse(await send("role_getroleinfo")).role;
-      if (
-        !before.statistics ||
-        before.dailyTask?.dailyTime !== current?.dailyTime ||
-        !available(before.statistics["gacha:free"]) ||
-        !settings()["event.gachaWorkshop"] ||
-        !reserve("event.gachaWorkshop")
-      )
-        return;
-      await send("gacha_drawreward", { num: 1, isGroup: false });
-      const after = z
-        .object({ role: state })
-        .parse(await send("role_getroleinfo")).role;
-      const at = after.statistics?.["gacha:free"];
-      if (
-        after.dailyTask?.dailyTime !== current?.dailyTime ||
-        !at ||
-        available(at) ||
-        at > Date.now() / 1000
-      )
-        throw Error("Free gacha not confirmed");
-    },
-    !!stats && available(stats["gacha:free"]),
+    async () =>
+      (await runFreeGacha(
+        send,
+        settings,
+        current!.dailyTime,
+        weekday,
+        () => reserve("event.gachaWorkshop"),
+        log,
+        definitions,
+      )) === "skipped"
+        ? SKIPPED
+        : undefined,
+    !!stats && available(stats["gacha:free"]) && available(times?.["gacha:free"]),
     false,
   );
-  await run("living.fishPointExchange", () => send("artifact_exchange"));
+  await run(
+    "living.fishPointExchange",
+    async () => {
+      const res = await runFishPointExchange(
+        send,
+        settings,
+        () => reserve("living.fishPointExchange"),
+        log,
+      );
+      return res === "skipped" ? SKIPPED : res === "attempted" ? ALREADY : undefined;
+    },
+    true,
+    false,
+  );
   await run(
     "living.weeklyQuiz",
     () => {

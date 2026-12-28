@@ -18,7 +18,9 @@ import {
   ARENA_HELPER_PACE_MS,
   arenaLevelAllowed,
   arenaSession,
+  checkArenaBalance,
   defaultPaceWait,
+  freeArenaRemaining,
   MONTHLY_ARENA_PACE_MS,
   MONTHLY_FISH_PACE_MS,
   RESOURCE_CONSUME_PACE_MS,
@@ -142,7 +144,11 @@ export async function executeResourceBatch(
     return {
       value: readBatchBalances(role, [line.key])[0]!.value,
       free:
-        line.key === "normal-fishing-rod" ? freeFishingRemaining(role) : null,
+        line.key === "normal-fishing-rod"
+          ? freeFishingRemaining(role)
+          : line.key === "arena-ticket"
+            ? freeArenaRemaining(role)
+            : null,
       arenaLevelOk: arenaLevelAllowed(role, !!selection),
     };
   }
@@ -163,11 +169,16 @@ export async function executeResourceBatch(
       persist();
     },
   );
-  async function run(line: Line, arena: boolean) {
+  async function run(
+    line: Line,
+    arena: boolean,
+    initialFree: number | null = null,
+  ) {
+    let arenaFree = arena ? initialFree : null;
     while (line.remaining) {
       check(arena);
       const fish = line.fishing;
-      const freeBefore = fish?.freeRemaining ?? null;
+      const freeBefore = arena ? arenaFree : (fish?.freeRemaining ?? null);
       const free = (freeBefore ?? 0) > 0;
       const n =
         arena || free
@@ -259,6 +270,14 @@ export async function executeResourceBatch(
         if (reason) throw new Halt(reason);
         if (fish.progress !== lastFish! + n || fish.freeRemaining === null)
           throw new Halt("progress_mismatch");
+      } else if (arena) {
+        const reason = checkArenaBalance(
+          { tickets: before, free: freeBefore },
+          { tickets: after.value, free: after.free },
+          n,
+        );
+        if (reason) throw new Halt(reason);
+        arenaFree = after.free;
       } else if (before - after.value !== n) throw new Halt("balance_mismatch");
       if (
         progress &&
@@ -307,7 +326,7 @@ export async function executeResourceBatch(
       const initial = await balance(line);
       check(arena);
       line.before = line.balance = initial.value;
-      if (initial.free && initial.free > 0) {
+      if (line.key === "normal-fishing-rod" && initial.free && initial.free > 0) {
         const progress =
           batch.progress?.fish ?? (await readFishingProgress(send));
         samePeriod();
@@ -324,7 +343,8 @@ export async function executeResourceBatch(
       persist();
       check(arena);
       if (arena && !initial.arenaLevelOk) throw new Halt("arena_closed");
-      if (arena && line.balance < 1) throw new Halt("insufficient_balance");
+      if (arena && line.balance < 1 && !(initial.free ?? 0))
+        throw new Halt("insufficient_balance");
       if (
         arena &&
         (action.actionId === "monthly.fill" || action.actionId === "arena") &&
@@ -333,12 +353,12 @@ export async function executeResourceBatch(
         await formation(
           send,
           action.teamId,
-          () => run(line, true),
+          () => run(line, true, initial.free),
           () => check(true),
           action.actionId === "monthly.fill" ||
             action.restoreTeamAfter !== false,
         );
-      else await run(line, arena);
+      else await run(line, arena, initial.free);
     }
     return null;
   } catch (error) {

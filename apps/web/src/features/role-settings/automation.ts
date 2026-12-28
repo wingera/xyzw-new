@@ -204,6 +204,7 @@ export interface AutomationOptionsDraft {
   hangupExtendMaxPerDay: string;
   monthlyArenaEnabled: boolean;
   monthlyArenaMaxPerDay: string;
+  woodenChestBatch10: boolean;
   quizFromGameTable: boolean;
   campFormationCurrent: boolean;
   lampSlot: "" | "5" | "6";
@@ -374,6 +375,7 @@ export function createDraftFromApproval(
       monthlyArenaMaxPerDay: opts["daily.monthlyArena"]
         ? String(opts["daily.monthlyArena"].maxPerDay)
         : "5",
+      woodenChestBatch10: opts["daily.woodenChestBatchSize"] !== 3,
       quizFromGameTable: opts["living.quizFromGameTable"] === true,
       campFormationCurrent: opts["club.campFormation"] === "current",
       lampSlot: opts["dungeon.lampSlot"] ?? "",
@@ -424,6 +426,7 @@ export function isDraftEditedFromApproval(
     ao.hangupExtendMaxPerDay.trim() !== bo.hangupExtendMaxPerDay.trim() ||
     ao.monthlyArenaEnabled !== bo.monthlyArenaEnabled ||
     ao.monthlyArenaMaxPerDay.trim() !== bo.monthlyArenaMaxPerDay.trim() ||
+    ao.woodenChestBatch10 !== bo.woodenChestBatch10 ||
     ao.quizFromGameTable !== bo.quizFromGameTable ||
     ao.campFormationCurrent !== bo.campFormationCurrent ||
     ao.lampSlot !== bo.lampSlot ||
@@ -709,18 +712,15 @@ export function buildUpdateAutomationPayload(
       options["daily.monthlyArena"] = { maxPerDay, monthlyTarget: 240 };
     }
   }
-  if (o.quizFromGameTable) {
-    options["living.quizFromGameTable"] = true;
+  if (!o.woodenChestBatch10) {
+    options["daily.woodenChestBatchSize"] = 3;
+  } else if (approval.options["daily.woodenChestBatchSize"] === 10) {
+    options["daily.woodenChestBatchSize"] = 10;
   }
-  if (o.campFormationCurrent) {
-    options["club.campFormation"] = "current";
-  }
-  if (o.lampSlot === "5" || o.lampSlot === "6") {
-    options["dungeon.lampSlot"] = o.lampSlot;
-  }
-  if (o.deepSeaSlot === "5" || o.deepSeaSlot === "6") {
-    options["dungeon.deepSeaSlot"] = o.deepSeaSlot;
-  }
+  if (o.quizFromGameTable) options["living.quizFromGameTable"] = true;
+  if (o.campFormationCurrent) options["club.campFormation"] = "current";
+  if (o.lampSlot === "5" || o.lampSlot === "6") options["dungeon.lampSlot"] = o.lampSlot;
+  if (o.deepSeaSlot === "5" || o.deepSeaSlot === "6") options["dungeon.deepSeaSlot"] = o.deepSeaSlot;
   if (o.bmFallbackEnabled) {
     const maxCost = parseStrictPositiveInt(o.bmFallbackMaxCost, 1, 2500);
     if (maxCost === null) {

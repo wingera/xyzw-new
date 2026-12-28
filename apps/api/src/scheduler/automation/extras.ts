@@ -8,7 +8,11 @@ import {
 import type { Db } from "../../db/client.js";
 import type { Role } from "../../db/schema/roles.js";
 import { iso } from "../../plugins/auth.js";
-import { arenaSession } from "../../modules/game/battles.js";
+import {
+  arenaSession,
+  checkArenaBalance,
+  freeArenaRemaining,
+} from "../../modules/game/battles.js";
 import { conflict } from "../../plugins/errorHandler.js";
 import type { Send } from "../../modules/game/actions.js";
 import { monthlyPeriod, readProgress } from "../../modules/game/monthly.js";
@@ -30,11 +34,11 @@ const keys = DailyExtrasSchema.keyof().options;
 const bag = z.record(z.string(), z.unknown());
 const hangup = z.object({ lastTime: id, hangUpTime: id });
 const pass = z.object({
-  purchased: z.boolean(),
-  rewardClaimed: z.record(
-    z.string().regex(/^[1-9]\d{0,4}$/),
-    z.literal([0, 1, 2]),
-  ),
+  purchased: z.boolean().default(false),
+  rewardClaimed: z
+    .record(z.string().regex(/^[1-9]\d{0,4}$/), z.literal([0, 1, 2]))
+    .nullish()
+    .transform((v) => v ?? {}),
   phaseTh: uint.optional(),
   phaseEndTime: uint.optional(),
   dailyTime: uint.optional(),
@@ -51,8 +55,16 @@ const passBase = z.object({
 const tier = z.object({ id, actId: id, level: id, exp: uint });
 const arenaTier = tier.extend({
   loopId: z.tuple([id, id]),
-  newFreeReward: z.array(z.unknown()).max(20),
-  newPayRewardV2: z.array(z.unknown()).max(20),
+  newFreeReward: z
+    .array(z.unknown())
+    .max(20)
+    .nullish()
+    .transform((v) => v ?? []),
+  newPayRewardV2: z
+    .array(z.unknown())
+    .max(20)
+    .nullish()
+    .transform((v) => v ?? []),
 });
 async function arenaPass(ctx: Inspect) {
   const rules = await ctx.rules();
@@ -62,34 +74,48 @@ async function arenaPass(ctx: Inspect) {
   const duration = z
     .object({ TenDayDuration: id.max(90) })
     .parse(rules.TenDayConstantConf).TenDayDuration;
+  if (ctx.role.createAt == null)
+    throw new MissingEvidence("角色缺少建号时间，暂无法确认竞技场通行证资格");
   const joined = id.parse(ctx.role.createAt);
   const base = passBase.parse(bag.parse(rules.BattlePassBaseConf)[1]);
   const roundLength = base.parameters[1] * 1000,
     round = Math.floor((ctx.now - base.start * 1000) / roundLength) + 1;
   const end = base.start * 1000 + round * roundLength;
-  check(
-    ctx.now > Math.max(startTime * 1000, 1788127200000) &&
+  if (requireEvidence(ctx.role.levelId) < 401)
+    throw new MissingEvidence("主线关卡未达 401 关，暂未开启竞技场通行证");
+  if ((joined < 1e12 ? joined * 1000 : joined) + duration * 86400000 > ctx.now)
+    throw new MissingEvidence("建号天数未满足开服周期，暂未开启竞技场通行证");
+  if (
+    !(
+      ctx.now > Math.max(startTime * 1000, 1788127200000) &&
       ctx.now < base.end * 1000 &&
-      (joined < 1e12 ? joined * 1000 : joined) + duration * 86400000 <=
-        ctx.now &&
-      requireEvidence(ctx.role.levelId) >= 401 &&
       round >= 1 &&
-      end <= base.end * 1000 + roundLength,
-  );
-  const progress = quantity(ctx.role, base.itemId);
+      end <= base.end * 1000 + roundLength
+    )
+  )
+    throw new MissingEvidence("当前不在竞技场通行证开放周期内");
+  const progress =
+    ctx.role.items && ctx.role.items[base.itemId] === undefined
+      ? 0
+      : quantity(ctx.role, base.itemId);
   const raw = bag.parse(await ctx.read("activity_get"));
   const body = bag.parse(raw.body ?? raw);
   const activity = Array.isArray(body.activity)
     ? body
     : bag.parse(body.activity ?? body);
-  const current = pass.parse(bag.parse(activity.warOrderActivityInfo)[1]);
-  if (current.phaseTh) check(current.phaseTh === round);
-  if (current.phaseEndTime) check(current.phaseEndTime * 1000 === end);
+  const passMap = bag.safeParse(activity.warOrderActivityInfo).data;
+  if (!passMap || passMap[1] == null)
+    throw new MissingEvidence(
+      "活动回包缺少竞技场通行证进度（请先进入一次竞技场或等待本期激活）",
+    );
+  const current = pass.parse(passMap[1]);
+  if (current.phaseTh && current.phaseTh !== round)
+    throw new MissingEvidence("竞技场通行证期数与当前周期未对齐，暂不领取");
+  if (current.phaseEndTime && current.phaseEndTime * 1000 !== end)
+    throw new MissingEvidence("竞技场通行证结束时间与当前周期未对齐，暂不领取");
   const stamp = (current.dailyTime ?? 0) * 1000;
-  check(
-    !!current.phaseEndTime ||
-      (!!stamp && stamp >= end - roundLength && stamp <= ctx.now),
-  );
+  if (stamp > 0 && (stamp < end - roundLength || stamp > ctx.now + 300_000))
+    throw new MissingEvidence("竞技场通行证记录时间与当前周期未对齐，暂不领取");
   const list = table(
     rules.BattlePassConf,
     z.object({ id, actId: id }).loose(),
@@ -152,9 +178,10 @@ async function plan(
     if (!period.arenaOpen) return { key, planned: 0, reason: "竞技场休赛中" };
     const before = await readProgress(async () => ctx.read("activity_get"));
     const tickets = quantity(ctx.role, 1007);
+    const free = freeArenaRemaining({ role: ctx.role }, ctx.now);
     const goal = Math.ceil((240 * period.day) / period.days);
     const planned = Math.min(
-      tickets,
+      tickets + (free ?? 0),
       options[key]!.maxPerDay,
       Math.max(0, goal - before.arena),
     );
@@ -169,7 +196,14 @@ async function plan(
         return (
           after.arena === before.arena + 1 &&
           after.fish === before.fish &&
-          quantity(next.role, 1007) === tickets - 1
+          checkArenaBalance(
+            { tickets, free },
+            {
+              tickets: quantity(next.role, 1007),
+              free: freeArenaRemaining({ role: next.role }, next.now),
+            },
+            1,
+          ) === null
         );
       },
     };
@@ -226,7 +260,10 @@ async function inspect(
         key,
         status: "incomplete",
         planned: 0,
-        reason: "资格、周期、余额或进度不足以确认",
+        reason:
+          error instanceof MissingEvidence && error.message
+            ? error.message
+            : "资格、周期、余额或进度不足以确认",
       },
     };
   }

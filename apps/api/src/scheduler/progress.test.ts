@@ -3,7 +3,18 @@ import assert from "node:assert/strict";
 import { RoleSettingValuesSchema } from "@xyzw/contracts";
 import { commands } from "@xyzw/protocol";
 import type { Send } from "../modules/game/actions.js";
-import { runLegacy, runMatch, runProgress, towerClub } from "./progress.js";
+import {
+  GOLD_TOUCH_PACE_MS,
+  GOLD_TOUCH_RETRY_DELAYS_MS,
+  runDailyArena,
+  runFishPointExchange,
+  runFreeGacha,
+  runLegacy,
+  runMatch,
+  runProgress,
+  towerClub,
+} from "./progress.js";
+import { GameFailure } from "./gameFailure.js";
 import { runGenie } from "./genie.js";
 import { runSkin } from "./skin.js";
 import { runStay, stayKeys } from "./stay.js";
@@ -186,6 +197,7 @@ test("daily progress requires current, increasing counts and stops on opt-out", 
     "daily.goldTouch",
     dailyTime,
     () => true,
+    async () => {},
   );
   assert.equal(gold, 5);
   delete complete[6];
@@ -197,6 +209,7 @@ test("daily progress requires current, increasing counts and stops on opt-out", 
       "daily.goldTouch",
       dailyTime,
       () => true,
+      async () => {},
     ),
     /not confirmed/,
   );
@@ -532,4 +545,470 @@ test("legacy claim supports 13-digit millisecond hangUpBeginTime", async () => {
     () => true,
   );
   assert.equal(claimed, 1);
+});
+
+test("goldTouch paces consecutive calls and backs off on 200400 after verifying count", async () => {
+  const v = RoleSettingValuesSchema.parse({ "daily.goldTouch": true });
+  const dailyTime = stamp();
+  let count = 0;
+  let attempts = 0;
+  const waits: number[] = [];
+  const send = checked(async (cmd) => {
+    if (cmd === "role_getroleinfo")
+      return { role: { dailyTask: { dailyTime, complete: { 6: count } } } };
+    if (cmd === "system_buygold") {
+      attempts++;
+      if (attempts === 2)
+        throw new GameFailure("游戏服务拒绝请求（操作太快，请稍后再试）", true);
+      count++;
+      return {};
+    }
+    assert.fail(cmd);
+  });
+  await runProgress(
+    send,
+    () => v,
+    "daily.goldTouch",
+    dailyTime,
+    () => true,
+    async (ms) => {
+      waits.push(ms);
+    },
+  );
+  assert.equal(count, 3);
+  assert.equal(attempts, 4);
+  assert.deepEqual(waits, [
+    GOLD_TOUCH_PACE_MS,
+    GOLD_TOUCH_RETRY_DELAYS_MS[0],
+    GOLD_TOUCH_PACE_MS,
+  ]);
+});
+
+test("skin respects weekly 60-ticket cap, daily open window, and isolates 7900021 rejection", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-14T07:30:00+08:00"),
+  });
+  const v = RoleSettingValuesSchema.parse({
+    "event.skinEnable": true,
+    "event.skinUseItems": false,
+    "event.skinKeepTimes": "0",
+    "event.skinFormation": "1",
+  });
+  const logs: string[] = [];
+  let starts = 0;
+  const defs = async () => ({
+    COMMIT_ID: "v1",
+    ConstantConf: {
+      actMultiTowerDailyStartTime: 8,
+      actMultiTowerDailyEndTime: 22,
+    },
+  });
+  const towerData = {
+    actId: 2612111,
+    todayUseTickCnt: 0,
+    useTickCnt: 60,
+    levelRewardMap: {},
+    towerData: { 4: { fighting: false } },
+  };
+  const send = checked(async (cmd) => {
+    if (cmd === "system_getdatabundlever") return { dataBundleVer: "v1" };
+    if (cmd === "towers_getinfo") return { towerData };
+    if (cmd === "presetteam_getinfo") return { presetTeamInfo: { useTeamId: 1 } };
+    if (cmd === "towers_start") {
+      starts++;
+      throw new GameFailure("游戏服务拒绝请求（换皮闯关当前不可开启（错误码 7900021））", true);
+    }
+    assert.fail(cmd);
+  });
+  // Before daily window (07:30 < 08:00): skipped before towers_getinfo
+  await runSkin(send, () => v, () => true, defs, (m) => logs.push(m));
+  assert.equal(starts, 0);
+  assert.match(logs[0] ?? "", /不在每日开放时段/);
+  // Inside daily window (10:00), but useTickCnt=60 even with todayUseTickCnt=0: skipped
+  t.mock.timers.setTime(Date.parse("2026-12-14T10:00:00+08:00"));
+  await runSkin(send, () => v, () => true, defs, (m) => logs.push(m));
+  assert.equal(starts, 0);
+  // Inside daily window with remaining tickets, 7900021 rejection isolated after readback
+  towerData.useTickCnt = 10;
+  await runSkin(send, () => v, () => true, defs, (m) => logs.push(m));
+  assert.equal(starts, 1);
+  assert.match(logs.at(-1) ?? "", /7900021/);
+});
+
+test("fishPointExchange checks artifact:point >= 20 and isolates 400180", async () => {
+  const v = RoleSettingValuesSchema.parse({ "living.fishPointExchange": true });
+  let points = 15;
+  let exchanges = 0;
+  let reject400180 = false;
+  const logs: string[] = [];
+  const send = checked(async (cmd) => {
+    if (cmd === "role_getroleinfo")
+      return { role: { statistics: { "artifact:point": points } } };
+    if (cmd === "artifact_exchange") {
+      exchanges++;
+      if (reject400180)
+        throw new GameFailure("游戏服务拒绝请求（钓鱼积分不足，暂无法兑换（错误码 400180））", true);
+      return {};
+    }
+    assert.fail(cmd);
+  });
+  assert.equal(
+    await runFishPointExchange(send, () => v, () => true, (m) => logs.push(m)),
+    "skipped",
+  );
+  assert.equal(exchanges, 0);
+  points = 20;
+  reject400180 = true;
+  assert.equal(
+    await runFishPointExchange(send, () => v, () => true, (m) => logs.push(m)),
+    "skipped",
+  );
+  assert.equal(exchanges, 1);
+  reject400180 = false;
+  assert.equal(
+    await runFishPointExchange(send, () => v, () => true, (m) => logs.push(m)),
+    "done",
+  );
+  assert.equal(exchanges, 2);
+});
+
+test("free gacha supports wrapped GachaConstant, statisticsTime confirmation and clear weekday skip logs", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-28T11:00:00+08:00"), // Monday (weekday=1)
+  });
+  const v = RoleSettingValuesSchema.parse({ "event.gachaWorkshop": true });
+  const dailyTime = stamp();
+  const logs: string[] = [];
+  let drawn = 0;
+  const role: {
+    dailyTask: { dailyTime: number; complete: Record<string, number> };
+    statistics: Record<string, number>;
+    statisticsTime: Record<string, number>;
+  } = {
+    dailyTask: { dailyTime, complete: {} },
+    statistics: { "gacha:free": 0 },
+    statisticsTime: {},
+  };
+  const send = checked(async (cmd) => {
+    if (cmd === "system_getdatabundlever") return { dataBundleVer: "v1" };
+    if (cmd === "role_getroleinfo") return { role };
+    if (cmd === "gacha_drawreward") {
+      drawn++;
+      role.statistics["gacha:free"] = 1;
+      role.statisticsTime["gacha:free"] = Math.floor(Date.now() / 1000);
+      return {};
+    }
+    assert.fail(cmd);
+  });
+  // Non-open weekday logs explicit reason
+  assert.equal(
+    await runFreeGacha(
+      send,
+      () => v,
+      dailyTime,
+      1,
+      () => true,
+      (m) => logs.push(m),
+      async () => ({ COMMIT_ID: "v1", GachaConstant: { gachaFreeDay: [2, 4, 6], gachaFreeNum: 1 } }),
+    ),
+    "skipped",
+  );
+  assert.match(logs[0] ?? "", /非免费扭蛋开放日/);
+  // Wrapped table + statisticsTime confirmation succeeds
+  assert.equal(
+    await runFreeGacha(
+      send,
+      () => v,
+      dailyTime,
+      1,
+      () => true,
+      (m) => logs.push(m),
+      async () => ({ COMMIT_ID: "v1", GachaConstant: { 1: { gachaFreeDay: [1], gachaFreeNum: 1 } } }),
+    ),
+    "done",
+  );
+  assert.equal(drawn, 1);
+});
+
+test("daily arena skips cleanly on null target list, 4100020 or null areaArena", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-28T11:00:00+08:00"),
+  });
+  const v = RoleSettingValuesSchema.parse({
+    "daily.arena": true,
+    "daily.arenaFormation": "1",
+  });
+  const logs: string[] = [];
+  const baseSend = (overrides: Record<string, () => unknown>) =>
+    checked(async (cmd) => {
+      if (cmd in overrides) return overrides[cmd]!();
+      if (cmd === "presetteam_getinfo") return { presetTeamInfo: { useTeamId: 1 } };
+      if (cmd === "role_getroleinfo")
+        return { role: { diamond: 0, gold: 0, levelId: 500, items: { 1007: 5 } } };
+      if (cmd === "fight_startlevel") return { version: 7 };
+      if (cmd === "arena_startarea") return { areaArena: { phase: 1 } };
+      if (cmd === "arena_getareatarget") return { list: null };
+      assert.fail(cmd);
+    });
+  assert.equal(
+    await runDailyArena(baseSend({}), () => v, "1", "2026/12/28", (m) => logs.push(m)),
+    "skipped",
+  );
+  assert.equal(
+    await runDailyArena(
+      baseSend({
+        arena_getareatarget: () => {
+          throw new GameFailure("游戏服务拒绝请求（当前暂无可匹配的竞技场对手）", true);
+        },
+      }),
+      () => v,
+      "1",
+      "2026/12/28",
+      (m) => logs.push(m),
+    ),
+    "skipped",
+  );
+  assert.equal(
+    await runDailyArena(
+      baseSend({ arena_startarea: () => ({ areaArena: null }) }),
+      () => v,
+      "1",
+      "2026/12/28",
+      (m) => logs.push(m),
+    ),
+    "skipped",
+  );
+  // Real live Arena_StartAreaResp with phaseInfo and weekRank=0 authorizes the fight.
+  let fought = 0;
+  let tickets = 5;
+  assert.equal(
+    await runDailyArena(
+      checked(async (cmd) => {
+        if (cmd === "presetteam_getinfo")
+          return { presetTeamInfo: { useTeamId: 1 } };
+        if (cmd === "role_getroleinfo")
+          return {
+            role: { diamond: 0, gold: 0, levelId: 500, items: { 1007: tickets } },
+          };
+        if (cmd === "fight_startlevel") return { version: 7 };
+        if (cmd === "arena_startarea")
+          return {
+            areaArena: {
+              roleId: 440462810,
+              level: 2,
+              phaseInfo: {
+                "261221": {
+                  phase: "261221",
+                  seasonIdx: 2,
+                  areaId: 37,
+                  weekRank: 0,
+                  groupId: 89,
+                  level: 2,
+                  score: 1000.3201743129,
+                  createTime: 1798256871,
+                },
+              },
+            },
+          };
+        if (cmd === "arena_getareatarget") return { roleList: [{ roleId: 88 }] };
+        if (cmd === "fight_startareaarena") {
+          fought++;
+          tickets--;
+          return { battleId: 901, targetId: 88 };
+        }
+        assert.fail(cmd);
+      }),
+      () => v,
+      "1",
+      "2026/12/28",
+      (m) => logs.push(m),
+      async () => {},
+    ),
+    "done",
+  );
+  assert.equal(fought, 1);
+});
+
+test("fishPointExchange tolerates unrelated non-int stats and free gacha tolerates slight server clock skew", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-29T11:00:00+08:00"), // Tuesday (weekday=2)
+  });
+  const fishSettings = RoleSettingValuesSchema.parse({
+    "living.fishPointExchange": true,
+  });
+  let exchanged = 0;
+  const fishRes = await runFishPointExchange(
+    checked(async (cmd) => {
+      if (cmd === "role_getroleinfo")
+        return {
+          role: {
+            statistics: {
+              "artifact:point": "25",
+              "unrelated:float": 1.5,
+            },
+          },
+        };
+      if (cmd === "artifact_exchange") {
+        exchanged++;
+        return {};
+      }
+      assert.fail(cmd);
+    }),
+    () => fishSettings,
+    () => true,
+    () => {},
+  );
+  assert.equal(fishRes, "done");
+  assert.equal(exchanged, 1);
+
+  const gachaSettings = RoleSettingValuesSchema.parse({
+    "event.gachaWorkshop": true,
+  });
+  const dailyTime = stamp();
+  const role: {
+    dailyTask: { dailyTime: number; complete: Record<string, number> };
+    statistics: Record<string, number>;
+    statisticsTime: Record<string, number>;
+  } = {
+    dailyTask: { dailyTime, complete: {} },
+    statistics: { "gacha:free": 0 },
+    statisticsTime: {},
+  };
+  const gachaRes = await runFreeGacha(
+    checked(async (cmd) => {
+      if (cmd === "system_getdatabundlever") return { dataBundleVer: "v1" };
+      if (cmd === "role_getroleinfo") return { role };
+      if (cmd === "gacha_drawreward") {
+        role.statistics["gacha:free"] = 1;
+        // Simulate game server clock 5s ahead of local host
+        role.statisticsTime["gacha:free"] = Math.floor(Date.now() / 1000) + 5;
+        return {};
+      }
+      assert.fail(cmd);
+    }),
+    () => gachaSettings,
+    dailyTime,
+    2,
+    () => true,
+    () => {},
+    async () => ({
+      COMMIT_ID: "v1",
+      GachaConstant: { gachaFreeDay: [2, 4, 6], gachaFreeNum: 1 },
+    }),
+  );
+  assert.equal(gachaRes, "done");
+});
+
+test("daily arena confirms free battles via area:arena:last without deducting arena tickets", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-28T13:15:00+08:00"),
+  });
+  const v = RoleSettingValuesSchema.parse({
+    "daily.arena": true,
+    "daily.arenaFormation": "1",
+  });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const yesterdaySec = nowSec - 86400;
+  const makeSend = (
+    initialTickets: number,
+    initialStats: Record<string, number>,
+    initialTimes: Record<string, number>,
+  ) => {
+    let tickets = initialTickets;
+    const statistics = { ...initialStats };
+    const statisticsTime = { ...initialTimes };
+    let fought = 0;
+    const send = checked(async (cmd) => {
+      if (cmd === "presetteam_getinfo")
+        return { presetTeamInfo: { useTeamId: 1 } };
+      if (cmd === "role_getroleinfo")
+        return {
+          role: {
+            diamond: 0,
+            gold: 0,
+            levelId: 500,
+            items: { 1007: tickets },
+            statistics: { ...statistics },
+            statisticsTime: { ...statisticsTime },
+          },
+        };
+      if (cmd === "fight_startlevel") return { version: 7 };
+      if (cmd === "arena_startarea")
+        return {
+          areaArena: {
+            roleId: 440462810,
+            level: 2,
+            phaseInfo: {
+              "261228": {
+                phase: "261228",
+                seasonIdx: 2,
+                areaId: 37,
+                weekRank: 0,
+                groupId: 89,
+                score: 1000,
+                createTime: nowSec,
+              },
+            },
+          },
+        };
+      if (cmd === "arena_getareatarget") return { roleList: [{ roleId: 88 }] };
+      if (cmd === "fight_startareaarena") {
+        fought++;
+        const usedToday =
+          statisticsTime["area:arena:last"] &&
+          statisticsTime["area:arena:last"] >= nowSec - 43200
+            ? (statistics["area:arena:last"] ?? 0)
+            : 0;
+        if (usedToday < 3) {
+          statistics["area:arena:last"] = usedToday + 1;
+          statisticsTime["area:arena:last"] = nowSec;
+        } else {
+          tickets--;
+        }
+        return { battleId: 900 + fought, targetId: 88 };
+      }
+      assert.fail(cmd);
+    });
+    return { send, getTickets: () => tickets, getFought: () => fought };
+  };
+
+  // Case A: Yesterday had 3 used -> today has 3 free battles remaining, ticket count stays 5
+  const prevDay = makeSend(
+    5,
+    { "area:arena:last": 3 },
+    { "area:arena:last": yesterdaySec },
+  );
+  assert.equal(
+    await runDailyArena(prevDay.send, () => v, "1", "2026/12/28", () => {}, async () => {}),
+    "done",
+  );
+  assert.equal(prevDay.getFought(), 1);
+  assert.equal(prevDay.getTickets(), 5);
+
+  // Case B: First-ever arena battle (area:arena:last absent before fight, appears as 1 after fight)
+  const firstEver = makeSend(5, {}, {});
+  assert.equal(
+    await runDailyArena(firstEver.send, () => v, "1", "2026/12/28", () => {}, async () => {}),
+    "done",
+  );
+  assert.equal(firstEver.getFought(), 1);
+  assert.equal(firstEver.getTickets(), 5);
+
+  // Case C: 0 tickets in bag, 2 free battles left today -> still fights for free
+  const zeroTickets = makeSend(
+    0,
+    { "area:arena:last": 1 },
+    { "area:arena:last": nowSec - 60 },
+  );
+  assert.equal(
+    await runDailyArena(zeroTickets.send, () => v, "1", "2026/12/28", () => {}, async () => {}),
+    "done",
+  );
+  assert.equal(zeroTickets.getFought(), 1);
+  assert.equal(zeroTickets.getTickets(), 0);
 });

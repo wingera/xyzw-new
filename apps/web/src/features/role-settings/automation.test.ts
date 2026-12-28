@@ -98,13 +98,16 @@ test("buildUpdateAutomationPayload validates all 3 grant types and extended opti
     legionIdInput: "",
   };
 
-  // Enable push torch + 3 daily extras + 5 extra options
+  // Default draft has woodenChestBatch10 = true (10-at-a-time by default)
+  assert.equal(draft.options.woodenChestBatch10, true);
+  // Enable push torch + 3 daily extras + extra options (and test opting out of 10-batch -> 3)
   draft.options.pushTorchItemId = "1010";
   draft.options.arenaPass = true;
   draft.options.hangupExtendEnabled = true;
   draft.options.hangupExtendMaxPerDay = "3";
   draft.options.monthlyArenaEnabled = true;
   draft.options.monthlyArenaMaxPerDay = "6";
+  draft.options.woodenChestBatch10 = false;
   draft.options.quizFromGameTable = true;
   draft.options.campFormationCurrent = true;
   draft.options.lampSlot = "5";
@@ -129,6 +132,7 @@ test("buildUpdateAutomationPayload validates all 3 grant types and extended opti
       maxPerDay: 6,
       monthlyTarget: 240,
     });
+    assert.equal(result.payload.options["daily.woodenChestBatchSize"], 3);
     assert.equal(result.payload.options["living.quizFromGameTable"], true);
     assert.equal(result.payload.options["club.campFormation"], "current");
     assert.equal(result.payload.options["dungeon.lampSlot"], "5");
@@ -137,6 +141,21 @@ test("buildUpdateAutomationPayload validates all 3 grant types and extended opti
       item: "gold",
       maxCost: 1200,
     });
+  }
+
+  // Preserves explicit 10 if already stored, and omits when default (undefined)
+  const explicit10Approval = makeApproval({
+    options: { "daily.woodenChestBatchSize": 10 },
+  });
+  const explicit10Draft = createDraftFromApproval(explicit10Approval);
+  assert.equal(explicit10Draft.options.woodenChestBatch10, true);
+  const preserved = buildUpdateAutomationPayload(
+    explicit10Draft,
+    explicit10Approval
+  );
+  assert.equal(preserved.ok, true);
+  if (preserved.ok) {
+    assert.equal(preserved.payload.options["daily.woodenChestBatchSize"], 10);
   }
 });
 

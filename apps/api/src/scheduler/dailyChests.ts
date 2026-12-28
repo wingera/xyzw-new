@@ -12,8 +12,12 @@ import { GameFailure } from "./gameFailure.js";
 import type { ReadOptions, Settings } from "./shops.js";
 
 export class ChestDenied extends Error {
-  constructor() {
-    super("游戏拒绝本次宝箱数量（400122），已核对库存和进度未变，今日不再尝试");
+  constructor(suggestBatch10 = false) {
+    super(
+      suggestBatch10
+        ? "游戏拒绝本次宝箱数量（400122），已核对库存和进度未变，今日不再尝试；库存≥10 时可在角色设置开启「10 连开箱」"
+        : "游戏拒绝本次宝箱数量（400122），已核对库存和进度未变，今日不再尝试",
+    );
   }
 }
 
@@ -34,10 +38,7 @@ export async function openDailyChests(
     { actionId: "chest", itemId, count },
     null,
   )[0]!;
-  const fullBatch = () =>
-    boxType === "wood" &&
-    itemId === 2001 &&
-    options()["daily.woodenChestBatchSize"] === 10;
+  const fullBatch = () => options()["daily.woodenChestBatchSize"] !== 3;
   const ten = fullBatch();
   function check() {
     const latest = settings();
@@ -61,7 +62,7 @@ export async function openDailyChests(
   let before = await read();
   if (!before.remaining || !count) return "skipped";
   if (ten && before.stock < 10) {
-    log("木箱不足 10 个，跳过整批开箱");
+    log("当前宝箱不足 10 个，跳过 10 连开箱");
     return "skipped";
   }
   const planned = ten ? 10 : Math.min(before.stock, before.remaining, count);
@@ -89,7 +90,7 @@ export async function openDailyChests(
         error.message ===
           "游戏服务拒绝请求（宝箱数量不符合要求，错误码 400122）"
       )
-        throw new ChestDenied();
+        throw new ChestDenied(!ten && before.stock >= 10);
       if (ten || number === 1) throw error;
       single = true;
       log("批量开箱被拒（" + error.message + "），改按单次开启补足", "warn");
@@ -99,7 +100,7 @@ export async function openDailyChests(
     if (before.stock - after.stock !== number)
       throw new Error("Chest inventory not confirmed");
     if (ten && after.remaining)
-      throw new Error("Wooden chest daily progress not confirmed");
+      throw new Error("Chest daily progress not confirmed");
     before = after;
     opened += number;
     if (opened < planned && before.remaining)

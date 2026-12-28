@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import {
   RoleSettingsSchema,
+  RoleSettingValuesSchema,
   type RoleSettingsMeta,
   type UpdateRoleSettingsRequest,
 } from "@xyzw/contracts";
@@ -17,12 +18,34 @@ export function readSettings(db: Db, role: Pick<Role, "id" | "createdAt">) {
     .get();
   return settingsRecord(role.createdAt, row);
 }
+const KNOWN_SETTING_KEYS = new Set(Object.keys(RoleSettingValuesSchema.shape));
+
+// Strip unrecognized legacy/stray keys from persisted DB rows while still
+// validating every known key strictly. Write endpoints remain strictObject.
+function stripUnknownStoredValues(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const source = raw as Record<string, unknown>;
+  let hasUnknown = false;
+  for (const key of Object.keys(source)) {
+    if (!KNOWN_SETTING_KEYS.has(key)) {
+      hasUnknown = true;
+      break;
+    }
+  }
+  if (!hasUnknown) return source;
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (KNOWN_SETTING_KEYS.has(key)) cleaned[key] = value;
+  }
+  return cleaned;
+}
+
 export function settingsRecord(
   createdAt: string,
   row: typeof settings.$inferSelect | null | undefined,
 ) {
   return RoleSettingsSchema.parse({
-    values: row?.values ?? {},
+    values: stripUnknownStoredValues(row?.values ?? {}),
     ...settingsMeta(createdAt, row),
   });
 }
