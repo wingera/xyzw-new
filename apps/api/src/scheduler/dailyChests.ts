@@ -12,8 +12,12 @@ import { GameFailure } from "./gameFailure.js";
 import type { ReadOptions, Settings } from "./shops.js";
 
 export class ChestDenied extends Error {
-  constructor() {
-    super("游戏拒绝本次宝箱数量（400122），已核对库存和进度未变，今日不再尝试");
+  constructor(suggestWoodenBatch10 = false) {
+    super(
+      suggestWoodenBatch10
+        ? "游戏拒绝本次宝箱数量（400122），已核对库存和进度未变，今日不再尝试；木箱库存≥10 时可在角色设置开启「木箱 10 连」"
+        : "游戏拒绝本次宝箱数量（400122），已核对库存和进度未变，今日不再尝试",
+    );
   }
 }
 
@@ -89,7 +93,7 @@ export async function openDailyChests(
         error.message ===
           "游戏服务拒绝请求（宝箱数量不符合要求，错误码 400122）"
       )
-        throw new ChestDenied();
+        throw new ChestDenied(!ten && boxType === "wood" && before.stock >= 10);
       if (ten || number === 1) throw error;
       single = true;
       log("批量开箱被拒（" + error.message + "），改按单次开启补足", "warn");

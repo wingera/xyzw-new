@@ -131,6 +131,7 @@ test("battle proof requires one positive version or ID and rejects conflicting o
   for (const v of [
     {},
     { body: { areaArena: {} } },
+    { areaArena: null },
     { areaArena: { unrelated: true } },
     { areaArena: { id: 0, phase: -1, rank: 0 } },
     { success: false, areaArena: { id: 3 } },
@@ -139,6 +140,10 @@ test("battle proof requires one positive version or ID and rejects conflicting o
     { success: false, areaArena: {} },
   ])
     assert.throws(() => checkArenaArea(v));
+  assert.throws(
+    () => checkArenaArea({ areaArena: null }),
+    /Missing arena area evidence/,
+  );
   assert.equal(
     parseBattleId(
       {

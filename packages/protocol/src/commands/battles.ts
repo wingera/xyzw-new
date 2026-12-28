@@ -86,7 +86,9 @@ export function parseBattleId(data: unknown, targetId?: number) {
 
 export function checkArenaArea(data: unknown) {
   // Empty off-hours replies are displayable but cannot authorize a fight.
-  const area = arenaObject.parse(arenaBody(data).areaArena);
+  const rawArea = arenaBody(data).areaArena;
+  if (rawArea == null) throw new Error("Missing arena area evidence");
+  const area = arenaObject.parse(rawArea);
   const { rank } = parseArenaArea(data);
   if (
     !rank &&

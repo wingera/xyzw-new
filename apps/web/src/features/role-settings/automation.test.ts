@@ -105,6 +105,7 @@ test("buildUpdateAutomationPayload validates all 3 grant types and extended opti
   draft.options.hangupExtendMaxPerDay = "3";
   draft.options.monthlyArenaEnabled = true;
   draft.options.monthlyArenaMaxPerDay = "6";
+  draft.options.woodenChestBatch10 = true;
   draft.options.quizFromGameTable = true;
   draft.options.campFormationCurrent = true;
   draft.options.lampSlot = "5";
@@ -129,6 +130,7 @@ test("buildUpdateAutomationPayload validates all 3 grant types and extended opti
       maxPerDay: 6,
       monthlyTarget: 240,
     });
+    assert.equal(result.payload.options["daily.woodenChestBatchSize"], 10);
     assert.equal(result.payload.options["living.quizFromGameTable"], true);
     assert.equal(result.payload.options["club.campFormation"], "current");
     assert.equal(result.payload.options["dungeon.lampSlot"], "5");
