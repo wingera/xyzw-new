@@ -6,7 +6,7 @@
   <p>
     <img src="https://img.shields.io/badge/Version-3.0.0-2563EB?style=flat-square" alt="Version 3.0.0" />
     <img src="https://img.shields.io/badge/Node.js-24_LTS-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 24" />
-    <img src="https://img.shields.io/badge/TypeScript-5.9_Strict-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9" />
+    <img src="https://img.shields.io/badge/TypeScript-7.1_Strict-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 7.1" />
     <img src="https://img.shields.io/badge/Monorepo-npm_Workspaces-CB3837?style=flat-square&logo=npm&logoColor=white" alt="npm Workspaces" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-DC2626?style=flat-square" alt="License: MITNC-1.0" /></a>
   </p>
@@ -34,7 +34,7 @@
 
 <p>
   <img src="https://img.shields.io/badge/React-19-20232A?style=flat-square&logo=react&logoColor=61DAFB" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/TypeScript-7.1-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
   <img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite 8" />
   <img src="https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS v4" />
   <img src="https://img.shields.io/badge/React_Router-v7-CA4245?style=flat-square&logo=reactrouter&logoColor=white" alt="React Router v7" />
