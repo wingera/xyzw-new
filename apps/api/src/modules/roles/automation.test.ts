@@ -560,19 +560,27 @@ test("conflicting profile identifiers cannot enter the database or allow a downs
   assert.equal(f.db.select().from(dailyActions).all().length, 0);
 });
 
-test("wooden chest batch opt-in is bound to the role, accepts only 10, and can be removed", async (t) => {
+test("chest batch size option is bound to the role, accepts only 10 or 3, and can be removed", async (t) => {
   const f = await setup(t);
   const request = await f.prepare();
   const field = "daily.woodenChestBatchSize";
   assert.equal((await f.get()).options[field], undefined);
-  for (const value of [1, 3, 11, 100, "10", true])
+  for (const value of [1, 11, 100, "10", true])
     await f.a.call(
       f.path,
       400,
       { ...request, options: { [field]: value } },
       "PUT",
     );
-  await f.a.call(f.path, 200, { ...request, options: { [field]: 10 } }, "PUT");
+  await f.a.call(f.path, 200, { ...request, options: { [field]: 3 } }, "PUT");
+  const optedOut = await f.get();
+  assert.equal(optedOut.options[field], 3);
+  await f.a.call(
+    f.path,
+    200,
+    { ...request, expectedUpdatedAt: optedOut.updatedAt, options: { [field]: 10 } },
+    "PUT",
+  );
   const saved = await f.get();
   assert.equal(saved.options[field], 10);
   await f.a.call(f.path, 409, { ...request, options: {} }, "PUT");

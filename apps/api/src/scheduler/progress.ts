@@ -297,21 +297,36 @@ export async function runFreeGacha(
     .object({ role: state })
     .parse(await send("role_getroleinfo")).role;
   const nowSec = Date.now() / 1000;
+  const maxAllowed = Math.min(stamp + 86400, nowSec + 300);
   const statAt = after.statistics?.["gacha:free"];
   const timeAt = after.statisticsTime?.["gacha:free"];
   const confirmed =
-    (statAt !== undefined && statAt >= stamp && statAt <= nowSec) ||
-    (timeAt !== undefined && timeAt >= stamp && timeAt <= nowSec);
+    (statAt !== undefined && statAt >= stamp && statAt <= maxAllowed) ||
+    (timeAt !== undefined && timeAt >= stamp && timeAt <= maxAllowed);
   if (after.dailyTask?.dailyTime !== stamp || !confirmed)
     throw Error("Free gacha not confirmed");
   return "done";
 }
 
 const FISH_EXCHANGE_THRESHOLD = 20;
+const fishPointValue = z
+  .union([
+    uint,
+    z
+      .bigint()
+      .nonnegative()
+      .max(BigInt(Number.MAX_SAFE_INTEGER))
+      .transform(Number),
+    z
+      .string()
+      .regex(/^\d{1,16}$/)
+      .transform(Number),
+  ])
+  .pipe(uint);
 const fishPointState = z.object({
   role: z
     .object({
-      statistics: z.record(z.string(), z.int()).optional(),
+      statistics: z.record(z.string(), z.unknown()).optional(),
     })
     .optional(),
 });
@@ -323,7 +338,9 @@ export async function runFishPointExchange(
   log: (message: string, level?: "warn") => void,
 ): Promise<"done" | "skipped" | "attempted"> {
   const info = fishPointState.parse(await send("role_getroleinfo"));
-  const points = info.role?.statistics?.["artifact:point"] ?? 0;
+  const rawPoints = info.role?.statistics?.["artifact:point"];
+  const points =
+    rawPoints == null ? 0 : fishPointValue.safeParse(rawPoints).data ?? 0;
   if (points < FISH_EXCHANGE_THRESHOLD) {
     log(
       "钓鱼积分不足（" +

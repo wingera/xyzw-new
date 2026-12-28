@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   arenaBody,
   arenaObject,
+  arenaRows,
   parseArenaArea,
   parseArenaCandidates,
 } from "./arena/players.js";
@@ -84,6 +85,24 @@ export function parseBattleId(data: unknown, targetId?: number) {
   return one([battle?.id, result.battleId]);
 }
 
+function hasArenaPhaseEvidence(phaseInfo: unknown) {
+  if (phaseInfo == null) return false;
+  for (const row of arenaRows(phaseInfo, 100)) {
+    const entry = arenaObject.safeParse(row).data;
+    if (!entry) continue;
+    if (
+      positive.safeParse(entry.phase).success ||
+      positive.safeParse(entry.areaId).success ||
+      positive.safeParse(entry.groupId).success ||
+      positive.safeParse(entry.id).success ||
+      positive.safeParse(entry.weekRank).success ||
+      positive.safeParse(entry.rank).success
+    )
+      return true;
+  }
+  return false;
+}
+
 export function checkArenaArea(data: unknown) {
   // Empty off-hours replies are displayable but cannot authorize a fight.
   const rawArea = arenaBody(data).areaArena;
@@ -93,7 +112,10 @@ export function checkArenaArea(data: unknown) {
   if (
     !rank &&
     !positive.safeParse(area.id).success &&
-    !positive.safeParse(area.phase).success
+    !positive.safeParse(area.phase).success &&
+    !positive.safeParse(area.areaId).success &&
+    !positive.safeParse(area.groupId).success &&
+    !hasArenaPhaseEvidence(area.phaseInfo)
   )
     throw new Error("Missing arena area evidence");
 }

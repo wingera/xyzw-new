@@ -18,6 +18,7 @@ test("workbench samples, guarded lineups, actions and account isolation", async 
     fish = 318,
     arena = 239,
     boxes = 30,
+    boxOpened = 0,
     tickets = 42,
     opens = 0;
   const commands: string[] = [];
@@ -37,7 +38,11 @@ test("workbench samples, guarded lineups, actions and account isolation", async 
       if (command === "club_getinfo")
         data = { club: { members: { 5: { roleId: 5, name: "One" } } } };
       if (command === "club_getdefenserecord") data = { records: [] };
-      if (command === "item_openbox") boxes -= Number(payload?.number);
+      if (command === "item_openbox") {
+        const n = Number(payload?.number);
+        boxes -= n;
+        boxOpened += n;
+      }
       if (command === "hero_recruit" && payload?.recruitType === 1)
         tickets -= Number(payload.recruitNumber);
       if (command === "role_getroleinfo")
@@ -53,7 +58,7 @@ test("workbench samples, guarded lineups, actions and account isolation", async 
             },
             dailyTask: {
               dailyTime: Math.floor(Date.now() / 1000),
-              complete: {},
+              complete: boxOpened ? { 7: boxOpened } : {},
             },
           },
         };

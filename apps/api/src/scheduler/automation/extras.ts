@@ -70,6 +70,8 @@ async function arenaPass(ctx: Inspect) {
   const duration = z
     .object({ TenDayDuration: id.max(90) })
     .parse(rules.TenDayConstantConf).TenDayDuration;
+  if (ctx.role.createAt == null)
+    throw new MissingEvidence("角色缺少建号时间，暂无法确认竞技场通行证资格");
   const joined = id.parse(ctx.role.createAt);
   const base = passBase.parse(bag.parse(rules.BattlePassBaseConf)[1]);
   const roundLength = base.parameters[1] * 1000,
@@ -108,10 +110,8 @@ async function arenaPass(ctx: Inspect) {
   if (current.phaseEndTime && current.phaseEndTime * 1000 !== end)
     throw new MissingEvidence("竞技场通行证结束时间与当前周期未对齐，暂不领取");
   const stamp = (current.dailyTime ?? 0) * 1000;
-  check(
-    !!current.phaseEndTime ||
-      (!!stamp && stamp >= end - roundLength && stamp <= ctx.now),
-  );
+  if (stamp > 0 && (stamp < end - roundLength || stamp > ctx.now + 300_000))
+    throw new MissingEvidence("竞技场通行证记录时间与当前周期未对齐，暂不领取");
   const list = table(
     rules.BattlePassConf,
     z.object({ id, actId: id }).loose(),

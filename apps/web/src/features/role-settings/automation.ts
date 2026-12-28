@@ -375,7 +375,7 @@ export function createDraftFromApproval(
       monthlyArenaMaxPerDay: opts["daily.monthlyArena"]
         ? String(opts["daily.monthlyArena"].maxPerDay)
         : "5",
-      woodenChestBatch10: opts["daily.woodenChestBatchSize"] === 10,
+      woodenChestBatch10: opts["daily.woodenChestBatchSize"] !== 3,
       quizFromGameTable: opts["living.quizFromGameTable"] === true,
       campFormationCurrent: opts["club.campFormation"] === "current",
       lampSlot: opts["dungeon.lampSlot"] ?? "",
@@ -712,7 +712,11 @@ export function buildUpdateAutomationPayload(
       options["daily.monthlyArena"] = { maxPerDay, monthlyTarget: 240 };
     }
   }
-  if (o.woodenChestBatch10) options["daily.woodenChestBatchSize"] = 10;
+  if (!o.woodenChestBatch10) {
+    options["daily.woodenChestBatchSize"] = 3;
+  } else if (approval.options["daily.woodenChestBatchSize"] === 10) {
+    options["daily.woodenChestBatchSize"] = 10;
+  }
   if (o.quizFromGameTable) options["living.quizFromGameTable"] = true;
   if (o.campFormationCurrent) options["club.campFormation"] = "current";
   if (o.lampSlot === "5" || o.lampSlot === "6") options["dungeon.lampSlot"] = o.lampSlot;

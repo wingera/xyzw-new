@@ -76,7 +76,7 @@ export function InlineAutomationOption({
             expectedUpdatedAt: current.updatedAt,
             expectedSettingsUpdatedAt: current.settingsUpdatedAt,
             expectedGameRoleId: current.gameRoleId,
-            grants: [],
+            grants: current.grants,
             options: nextOptions,
           }),
         },
@@ -99,20 +99,20 @@ export function InlineAutomationOption({
   };
 
   if (settingKey === "daily.openBoxes3") {
-    const batch10 = options["daily.woodenChestBatchSize"] === 10;
+    const batch10 = options["daily.woodenChestBatchSize"] !== 3;
     return (
       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-secondary)]">
-        <span>木箱 10 连开启（避免 400122 拒收）</span>
+        <span>宝箱 10 连开启（默认开启，避免 400122 拒收）</span>
         <Switch
           checked={batch10}
           disabled={disabled}
           onCheckedChange={(checked) => {
             const next = { ...options };
-            if (checked) next["daily.woodenChestBatchSize"] = 10;
-            else delete next["daily.woodenChestBatchSize"];
+            if (checked) delete next["daily.woodenChestBatchSize"];
+            else next["daily.woodenChestBatchSize"] = 3;
             patch(next);
           }}
-          label="木箱 10 连开启"
+          label="宝箱 10 连开启"
         />
       </div>
     );

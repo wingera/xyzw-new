@@ -139,11 +139,11 @@ test("a signed sign-in map does not stop unrelated daily work before the first c
       ["daily.friendGold", morning],
     ],
   );
-  f.player.items[2001] = 4;
+  f.player.items[2001] = 14;
   f.player.signInReward = { 1: -1798387200, 2: -2 };
   await f.trigger(morning);
   assert.equal(f.history()[0]?.status, "succeeded", f.messages().join(" | "));
-  assert.equal(f.player.items[2001], 1);
+  assert.equal(f.player.items[2001], 4);
   assert.ok(f.calls.includes("friend_batch"));
   assert.ok(!f.calls.includes("system_signinreward"));
 });
@@ -541,7 +541,7 @@ test("a dream session must start in the current two-day period and remain stable
   await assert.rejects(current("dungeon_buymerchant"), /Dream day changed/);
 });
 
-test("the saved per-role wood batch reaches only its own scheduled action and records ten once", async (t) => {
+test("default 10-chest batch opens ten once without opt-in and records the receipt", async (t) => {
   const f = await setup(
     t,
     "07:59",
@@ -558,23 +558,6 @@ test("the saved per-role wood batch reaches only its own scheduled action and re
   f.player.items[2001] = 120;
   await f.trigger("59 7 * * *");
   assert.ok(!f.calls.includes("item_openbox"));
-  const path = f.path + "/automation";
-  const prior = AutomationApprovalSchema.parse(
-    await f.a.call(path, 200, undefined, "GET"),
-  );
-  assert.ok(prior.gameRoleId);
-  await f.a.call(
-    path,
-    200,
-    {
-      expectedUpdatedAt: prior.updatedAt,
-      expectedSettingsUpdatedAt: prior.settingsUpdatedAt,
-      expectedGameRoleId: prior.gameRoleId,
-      grants: [],
-      options: { "daily.woodenChestBatchSize": 10 },
-    },
-    "PUT",
-  );
   t.mock.timers.tick(60000);
   await f.trigger(morning);
   await f.trigger(morning);

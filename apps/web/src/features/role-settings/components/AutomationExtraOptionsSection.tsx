@@ -29,16 +29,16 @@ export function AutomationExtraOptionsSection({
         <div className="flex items-center justify-between gap-3 p-3">
           <div className="space-y-0.5">
             <div className="text-[12px] font-semibold text-[var(--ink-primary)]">
-              日常木箱按 10 连开启（daily.woodenChestBatchSize = 10）
+              日常宝箱按 10 连开启（默认开启）
             </div>
             <p className="text-[11px] text-[var(--ink-muted)]">
-              仅在「开启 3 个宝箱」选择木质宝箱且库存 ≥ 10 时按整批 10 个发送，避免游戏服返回 400122 拒收；不影响青铜/黄金等其他宝箱。
+              默认在「开启 3 次宝箱」所选宝箱库存 ≥ 10 时直接按整批 10 个发送，避免游戏服返回 400122 拒收；关闭后改按当日剩余目标（最多 3 个）开启。
             </p>
           </div>
           <Switch
             checked={draft.options.woodenChestBatch10}
             disabled={editDisabled}
-            label="日常木箱按 10 连开启"
+            label="日常宝箱按 10 连开启"
             onCheckedChange={(checked) =>
               setDraft((prev) =>
                 prev

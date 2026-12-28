@@ -214,3 +214,28 @@ test("arena pass handles omitted 4203 (0 progress), omitted purchased/rewardClai
   assert.equal(lowLevel.items[0]?.status, "incomplete");
   assert.match(lowLevel.items[0]?.reason ?? "", /401/);
 });
+
+test("arena pass accepts live server zeroed phaseTh/phaseEndTime/dailyTime and rejects stale non-zero dailyTime", async (t) => {
+  const f = setup(t),
+    options = { "daily.arenaPass": true } as const;
+  f.pass.phaseTh = 0;
+  f.pass.phaseEndTime = 0;
+
+  // Stale non-zero dailyTime from an earlier round is still rejected
+  (f.pass as { dailyTime?: number }).dailyTime = 1667167200;
+  const stalePreview = await f.preview(options);
+  assert.equal(stalePreview.items[0]?.status, "incomplete");
+  assert.match(stalePreview.items[0]?.reason ?? "", /记录时间与当前周期未对齐/);
+
+  // Zeroed phaseTh / phaseEndTime / dailyTime (real live server response) is accepted
+  (f.pass as { dailyTime?: number }).dailyTime = 0;
+  const livePreview = await f.preview(options);
+  assert.equal(livePreview.items[0]?.status, "ready");
+  assert.equal(livePreview.items[0]?.planned, 1);
+
+  f.approve([], options);
+  await f.run();
+  assert.deepEqual(f.actions, [
+    { command: "activity_recyclewarorderrewardclaim", payload: { actId: 1 } },
+  ]);
+});

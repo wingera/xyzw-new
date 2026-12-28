@@ -781,4 +781,124 @@ test("daily arena skips cleanly on null target list, 4100020 or null areaArena",
     ),
     "skipped",
   );
+  // Real live Arena_StartAreaResp with phaseInfo and weekRank=0 authorizes the fight.
+  let fought = 0;
+  let tickets = 5;
+  assert.equal(
+    await runDailyArena(
+      checked(async (cmd) => {
+        if (cmd === "presetteam_getinfo")
+          return { presetTeamInfo: { useTeamId: 1 } };
+        if (cmd === "role_getroleinfo")
+          return {
+            role: { diamond: 0, gold: 0, levelId: 500, items: { 1007: tickets } },
+          };
+        if (cmd === "fight_startlevel") return { version: 7 };
+        if (cmd === "arena_startarea")
+          return {
+            areaArena: {
+              roleId: 440462810,
+              level: 2,
+              phaseInfo: {
+                "261221": {
+                  phase: "261221",
+                  seasonIdx: 2,
+                  areaId: 37,
+                  weekRank: 0,
+                  groupId: 89,
+                  level: 2,
+                  score: 1000.3201743129,
+                  createTime: 1798256871,
+                },
+              },
+            },
+          };
+        if (cmd === "arena_getareatarget") return { roleList: [{ roleId: 88 }] };
+        if (cmd === "fight_startareaarena") {
+          fought++;
+          tickets--;
+          return { battleId: 901, targetId: 88 };
+        }
+        assert.fail(cmd);
+      }),
+      () => v,
+      "1",
+      "2026/12/28",
+      (m) => logs.push(m),
+      async () => {},
+    ),
+    "done",
+  );
+  assert.equal(fought, 1);
+});
+
+test("fishPointExchange tolerates unrelated non-int stats and free gacha tolerates slight server clock skew", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-29T11:00:00+08:00"), // Tuesday (weekday=2)
+  });
+  const fishSettings = RoleSettingValuesSchema.parse({
+    "living.fishPointExchange": true,
+  });
+  let exchanged = 0;
+  const fishRes = await runFishPointExchange(
+    checked(async (cmd) => {
+      if (cmd === "role_getroleinfo")
+        return {
+          role: {
+            statistics: {
+              "artifact:point": "25",
+              "unrelated:float": 1.5,
+            },
+          },
+        };
+      if (cmd === "artifact_exchange") {
+        exchanged++;
+        return {};
+      }
+      assert.fail(cmd);
+    }),
+    () => fishSettings,
+    () => true,
+    () => {},
+  );
+  assert.equal(fishRes, "done");
+  assert.equal(exchanged, 1);
+
+  const gachaSettings = RoleSettingValuesSchema.parse({
+    "event.gachaWorkshop": true,
+  });
+  const dailyTime = stamp();
+  const role: {
+    dailyTask: { dailyTime: number; complete: Record<string, number> };
+    statistics: Record<string, number>;
+    statisticsTime: Record<string, number>;
+  } = {
+    dailyTask: { dailyTime, complete: {} },
+    statistics: { "gacha:free": 0 },
+    statisticsTime: {},
+  };
+  const gachaRes = await runFreeGacha(
+    checked(async (cmd) => {
+      if (cmd === "system_getdatabundlever") return { dataBundleVer: "v1" };
+      if (cmd === "role_getroleinfo") return { role };
+      if (cmd === "gacha_drawreward") {
+        role.statistics["gacha:free"] = 1;
+        // Simulate game server clock 5s ahead of local host
+        role.statisticsTime["gacha:free"] = Math.floor(Date.now() / 1000) + 5;
+        return {};
+      }
+      assert.fail(cmd);
+    }),
+    () => gachaSettings,
+    dailyTime,
+    2,
+    () => true,
+    () => {},
+    async () => ({
+      COMMIT_ID: "v1",
+      GachaConstant: { gachaFreeDay: [2, 4, 6], gachaFreeNum: 1 },
+    }),
+  );
+  assert.equal(gachaRes, "done");
 });
