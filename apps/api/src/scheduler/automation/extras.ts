@@ -8,7 +8,11 @@ import {
 import type { Db } from "../../db/client.js";
 import type { Role } from "../../db/schema/roles.js";
 import { iso } from "../../plugins/auth.js";
-import { arenaSession } from "../../modules/game/battles.js";
+import {
+  arenaSession,
+  checkArenaBalance,
+  freeArenaRemaining,
+} from "../../modules/game/battles.js";
 import { conflict } from "../../plugins/errorHandler.js";
 import type { Send } from "../../modules/game/actions.js";
 import { monthlyPeriod, readProgress } from "../../modules/game/monthly.js";
@@ -174,9 +178,10 @@ async function plan(
     if (!period.arenaOpen) return { key, planned: 0, reason: "竞技场休赛中" };
     const before = await readProgress(async () => ctx.read("activity_get"));
     const tickets = quantity(ctx.role, 1007);
+    const free = freeArenaRemaining({ role: ctx.role }, ctx.now);
     const goal = Math.ceil((240 * period.day) / period.days);
     const planned = Math.min(
-      tickets,
+      tickets + (free ?? 0),
       options[key]!.maxPerDay,
       Math.max(0, goal - before.arena),
     );
@@ -191,7 +196,14 @@ async function plan(
         return (
           after.arena === before.arena + 1 &&
           after.fish === before.fish &&
-          quantity(next.role, 1007) === tickets - 1
+          checkArenaBalance(
+            { tickets, free },
+            {
+              tickets: quantity(next.role, 1007),
+              free: freeArenaRemaining({ role: next.role }, next.now),
+            },
+            1,
+          ) === null
         );
       },
     };

@@ -1,6 +1,7 @@
 import cron, { type ScheduledTask } from "node-cron";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import type { GameModuleKey } from "@xyzw/shared";
 import {
   SYSTEM_SCHEDULE_DEFAULTS,
@@ -48,6 +49,26 @@ type Timer = {
   roles: Set<string>;
   switches: Set<string>;
 };
+
+function describeDispatchError(err: unknown) {
+  if (err instanceof z.ZodError) {
+    const detail = err.issues
+      .slice(0, 5)
+      .map((issue) => {
+        const path = issue.path.length ? issue.path.join(".") : "root";
+        return `${issue.code}(${path})`;
+      })
+      .join(", ");
+    return { errorName: "ZodError", reason: detail || "validation_failed" };
+  }
+  if (err instanceof Error) {
+    return {
+      errorName: err.name || "Error",
+      reason: err.message.slice(0, 200),
+    };
+  }
+  return { errorName: "UnknownError", reason: "non_error_thrown" };
+}
 
 export function createSystemSchedulesController(opts: {
   app: FastifyInstance;
@@ -147,7 +168,13 @@ export function createSystemSchedulesController(opts: {
         }
         lastRun.set(id, minute);
       } catch (err) {
-        if (!(err instanceof ApiError)) app.log.error("调度失败");
+        if (!(err instanceof ApiError)) {
+          const { errorName, reason } = describeDispatchError(err);
+          app.log.error(
+            { roleId: id, errorName, reason },
+            `调度失败（${errorName}: ${reason}）`,
+          );
+        }
       }
     }
   }

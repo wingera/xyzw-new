@@ -128,3 +128,48 @@ export function parseArenaTargets(data: unknown) {
     lineupType: row.lineupType ?? undefined,
   }));
 }
+
+const arenaFreeUint = z.union([
+  z.int().nonnegative(),
+  z
+    .bigint()
+    .nonnegative()
+    .max(BigInt(Number.MAX_SAFE_INTEGER))
+    .transform(Number),
+  z
+    .string()
+    .regex(/^\d{1,16}$/)
+    .transform(Number)
+    .pipe(z.int().nonnegative()),
+]);
+const arenaFreeTimestamp = z
+  .union([
+    arenaFreeUint.transform((v) => (v < 1_000_000_000_000 ? v * 1000 : v)),
+    z.date().transform((v) => v.getTime()),
+  ])
+  .pipe(z.int().nonnegative());
+const arenaFreeKey = "area:arena:last";
+const arenaFreeState = z.object({
+  role: z.object({
+    statistics: z.record(z.string(), z.unknown()).optional(),
+    stat: z.record(z.string(), z.unknown()).optional(),
+    statisticsTime: z.record(z.string(), z.unknown()).optional(),
+  }),
+});
+
+// Return only evidence present in the role response for daily free arena tries.
+export function parseArenaFreeCounters(data: unknown) {
+  const role = arenaFreeState.safeParse(data).data?.role;
+  if (!role) return null;
+  const rawTime = role.statisticsTime?.[arenaFreeKey];
+  const rawCount = role.statistics?.[arenaFreeKey] ?? role.stat?.[arenaFreeKey];
+  if (rawTime === undefined && rawCount === undefined) return null;
+  const parsedTime = arenaFreeTimestamp.safeParse(rawTime);
+  if (!parsedTime.success) return null;
+  const parsedCount =
+    rawCount === undefined
+      ? { success: true as const, data: 0 }
+      : arenaFreeUint.safeParse(rawCount);
+  if (!parsedCount.success) return null;
+  return { lastAt: parsedTime.data, used: parsedCount.data };
+}

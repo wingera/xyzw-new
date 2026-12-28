@@ -902,3 +902,113 @@ test("fishPointExchange tolerates unrelated non-int stats and free gacha tolerat
   );
   assert.equal(gachaRes, "done");
 });
+
+test("daily arena confirms free battles via area:arena:last without deducting arena tickets", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-28T13:15:00+08:00"),
+  });
+  const v = RoleSettingValuesSchema.parse({
+    "daily.arena": true,
+    "daily.arenaFormation": "1",
+  });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const yesterdaySec = nowSec - 86400;
+  const makeSend = (
+    initialTickets: number,
+    initialStats: Record<string, number>,
+    initialTimes: Record<string, number>,
+  ) => {
+    let tickets = initialTickets;
+    const statistics = { ...initialStats };
+    const statisticsTime = { ...initialTimes };
+    let fought = 0;
+    const send = checked(async (cmd) => {
+      if (cmd === "presetteam_getinfo")
+        return { presetTeamInfo: { useTeamId: 1 } };
+      if (cmd === "role_getroleinfo")
+        return {
+          role: {
+            diamond: 0,
+            gold: 0,
+            levelId: 500,
+            items: { 1007: tickets },
+            statistics: { ...statistics },
+            statisticsTime: { ...statisticsTime },
+          },
+        };
+      if (cmd === "fight_startlevel") return { version: 7 };
+      if (cmd === "arena_startarea")
+        return {
+          areaArena: {
+            roleId: 440462810,
+            level: 2,
+            phaseInfo: {
+              "261228": {
+                phase: "261228",
+                seasonIdx: 2,
+                areaId: 37,
+                weekRank: 0,
+                groupId: 89,
+                score: 1000,
+                createTime: nowSec,
+              },
+            },
+          },
+        };
+      if (cmd === "arena_getareatarget") return { roleList: [{ roleId: 88 }] };
+      if (cmd === "fight_startareaarena") {
+        fought++;
+        const usedToday =
+          statisticsTime["area:arena:last"] &&
+          statisticsTime["area:arena:last"] >= nowSec - 43200
+            ? (statistics["area:arena:last"] ?? 0)
+            : 0;
+        if (usedToday < 3) {
+          statistics["area:arena:last"] = usedToday + 1;
+          statisticsTime["area:arena:last"] = nowSec;
+        } else {
+          tickets--;
+        }
+        return { battleId: 900 + fought, targetId: 88 };
+      }
+      assert.fail(cmd);
+    });
+    return { send, getTickets: () => tickets, getFought: () => fought };
+  };
+
+  // Case A: Yesterday had 3 used -> today has 3 free battles remaining, ticket count stays 5
+  const prevDay = makeSend(
+    5,
+    { "area:arena:last": 3 },
+    { "area:arena:last": yesterdaySec },
+  );
+  assert.equal(
+    await runDailyArena(prevDay.send, () => v, "1", "2026/12/28", () => {}, async () => {}),
+    "done",
+  );
+  assert.equal(prevDay.getFought(), 1);
+  assert.equal(prevDay.getTickets(), 5);
+
+  // Case B: First-ever arena battle (area:arena:last absent before fight, appears as 1 after fight)
+  const firstEver = makeSend(5, {}, {});
+  assert.equal(
+    await runDailyArena(firstEver.send, () => v, "1", "2026/12/28", () => {}, async () => {}),
+    "done",
+  );
+  assert.equal(firstEver.getFought(), 1);
+  assert.equal(firstEver.getTickets(), 5);
+
+  // Case C: 0 tickets in bag, 2 free battles left today -> still fights for free
+  const zeroTickets = makeSend(
+    0,
+    { "area:arena:last": 1 },
+    { "area:arena:last": nowSec - 60 },
+  );
+  assert.equal(
+    await runDailyArena(zeroTickets.send, () => v, "1", "2026/12/28", () => {}, async () => {}),
+    "done",
+  );
+  assert.equal(zeroTickets.getFought(), 1);
+  assert.equal(zeroTickets.getTickets(), 0);
+});
