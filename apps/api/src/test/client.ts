@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { Socket } from "node:net";
 import { WebSocket } from "ws";
 import { once } from "node:events";
 import { type TestContext } from "node:test";
@@ -96,7 +97,15 @@ export function fixture(
       const cookie = Object.entries(cookies)
         .map(([name, value]) => name + "=" + value)
         .join("; ");
-      if (inject) return app.injectWS(path, { headers: { cookie, origin } });
+      if (inject) {
+        // injectWS does not supply the peer address used by the IP rate limiter.
+        const socket = new Socket();
+        Object.defineProperty(socket, "remoteAddress", { value: "127.0.0.1" });
+        t.after(() => {
+          socket.destroy();
+        });
+        return app.injectWS(path, { headers: { cookie, origin }, socket });
+      }
       address ??= await app.listen({ port: 0, host: "127.0.0.1" });
       const socket = new WebSocket(address.replace(/^http:/, "ws:") + path, {
         headers: { cookie, origin },

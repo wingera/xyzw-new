@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { AuthorizedRoleSchema } from "@xyzw/contracts";
+import { AuthorizedRoleSchema, MAX_AUTHORIZED_ROLES } from "@xyzw/contracts";
 import type { GameProtocolAdapter } from "@xyzw/shared";
 import { bon, decodeLoginFrame, pack } from "@xyzw/protocol";
 import { z } from "zod";
@@ -68,9 +68,18 @@ const slot = z.union([
     .regex(/^[012]$/)
     .transform(Number),
 ]);
+function isEmptyZeroValue(value: unknown) {
+  return (
+    value == null ||
+    value === 0 ||
+    value === 0n ||
+    (typeof value === "string" && /^0*$/.test(value.trim()))
+  );
+}
+
 const gameRole = z.object({
-  roleId: gameRoleId.optional(),
-  id: gameRoleId.optional(),
+  roleId: z.unknown().optional(),
+  id: z.unknown().optional(),
   name: z.unknown().optional(),
   roleName: z.unknown().optional(),
   serverId: z.unknown().optional(),
@@ -123,7 +132,7 @@ function rosterServer(
 // Use exactly the same slot arithmetic as the direct-login roster.
 export function readLoginServer(data: unknown) {
   const fields = serverFields.safeParse(data);
-  if (!fields.success || fields.data.serverId == null) return;
+  if (!fields.success || isEmptyZeroValue(fields.data.serverId)) return;
   return rosterServer(undefined, fields.data) ?? null;
 }
 
@@ -195,13 +204,7 @@ export function readLoginRoleId(data: unknown) {
   for (const record of [root, root.role, root.roleInfo, root.role_info]) {
     if (!record) continue;
     for (const value of [record.roleId, record.role_id, record.roleid]) {
-      if (
-        value == null ||
-        value === 0 ||
-        value === 0n ||
-        (typeof value === "string" && /^0*$/.test(value.trim()))
-      )
-        continue;
+      if (isEmptyZeroValue(value)) continue;
       const id = gameRoleId.safeParse(value);
       if (!id.success) throw new GameResponseError("fields");
       identifiers.add(id.data);
@@ -375,31 +378,77 @@ export function accountBin(
 }
 
 export class GameResponseError extends ApiError {
-  constructor(reason: "format" | "rejected" | "fields") {
+  constructor(reason: "format" | "rejected" | "fields" | "tooManyRoles") {
     const messages = {
       format: "无法解析游戏服响应，请稍后重试。",
       rejected: "游戏服拒绝了本次请求，请重新扫码。",
       fields: "游戏服返回的数据不完整，请稍后重试。",
+      tooManyRoles: `当前账号下角色数量超过上限（${MAX_AUTHORIZED_ROLES}），暂不支持直接拉取。`,
     };
     super(502, "PROTOCOL_ERROR", messages[reason]);
   }
 }
 
+export type ServerListDiagnostic = {
+  reason:
+    | "transport"
+    | "http_status"
+    | "format"
+    | "rejected"
+    | "invalid_schema"
+    | "role_id_conflict"
+    | "duplicate_role_id"
+    | "too_many_roles";
+  httpStatus?: number;
+  frameCode?: number;
+  entryCount?: number;
+  roleCount?: number;
+  hasRolesKey?: boolean;
+  rolesType?: string;
+};
+
 function decodeGameBin<S extends z.ZodType>(
   body: Buffer,
   schema: S,
   kind: "login" | "serverList",
+  onFailure?: (detail: {
+    reason: "format" | "rejected" | "invalid_schema";
+    frameCode?: number;
+    hasRolesKey?: boolean;
+    rolesType?: string;
+  }) => void,
 ): z.output<S> {
   let frame: ReturnType<typeof decodeLoginFrame>;
   try {
     frame = decodeLoginFrame(body, MAX_GAME_BIN, kind);
   } catch {
+    onFailure?.({ reason: "format" });
     throw new GameResponseError("format");
   }
-  if (frame.terminal || (frame.code ?? 0) !== 0)
+  if (frame.terminal || (frame.code ?? 0) !== 0) {
+    onFailure?.({ reason: "rejected", frameCode: frame.code });
     throw new GameResponseError("rejected");
+  }
   const result = schema.safeParse(frame.body);
-  if (!result.success) throw new GameResponseError("fields");
+  if (!result.success) {
+    const obj =
+      frame.body && typeof frame.body === "object"
+        ? (frame.body as Record<string, unknown>)
+        : undefined;
+    const rawRoles = obj?.roles;
+    onFailure?.({
+      reason: "invalid_schema",
+      frameCode: frame.code,
+      hasRolesKey: obj ? Object.hasOwn(obj, "roles") : false,
+      rolesType:
+        rawRoles === null
+          ? "null"
+          : Array.isArray(rawRoles)
+            ? "array"
+            : typeof rawRoles,
+    });
+    throw new GameResponseError("fields");
+  }
   return result.data;
 }
 
@@ -407,6 +456,7 @@ function decodeGameBin<S extends z.ZodType>(
 export async function listGameRoles(
   transport: WechatTransport,
   combUser: Record<string, unknown>,
+  onDiagnostic?: (diag: ServerListDiagnostic) => void,
 ): Promise<DirectRole[]> {
   const url = new URL(
     "https://xxz-xyzw.hortorgames.com/login/serverlist?_seq=3",
@@ -425,26 +475,48 @@ export async function listGameRoles(
     timeoutMs: 8000,
     redirects: 0,
   }).catch(() => {
+    onDiagnostic?.({ reason: "transport" });
     throw upstreamError();
   });
-  if (response.status !== 200) throw upstreamError();
+  if (response.status !== 200) {
+    onDiagnostic?.({ reason: "http_status", httpStatus: response.status });
+    throw upstreamError();
+  }
   const { roles: entries } = decodeGameBin(
     response.body,
     serverList,
     "serverList",
+    (detail) => onDiagnostic?.({ httpStatus: response.status, ...detail }),
   );
+  const pairs = Object.entries(entries);
   const roles = new Map<string, DirectRole>();
-  for (const [key, entry] of Object.entries(entries)) {
+  for (const [key, entry] of pairs) {
     const parsed = gameRole.safeParse(entry);
     if (!parsed.success) continue;
-    const id = parsed.data.roleId ?? parsed.data.id;
-    if (!id) continue;
+    const rawRoleId = isEmptyZeroValue(parsed.data.roleId)
+      ? undefined
+      : gameRoleId.safeParse(parsed.data.roleId);
+    const rawId = isEmptyZeroValue(parsed.data.id)
+      ? undefined
+      : gameRoleId.safeParse(parsed.data.id);
     if (
-      parsed.data.roleId &&
-      parsed.data.id &&
-      parsed.data.roleId !== parsed.data.id
+      (rawRoleId && !rawRoleId.success) ||
+      (rawId && !rawId.success)
     )
+      continue;
+    const primaryId = rawRoleId?.data;
+    const fallbackId = rawId?.data;
+    const id = primaryId ?? fallbackId;
+    if (!id) continue;
+    if (primaryId && fallbackId && primaryId !== fallbackId) {
+      onDiagnostic?.({
+        reason: "role_id_conflict",
+        httpStatus: response.status,
+        entryCount: pairs.length,
+        roleCount: roles.size,
+      });
       throw new GameResponseError("fields");
+    }
     const primary = parsed.data.name;
     const label =
       primary == null || (typeof primary === "string" && !primary.trim())
@@ -460,8 +532,15 @@ export async function listGameRoles(
     if (serverId === undefined) continue;
     const server = `${(serverId % 1_000_000) - 27}服`;
     const previous = roles.get(id);
-    if (previous && previous.serverId !== serverId)
+    if (previous && previous.serverId !== serverId) {
+      onDiagnostic?.({
+        reason: "duplicate_role_id",
+        httpStatus: response.status,
+        entryCount: pairs.length,
+        roleCount: roles.size,
+      });
       throw new GameResponseError("fields");
+    }
     if (!previous) {
       const role: DirectRole = { id, name, server, serverId };
       const power = rolePower.parse(parsed.data.power ?? parsed.data.combat);
@@ -469,7 +548,15 @@ export async function listGameRoles(
       roles.set(id, role);
     }
     // Truncation can hide the second candidate of an otherwise unique slot.
-    if (roles.size > 100) throw new GameResponseError("fields");
+    if (roles.size > MAX_AUTHORIZED_ROLES) {
+      onDiagnostic?.({
+        reason: "too_many_roles",
+        httpStatus: response.status,
+        entryCount: pairs.length,
+        roleCount: roles.size,
+      });
+      throw new GameResponseError("tooManyRoles");
+    }
   }
   return [...roles.values()];
 }
@@ -479,6 +566,8 @@ export type LoginTokenDiagnostic = {
   httpStatus?: number;
   frameCode?: number;
   tokenLength?: number;
+  expectedServerId?: number;
+  actualServerId?: number | null;
 };
 
 /** Exchange one role's BIN for the WebSocket login token JSON. */
@@ -502,6 +591,7 @@ export async function roleLoginToken(
   let httpStatus: number | undefined;
   let frameCode: number | undefined;
   let tokenLength: number | undefined;
+  let actualServerId: number | null | undefined;
   try {
     if (!Number.isInteger(serverId) || serverId <= 0 || serverId > 1e9)
       throw upstreamError();
@@ -530,18 +620,30 @@ export async function roleLoginToken(
       !!options?.trustedStoredRoleId &&
       !!loginRoleId &&
       loginRoleId === options.trustedStoredRoleId;
-    if (options?.allowMergedServer) {
-      if (
-        loginRoleId &&
-        expectedRoleId &&
-        loginRoleId !== expectedRoleId &&
-        !matchesTrustedAlias
-      ) {
-        step = "login_role_mismatch";
-        throw new GameResponseError("fields");
-      }
-      checkProfileServer(decoded, serverId, true);
-    } else checkLoginServer(decoded, serverId);
+    try {
+      if (options?.allowMergedServer) {
+        if (
+          !verify &&
+          loginRoleId &&
+          expectedRoleId &&
+          loginRoleId !== expectedRoleId &&
+          !matchesTrustedAlias
+        ) {
+          step = "login_role_mismatch";
+          throw new GameResponseError("fields");
+        }
+        const verifiedOrDeferred =
+          expectedRoleId !== undefined &&
+          (loginRoleId === expectedRoleId ||
+            Boolean(verify) ||
+            Boolean(options.deferRoleVerify));
+        checkProfileServer(decoded, serverId, verifiedOrDeferred);
+      } else checkLoginServer(decoded, serverId);
+    } catch (error) {
+      if (step === "server_check")
+        actualServerId = describeServerMismatch(decoded, serverId).actual;
+      throw error;
+    }
     step = "missing_token";
     const hasToken = [
       decoded.roleToken,
@@ -600,7 +702,14 @@ export async function roleLoginToken(
     }
     return token;
   } catch (err) {
-    options?.onDiagnostic?.({ step, httpStatus, frameCode, tokenLength });
+    options?.onDiagnostic?.({
+      step,
+      httpStatus,
+      frameCode,
+      tokenLength,
+      expectedServerId: serverId,
+      ...(actualServerId !== undefined ? { actualServerId } : {}),
+    });
     throw err;
   }
 }

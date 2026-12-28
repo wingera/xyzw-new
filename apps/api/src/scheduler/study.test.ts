@@ -130,3 +130,145 @@ for (const bad of [
       assert.ok(!f.calls.includes("study_startgame"));
     }
   });
+
+test("a question outside the game's published ID range can use an unambiguous full local text", async (t) => {
+  const f = setup(t);
+  f.questions[1] = { id: 502, question: "Local only。" };
+  await f.run(new Map([["localonly", 1]]));
+  assert.equal(f.state.count, 2);
+  assert.ok(f.warnings.some((msg) => msg.includes("本地题库")));
+});
+
+test("the game's Chinese text field matches the same verified question and answer", async (t) => {
+  const f = setup(t);
+  Object.assign(f.current.StudyConf[201]!, { chinese: "另一种完整表述" });
+  f.questions[0]!.question = "另一种完整表述";
+  await f.run(new Map([["另一种完整表述", 2]]));
+  assert.equal(f.state.count, 2);
+});
+
+for (const scenario of [
+  "different ID",
+  "wrong text",
+  "substring",
+  "ambiguous local",
+  "duplicate prompt",
+  "conflicting alias",
+]) {
+  test("never guess a quiz answer for " + scenario, async (t) => {
+    const f = setup(t);
+    const local = new Map([
+      ["second", 1],
+      ["other", 1],
+    ]);
+    if (scenario === "different ID") f.questions[1]!.id = 501;
+    if (scenario === "wrong text") f.questions[1]!.question = "Other";
+    if (scenario === "substring")
+      f.questions[1] = { id: 501, question: "Not second" };
+    if (scenario === "ambiguous local") {
+      f.questions[1] = { id: 501, question: "Other" };
+      local.set("other", 0);
+    }
+    if (scenario === "duplicate prompt")
+      f.questions[1] = { id: 501, question: "Example" };
+    if (scenario === "conflicting alias") {
+      Object.assign(f.current.StudyConf[202]!, { chinese: "同题中文" });
+      local.set("同题中文", 2);
+    }
+    await f.run(local);
+    assert.equal(f.state.count, 0);
+    assert.ok(!f.calls.includes("study_claimreward"));
+    assert.ok(f.warnings.some((w) => w.includes("停止")));
+    assert.ok(f.warnings.every((w) => !w.includes("Not second")));
+  });
+}
+
+test("uses the server's init order, checks each answer and reads back the same round", async (t) => {
+  const f = setup(t);
+  const log: string[] = [];
+  const sent: number[] = [];
+  const session = [
+    { id: 202, state: "init" },
+    { id: 201, state: "init" },
+  ];
+  const send: Send = async (command, payload) => {
+    if (command === "study_startgame")
+      return {
+        role: { study: { id: 7, question: session } },
+        questionList: f.questions,
+      };
+    if (command === "study_answer") {
+      const id = Number((payload?.questionId as number[])[0]);
+      sent.push(id);
+      assert.deepEqual(payload?.option, [id === 201 ? 2 : 1]);
+      session[sent.length - 1]!.state = "right";
+      return { role: { study: { id: 7, question: session } } };
+    }
+    if (command === "system_getdatabundlever")
+      return { dataBundleVer: "approved" };
+    if (command === "role_getroleinfo")
+      return {
+        role: {
+          study: {
+            id: 7,
+            beginTime: Date.now() / 1000,
+            maxCorrectNum: sent.length,
+          },
+        },
+      };
+    if (command === "study_claimreward") return {};
+    assert.fail(command);
+  };
+  await weeklyQuiz(
+    send,
+    new Map(),
+    () => true,
+    () => true,
+    (s) => log.push(s),
+    async () => f.current,
+  );
+  assert.deepEqual(sent, [202, 201]);
+  assert.ok(log.some((s) => s.includes("2/10")));
+});
+
+test("a wrong or stale answer receipt halts before submitting the next question", async (t) => {
+  const f = setup(t);
+  const sent: string[] = [];
+  const send: Send = async (command) => {
+    sent.push(command);
+    if (command === "role_getroleinfo")
+      return {
+        role: { study: { beginTime: Date.now() / 1000, maxCorrectNum: 0 } },
+      };
+    if (command === "study_startgame")
+      return { role: { study: { id: 7 } }, questionList: f.questions };
+    if (command === "study_answer")
+      return {
+        role: {
+          study: {
+            id: 7,
+            question: [
+              { id: 201, state: "wrong" },
+              { id: 202, state: "init" },
+            ],
+          },
+        },
+      };
+    assert.fail(command);
+  };
+  await assert.rejects(
+    weeklyQuiz(
+      send,
+      new Map([
+        ["example", 2],
+        ["second", 1],
+      ]),
+      () => true,
+      () => true,
+      () => {},
+    ),
+    /answer not confirmed/,
+  );
+  assert.equal(sent.filter((c) => c === "study_answer").length, 1);
+  assert.ok(!sent.includes("study_claimreward"));
+});

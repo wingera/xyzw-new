@@ -69,8 +69,10 @@ import {
 } from "@/features/tokens/importRefresh";
 import {
   formatWxRolePower,
+  formatWxSelectAllLabel,
   hasDuplicateWxRoleNames,
   hasWxRolePower,
+  toggleAllWxRoleSelection,
   toggleWxRoleSelection,
 } from "@/features/tokens/wxRoleDisplay";
 import {
@@ -81,6 +83,7 @@ import {
   parseUrlTokenSource,
   type PendingBinUpload,
 } from "@/features/tokens/tokenImportHelpers";
+import { BinSinglePreviewCard } from "@/features/tokens/components/BinSinglePreviewCard";
 
 export type ImportMode = "manual" | "url" | "bin" | "wxqrcode" | "batch";
 
@@ -139,6 +142,8 @@ export function TokenImportCenterDialog({
     if (open) {
       if (initialMode !== "bin") {
         invalidateBinPreview();
+      } else {
+        setBinSubMode("import");
       }
       setMode(initialMode);
       setErrorMessage(null);
@@ -159,8 +164,8 @@ export function TokenImportCenterDialog({
   const [urlServer, setUrlServer] = useState("");
   const [urlProxyLoading, setUrlProxyLoading] = useState(false);
 
-  // BIN complete-file upload state (POST /api/v1/bins/upload) & BE-05 preview import
-  const [binSubMode, setBinSubMode] = useState<"warehouse" | "import">("warehouse");
+  // BIN import preview & warehouse upload state
+  const [binSubMode, setBinSubMode] = useState<"warehouse" | "import">("import");
   const [defaultBinRoleId, setDefaultBinRoleId] = useState("");
   const [binUploads, setBinUploads] = useState<PendingBinUpload[]>([]);
   const [binUploading, setBinUploading] = useState(false);
@@ -172,9 +177,9 @@ export function TokenImportCenterDialog({
   const [binImportPreview, setBinImportPreview] =
     useState<BinImportPreviewResponse | null>(null);
   const [binPreviewFilename, setBinPreviewFilename] = useState("");
-  const [binImportSelectedId, setBinImportSelectedId] = useState("");
+  const [binImportSelectedIds, setBinImportSelectedIds] = useState<string[]>([]);
   const [binImportTemplate, setBinImportTemplate] = useState("{server}-{name}");
-  const [binImportVariant, setBinImportVariant] = useState<"batch" | "single">("batch");
+  const [binImportVariant, setBinImportVariant] = useState<"batch" | "single">("single");
   const [binBatchPreview, setBinBatchPreview] =
     useState<BinBatchPreview | null>(null);
   const [binBatchFilenames, setBinBatchFilenames] = useState<string[]>([]);
@@ -196,7 +201,7 @@ export function TokenImportCenterDialog({
   const clearBinPreviewState = () => {
     setBinPreviewLoading(null);
     setBinImportPreview(null);
-    setBinImportSelectedId("");
+    setBinImportSelectedIds([]);
     setBinPreviewFilename("");
     setBinBatchPreview(null);
     setBinBatchFilenames([]);
@@ -257,7 +262,7 @@ export function TokenImportCenterDialog({
       setBinBatchFilenames([]);
       setBinBatchSelectedIds([]);
       setBinImportPreview(null);
-      setBinImportSelectedId("");
+      setBinImportSelectedIds([]);
       setBinPreviewFilename("");
       setErrorMessage("当前 BIN 预检凭证已过期，已清空旧确认，请重新选择文件预检。");
       return;
@@ -269,7 +274,7 @@ export function TokenImportCenterDialog({
       setBinBatchFilenames([]);
       setBinBatchSelectedIds([]);
       setBinImportPreview(null);
-      setBinImportSelectedId("");
+      setBinImportSelectedIds([]);
       setBinPreviewFilename("");
       setErrorMessage("当前 BIN 预检凭证已过期，已清空旧确认，请重新选择文件预检。");
     }, remaining);
@@ -758,14 +763,20 @@ export function TokenImportCenterDialog({
       setBinPreviewLoading(null);
       setBinImportPreview(preview);
       setBinPreviewFilename(file.name);
-      setBinImportSelectedId(preview.items.length === 1 ? preview.items[0]!.id : "");
+      const defaultSelected =
+        preview.matchedRoleId && preview.items.some((item) => item.id === preview.matchedRoleId)
+          ? [preview.matchedRoleId]
+          : preview.items.length === 1
+            ? [preview.items[0]!.id]
+            : [];
+      setBinImportSelectedIds(defaultSelected);
     } catch (error) {
       if (!binPreviewGuardRef.current?.isCurrent(ticket)) return;
       setBinPreviewLoading(null);
       setErrorMessage(
         error instanceof ApiClientError
           ? error.message
-          : "解析 .bin 候选角色失败，请确认已在当前会话完成同账号微信扫码授权。"
+          : "解析 .bin 候选角色失败，请确认文件为有效的游戏登录 .bin 原件。"
       );
     }
   };
@@ -806,7 +817,7 @@ export function TokenImportCenterDialog({
       setErrorMessage(
         error instanceof ApiClientError
           ? error.message
-          : "批量预检 .bin 候选角色失败，请确认已完成同账号直连微信扫码授权。"
+          : "批量解析 .bin 候选角色失败，请确认文件为有效的游戏登录 .bin 原件。"
       );
     }
   };
@@ -869,14 +880,14 @@ export function TokenImportCenterDialog({
   };
 
   const handleConfirmBinImport = async () => {
-    if (!binImportPreview || !binImportSelectedId || binConfirmMutation.isPending) {
+    if (!binImportPreview || binImportSelectedIds.length === 0 || binConfirmMutation.isPending) {
       return;
     }
     setErrorMessage(null);
     setOkMessage(null);
     setRefreshWarning(null);
     const parsed = ScanImportSchema.safeParse({
-      ids: [binImportSelectedId],
+      ids: binImportSelectedIds,
       template: binImportTemplate,
     });
     if (!parsed.success) {
@@ -914,7 +925,7 @@ export function TokenImportCenterDialog({
       setErrorMessage(
         error instanceof ApiClientError
           ? error.message
-          : "确认导入 BIN 角色失败，请重新扫码授权后重试。"
+          : "确认导入 BIN 角色失败，请重新选择 .bin 解析后重试。"
       );
     }
   };
@@ -1185,36 +1196,19 @@ export function TokenImportCenterDialog({
                   setOkMessage(null);
                 }}
                 items={[
-                  { value: "warehouse", label: "上传至 BIN 仓库" },
                   { value: "import", label: "解析 BIN 导入角色" },
+                  { value: "warehouse", label: "上传至 BIN 仓库" },
                 ]}
               />
             </div>
 
             {binSubMode === "import" ? (
               <div className="space-y-4">
-                <Alert tone="info" title="本地 .bin 候选角色预览与导入（需同账号直连扫码授权）">
-                  <div className="space-y-1.5">
-                    <p>
-                      请先在「微信扫码」页完成同一账号的直连扫码确认（暂不点导入），再回到此处上传{" "}
-                      <code className="font-mono">.bin</code>{" "}
-                      文件预检候选角色并多选确认导入。当前不支持无扫码独立登录导入。
-                    </p>
-                    <div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => handleModeChange("wxqrcode")}
-                      >
-                        <QrCode className="h-3.5 w-3.5" />
-                        去微信扫码授权
-                      </Button>
-                    </div>
-                  </div>
+                <Alert tone="info" title="上传 .bin 直接解析账号角色并导入（无需提前扫码）">
+                  服务端会直接解包 <code className="font-mono">.bin</code> 并向游戏服查询角色列表，勾选确认后自动换取登录凭证、创建角色并绑定对应启动 BIN。
                 </Alert>
 
-                <Tabs<"batch" | "single">
+                <Tabs<"single" | "batch">
                   value={binImportVariant}
                   onValueChange={(next) => {
                     invalidateBinPreview();
@@ -1223,8 +1217,8 @@ export function TokenImportCenterDialog({
                     setOkMessage(null);
                   }}
                   items={[
-                    { value: "batch", label: `批量预检（1–${BIN_PREVIEW_FILES} 件）` },
-                    { value: "single", label: "单文件预检（16 MiB）" },
+                    { value: "single", label: "单文件解析（展示账号全部角色）" },
+                    { value: "batch", label: `多文件批量解析（1–${BIN_PREVIEW_FILES} 件）` },
                   ]}
                 />
 
@@ -1452,92 +1446,16 @@ export function TokenImportCenterDialog({
                     </label>
 
                     {binImportPreview && (
-                      <div className="space-y-3 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                          <span className="font-semibold text-[var(--ink-primary)]">
-                            已核验候选角色（请选择 1 项导入）
-                          </span>
-                          <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
-                            凭证有效至 {new Date(binImportPreview.expiresAt).toLocaleTimeString()}
-                          </span>
-                        </div>
-
-                        {binImportPreview.items.length === 0 ? (
-                          <div className="py-3 text-center text-[12px] text-[var(--ink-muted)]">
-                            该 .bin 未匹配到当前已授权账号下的候选角色。
-                          </div>
-                        ) : (
-                          <div className="divide-y divide-[var(--border-subtle)] rounded-[10px] border border-[var(--border-subtle)]">
-                            {binImportPreview.items.map((item) => (
-                              <label
-                                key={item.id}
-                                className={`flex items-center justify-between gap-2 px-3 py-2.5 text-[13px] cursor-pointer ${
-                                  binImportSelectedId === item.id
-                                    ? "bg-[var(--accent-primary-soft)]/40"
-                                    : "hover:bg-[var(--surface-fill)]/50"
-                                }`}
-                              >
-                                <div className="flex min-w-0 items-center gap-2">
-                                  <input
-                                    type="radio"
-                                    name="bin-import-candidate"
-                                    checked={binImportSelectedId === item.id}
-                                    onChange={() => setBinImportSelectedId(item.id)}
-                                    className="accent-[var(--accent-primary)]"
-                                  />
-                                  <Badge tone="accent" className="font-mono text-[11px]">
-                                    {item.server}
-                                    {item.slot !== undefined
-                                      ? item.slot === 0
-                                        ? " · 基础位"
-                                        : ` · 分号 ${item.slot}`
-                                      : ""}
-                                  </Badge>
-                                  <span className="truncate font-medium text-[var(--ink-primary)]">
-                                    {item.name}
-                                  </span>
-                                  <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                                    ID {item.id}
-                                  </span>
-                                </div>
-                                <span className="shrink-0 font-mono text-[12px] text-[var(--ink-secondary)] tabular-nums">
-                                  战力 {formatWxRolePower(item.power)}
-                                </span>
-                              </label>
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="space-y-1.5">
-                          <label className="text-[12px] font-medium text-[var(--ink-primary)]">
-                            角色命名模板
-                          </label>
-                          <Input
-                            value={binImportTemplate}
-                            onChange={(e) => setBinImportTemplate(e.target.value)}
-                            placeholder="{server}-{name}"
-                            className="h-9 font-mono text-[12px]"
-                          />
-                        </div>
-
-                        <div className="flex justify-end gap-2">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            disabled={binConfirmMutation.isPending}
-                            onClick={() => invalidateBinPreview()}
-                          >
-                            取消预览
-                          </Button>
-                          <Button
-                            type="button"
-                            disabled={!binImportSelectedId || binConfirmMutation.isPending}
-                            onClick={() => void handleConfirmBinImport()}
-                          >
-                            {binConfirmMutation.isPending ? "导入关联中..." : "确认导入并关联 BIN"}
-                          </Button>
-                        </div>
-                      </div>
+                      <BinSinglePreviewCard
+                        preview={binImportPreview}
+                        selectedIds={binImportSelectedIds}
+                        template={binImportTemplate}
+                        confirmPending={binConfirmMutation.isPending}
+                        onChangeSelectedIds={setBinImportSelectedIds}
+                        onChangeTemplate={setBinImportTemplate}
+                        onCancel={invalidateBinPreview}
+                        onConfirm={() => void handleConfirmBinImport()}
+                      />
                     )}
                   </>
                 )}
@@ -1847,15 +1765,11 @@ export function TokenImportCenterDialog({
                       type="button"
                       disabled={wxImporting}
                       onClick={() =>
-                        setSelectedWxIds(
-                          selectedWxIds.length === wxRoles.length
-                            ? []
-                            : wxRoles.map((role) => role.id)
-                        )
+                        setSelectedWxIds(toggleAllWxRoleSelection(selectedWxIds, wxRoles))
                       }
                       className="text-[12px] font-medium text-[var(--accent-primary)] transition-opacity hover:opacity-80 disabled:opacity-40 cursor-pointer"
                     >
-                      {selectedWxIds.length === wxRoles.length ? "清空选择" : "全选"}
+                      {formatWxSelectAllLabel(selectedWxIds.length, wxRoles.length)}
                     </button>
                   )}
                 </div>

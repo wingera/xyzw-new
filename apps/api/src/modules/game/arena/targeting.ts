@@ -12,6 +12,7 @@ import {
   parseArenaTeam,
   parseOpponent,
 } from "@xyzw/protocol";
+import { GameFailure } from "../../../scheduler/gameFailure.js";
 import type { Send } from "../actions.js";
 
 export interface ArenaSelection {
@@ -50,9 +51,21 @@ export async function chooseArenaTarget(
   for (const refresh of [false, true]) {
     guard?.();
     if (refresh) onLog?.("候选全部命中避战，刷新候选池…");
-    const pool = parseArenaCandidates(
-      await send("arena_getareatarget", { refresh }),
-    );
+    let rawPool: unknown;
+    try {
+      rawPool = await send("arena_getareatarget", { refresh });
+    } catch (error) {
+      if (
+        error instanceof GameFailure &&
+        error.rejected &&
+        error.message.includes("暂无可匹配的竞技场对手")
+      ) {
+        onLog?.("竞技场暂无可匹配对手");
+        break;
+      }
+      throw error;
+    }
+    const pool = parseArenaCandidates(rawPool);
     guard?.();
     // Refresh can have its own cost. Never count a change during refresh
     // as payment for a fight that has not been issued yet.

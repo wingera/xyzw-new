@@ -43,6 +43,7 @@ export class DataReader {
     depth: number,
     keep = true,
     fields?: ReadonlySet<string>,
+    onTopKey?: (key: string) => void,
   ): unknown {
     check(depth <= 64);
     if (keep) check(++this.nodes <= MAX_NODES);
@@ -101,6 +102,7 @@ export class DataReader {
               !(seen ? seen.has(k) : Object.hasOwn(obj!, k)),
           );
           seen?.add(k);
+          onTopKey?.(k);
           if (obj && (!fields || fields.has(k))) obj[k] = this.read(depth + 1);
           else this.read(depth + 1, false);
         }
@@ -134,10 +136,13 @@ export class DataReader {
     check(this.offset === this.buf.length);
     return result;
   }
-  decodeServerList(fields: ReadonlySet<string>) {
+  decodeServerList(
+    fields: ReadonlySet<string>,
+    onTopKey?: (key: string) => void,
+  ) {
     check(this.buf[0] === 8);
     this.stringLimit = MAX_CATALOG_STRINGS;
-    const result = this.read(0, true, fields);
+    const result = this.read(0, true, fields, onTopKey);
     check(this.offset === this.buf.length);
     return result;
   }

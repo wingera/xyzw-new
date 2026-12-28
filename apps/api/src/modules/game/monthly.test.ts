@@ -244,3 +244,52 @@ test("monthlyStatus defaults omitted myArenaInfo.num to zero", async () => {
   const status = await monthlyStatus(send);
   assert.deepEqual(status.progress, { fish: 3, arena: 0 });
 });
+
+test("monthly arena combines daily free attempts and paid tickets, stopping on missing paid debit", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-28T13:00:00+08:00"),
+  });
+  const nowSec = Math.floor(Date.now() / 1000);
+  let used = 1,
+    arena = 230,
+    tickets = 3,
+    fights = 0;
+  const send: Send = async (command) => {
+    if (command === "activity_get")
+      return { myMonthInfo: { 2: { num: 320 } }, myArenaInfo: { num: arena } };
+    if (command === "role_getroleinfo")
+      return {
+        role: {
+          gold: 0,
+          diamond: 0,
+          levelId: 500,
+          items: { 1007: tickets },
+          statistics: { "area:arena:last": used },
+          statisticsTime: { "area:arena:last": nowSec - 60 },
+        },
+      };
+    if (command === "fight_startlevel") return { version: 11 };
+    if (command === "arena_startarea") return { areaArena: { phase: 1 } };
+    if (command === "arena_getareatarget") return { list: [{ roleId: 123 }] };
+    if (command === "fight_startareaarena") {
+      fights++;
+      arena++;
+      if (used < 3) used++;
+      else if (fights === 3) tickets--;
+      // 4th fight simulates missing ticket debit -> balance_mismatch
+      return { battleId: 500 + fights, targetId: 123 };
+    }
+    assert.fail(command);
+  };
+  const result = await fillMonthly(
+    send,
+    { actionId: "monthly.fill", fish: 0, arena: 4 },
+    undefined,
+    noWait,
+  );
+  assert.equal(fights, 4);
+  assert.equal(result.completed.arena, 3);
+  assert.equal(tickets, 2);
+  assert.equal(result.stoppedReason, "balance_mismatch");
+});

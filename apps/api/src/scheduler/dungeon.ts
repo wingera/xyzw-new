@@ -5,6 +5,38 @@ import type { RoleSettingValues } from "@xyzw/contracts";
 import type { Send } from "../modules/game/actions.js";
 import { shanghaiDay } from "../modules/game/reports.js";
 
+// A role may retain the previous dungeon and all its shop rows for months.
+// Sunday/Monday and Wednesday/Thursday are separate two-day sessions.
+const dreamStamp = z.object({
+  role: z.object({
+    dungeon: z.object({ beginTime: z.int().positive().max(253402300799) }),
+  }),
+});
+export function currentDreamSession(
+  send: Send,
+  initial: unknown,
+  now = Date.now(),
+): Send | undefined {
+  const today = shanghaiDay(now);
+  const weekday = new Date(today).getUTCDay();
+  if (![0, 1, 3, 4].includes(weekday)) return;
+  const start =
+    Date.parse(today + "T00:00:00+08:00") -
+    (weekday === 1 || weekday === 4 ? 86400000 : 0);
+  const begin = dreamStamp.safeParse(initial).data?.role.dungeon.beginTime;
+  if (!begin || begin * 1000 < start || begin * 1000 > now) return;
+  return async (command, payload) => {
+    if (shanghaiDay() !== today) throw new Error("Dream day changed");
+    const result = await send(command, payload);
+    if (
+      command === "role_getroleinfo" &&
+      dreamStamp.parse(result).role.dungeon.beginTime !== begin
+    )
+      throw new Error("Dream session changed");
+    return result;
+  };
+}
+
 const gold = "dungeon.dreamBuyGoldItems";
 const order = z.object({
   warOrderActivityInfo: z.record(z.string(), z.unknown()),

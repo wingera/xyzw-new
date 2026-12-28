@@ -2,9 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   Clock,
-  Info,
   Play,
   RefreshCw,
   Square,
@@ -25,7 +23,6 @@ import {
 import {
   createDailyStatusController,
   createInitialDailyStatusState,
-  summarizeDailyStatus,
   type DailyStatusController,
   type DailyStatusViewState,
 } from "@/features/task-control/dailyStatus";
@@ -42,9 +39,9 @@ import {
 } from "@/features/task-control/taskRunsPagination";
 import { OperationLogsSection } from "@/features/task-control/components/OperationLogsSection";
 import { ResourceLogsSection } from "@/features/game/components/ResourceLogsSection";
-import { DailyTaskStatusCard } from "@/features/role-settings/components/DailyTaskStatusCard";
 import { getTodayShanghaiDate } from "@/features/game/reportCanvasExport";
 import { realtimeWsClient } from "@/lib/ws-client";
+import { RoleLogsDailySection } from "./RoleLogsDailySection";
 import {
   ROLE_RUN_STATUS_META,
   type QuickActionProps,
@@ -89,9 +86,20 @@ export function RoleLogsContent({
       initialRoleId: role.id,
       getTodayShanghai: getTodayShanghaiDate,
       fetchDailyStatus: fetchRoleDailyStatusRaw,
-      onStateChange: setDailyStatusState,
+      onStateChange: (next) => {
+        setDailyStatusState(next);
+        if (!next.loading && !next.refreshing && next.data?.sampledAt) {
+          setLastUpdatedTime(
+            new Date().toLocaleTimeString("zh-CN", {
+              timeZone: "Asia/Shanghai",
+              hour12: false,
+            })
+          );
+        }
+      },
     });
     dailyStatusControllerRef.current = controller;
+    setDailyStatusState(controller.getState());
     void controller.loadSnapshot();
     return () => {
       controller.dispose();
@@ -101,19 +109,29 @@ export function RoleLogsContent({
     };
   }, [role.id]);
 
-  const dailySnapshot =
-    dailyStatusState.roleId === role.id && dailyStatusState.data
-      ? dailyStatusState.data
-      : null;
-  const dailySummary = useMemo(
-    () => summarizeDailyStatus(dailySnapshot),
-    [dailySnapshot]
+  const dailyControllerBridge = useMemo<DailyStatusController>(
+    () => ({
+      getState: () =>
+        dailyStatusControllerRef.current?.getState() ??
+        createInitialDailyStatusState(role.id),
+      setRole: (nextRoleId) =>
+        dailyStatusControllerRef.current?.setRole(nextRoleId) ??
+        Promise.resolve(false),
+      setDate: (nextDate) =>
+        dailyStatusControllerRef.current?.setDate(nextDate) ??
+        Promise.resolve(false),
+      clearDate: () =>
+        dailyStatusControllerRef.current?.clearDate() ?? Promise.resolve(false),
+      loadSnapshot: () =>
+        dailyStatusControllerRef.current?.loadSnapshot() ??
+        Promise.resolve(false),
+      refreshTodayVerified: () =>
+        dailyStatusControllerRef.current?.refreshTodayVerified() ??
+        Promise.resolve(false),
+      dispose: () => {},
+    }),
+    [role.id]
   );
-  const dailyTotalCount = dailySnapshot?.items.length ?? 0;
-  const dailyPercent =
-    dailyTotalCount > 0
-      ? Math.round((dailySummary.claimed / dailyTotalCount) * 100)
-      : 0;
 
   const configsQuery = useTaskConfigsQuery();
   const { data: roleRuns, refetch: refetchRoleRuns } = useTaskRunsQuery(role.id);
@@ -175,6 +193,15 @@ export function RoleLogsContent({
         event.payload.roleId === role.id
       ) {
         void refetchRoleRuns();
+        const status = event.payload.status;
+        if (
+          (status === "succeeded" ||
+            status === "failed" ||
+            status === "cancelled") &&
+          !dailyStatusControllerRef.current?.getState().refreshing
+        ) {
+          void dailyStatusControllerRef.current?.loadSnapshot();
+        }
       }
     });
   }, [refetchRoleRuns, role.id]);
@@ -361,102 +388,14 @@ export function RoleLogsContent({
         </div>
       </div>
 
-      {/* 今日任务 Progress Card */}
-      <div className="rounded-[14px] border border-[var(--border-strong)] bg-white p-4 space-y-2.5 dark:border-[var(--border-subtle)] dark:bg-[var(--surface-panel)]">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[12px] font-semibold text-[var(--ink-secondary)] dark:text-[var(--ink-secondary)]">
-            今日任务
-          </span>
-          <button
-            type="button"
-            disabled={dailyStatusState.refreshing}
-            onClick={() =>
-              void dailyStatusControllerRef.current?.refreshTodayVerified()
-            }
-            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-tinted)] px-2.5 text-[11px] font-semibold text-[var(--accent-primary)] transition-colors hover:bg-[var(--accent-primary-soft)] disabled:opacity-50 dark:border-[var(--border-subtle)] dark:bg-[var(--surface-fill)] dark:text-[var(--accent-primary)]"
-          >
-            <RefreshCw
-              className={`h-3 w-3 ${dailyStatusState.refreshing ? "animate-spin" : ""}`}
-            />
-            {dailyStatusState.refreshing ? "同步中..." : "同步任务"}
-          </button>
-        </div>
-
-        <div className="flex items-baseline justify-between gap-2">
-          <div className="flex items-baseline gap-1 font-mono tabular-nums">
-            <span className="text-[28px] font-bold leading-none text-[var(--ink-primary)] dark:text-[var(--ink-primary)]">
-              {dailySummary.hasSnapshot ? dailySummary.claimed : 0}
-            </span>
-            <span className="text-[14px] font-medium text-[var(--ink-muted)]">
-              / {dailySummary.hasSnapshot ? dailyTotalCount : 0}
-            </span>
-            <span className="ml-1 font-sans text-[12px] text-[var(--ink-secondary)] dark:text-[var(--ink-muted)]">
-              已领取
-            </span>
-          </div>
-          <span className="font-mono text-[13px] font-bold text-[var(--accent-primary)] tabular-nums dark:text-[var(--accent-primary)]">
-            {dailyPercent}%
-          </span>
-        </div>
-
-        <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)] dark:bg-[var(--surface-fill)]">
-          <div
-            className="h-full rounded-full bg-[var(--accent-primary)] transition-[width] duration-200 dark:bg-[var(--accent-primary)]"
-            style={{ width: `${dailyPercent}%` }}
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 pt-0.5 font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums dark:text-[var(--ink-secondary)]">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)]" />
-            已领 {dailySummary.hasSnapshot ? dailySummary.claimed : 0}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-warn)]" />
-            待领 {dailySummary.hasSnapshot ? dailySummary.claimable : 0}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--ink-muted)]" />
-            未完 {dailySummary.hasSnapshot ? dailySummary.incomplete : 0}
-          </span>
-        </div>
-      </div>
-
-      {/* Slim Sync Tip Strip */}
-      <div className="flex items-center gap-2 rounded-[10px] bg-[var(--surface-tinted)] px-3 py-2 text-[11px] text-[var(--ink-secondary)] dark:bg-[var(--surface-elevated)] dark:text-[var(--ink-muted)]">
-        <Info className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
-        <span>点击同步会立即连接游戏，可能顶掉正在任务程序。</span>
-      </div>
-
-      {/* Collapsible 今日任务明细 Bar */}
-      <div className="overflow-hidden rounded-[12px] border border-[var(--border-subtle)] bg-white dark:border-[var(--border-subtle)] dark:bg-[var(--surface-panel)]">
-        <button
-          type="button"
-          onClick={() => setDailyDetailOpen((v) => !v)}
-          className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-tinted)] dark:hover:bg-[var(--surface-fill)]/40"
-        >
-          <span className="text-[13px] font-semibold text-[var(--ink-primary)] dark:text-[var(--ink-primary)]">
-            今日任务明细
-          </span>
-          <span className="inline-flex items-center gap-1 text-[12px] text-[var(--ink-muted)]">
-            <span>
-              {dailySummary.hasSnapshot
-                ? `已同步 ${dailyTotalCount} 项`
-                : "尚未官方同步"}
-            </span>
-            {dailyDetailOpen ? (
-              <ChevronUp className="h-4 w-4" />
-            ) : (
-              <ChevronDown className="h-4 w-4" />
-            )}
-          </span>
-        </button>
-        {dailyDetailOpen && (
-          <div className="border-t border-[var(--border-subtle)] p-3 dark:border-[var(--border-subtle)]">
-            <DailyTaskStatusCard roleId={role.id} compact />
-          </div>
-        )}
-      </div>
+      <RoleLogsDailySection
+        roleId={role.id}
+        todayShanghai={todayShanghai}
+        dailyStatusState={dailyStatusState}
+        dailyController={dailyControllerBridge}
+        detailOpen={dailyDetailOpen}
+        onToggleDetail={() => setDailyDetailOpen((v) => !v)}
+      />
 
       {notice && <Alert tone={notice.tone}>{notice.message}</Alert>}
 
