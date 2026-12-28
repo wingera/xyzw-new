@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { setImmediate as next } from "node:timers/promises";
 import cron from "node-cron";
-import { RoleSummarySchema, type RoleSettingValues } from "@xyzw/contracts";
+import {
+  AutomationApprovalSchema,
+  RoleSummarySchema,
+  type RoleSettingValues,
+} from "@xyzw/contracts";
 import { createStubProtocolAdapter } from "@xyzw/shared";
 import { openDatabase } from "../db/client.js";
 import { logs, runs, systemTaskSchedules } from "../db/schema/workbench.js";
-import { dailyActions } from "../db/schema/game.js";
+import { dailyActions, operations } from "../db/schema/game.js";
 import { account, fixture, key } from "../test/client.js";
 import { sampleRole } from "../test/automation.js";
 
@@ -64,8 +68,12 @@ async function setup(
           data = { roleLegacy: { hangUpBeginTime: 0 } };
         if (command === "apex_getroleinfo")
           data = { apexRoleInfo: { guessMap: {} } };
-        if (command === "item_openbox")
-          player.items[2001]! -= Number(payload?.number);
+        if (command === "item_openbox") {
+          const n = Number(payload?.number);
+          player.items[2001]! -= n;
+          player.dailyTask.complete[7] =
+            (player.dailyTask.complete[7] ?? 0) + n;
+        }
         if (command === "activity_get")
           data = { activity: { activity: [], myStoreInfo: {} } };
         return { command, ok: true, data };
@@ -451,4 +459,138 @@ test("a power-scroll inspection with no available reward is not a completed clai
   assert.deepEqual(f.calls, ["role_getroleinfo", "legacy_getinfo"]);
   assert.match(f.history()[0]!.summary, /未下发/);
   assert.deepEqual(f.attempts(), []);
+});
+
+test("400122 rejects only chest opening, never retries singles, and reports partial failure", async (t) => {
+  const f = await setup(
+    t,
+    "08:00",
+    {
+      "daily.openBoxes3": true,
+      "daily.openBoxType": "wood",
+      "daily.friendGold": true,
+    },
+    [
+      ["daily.openBoxes3", morning],
+      ["daily.friendGold", morning],
+    ],
+  );
+  f.player.items[2001] = 50;
+  f.failure.set("item_openbox", "游戏服务拒绝请求（错误码 400122）");
+  await f.trigger(morning);
+  assert.equal(
+    f.calls.filter((command) => command === "item_openbox").length,
+    1,
+  );
+  assert.equal(f.player.items[2001], 50);
+  assert.ok(f.calls.includes("friend_batch"));
+  assert.equal(f.history()[0]?.status, "failed");
+  assert.match(f.history()[0]!.summary, /部分.*400122/);
+  assert.ok(f.attempts().includes("daily.openBoxes3"));
+});
+
+test("old dream stock is not evidence of an active dungeon, even on a Monday", async (t) => {
+  const f = await setup(
+    t,
+    "09:00",
+    {
+      "dungeon.dreamEnable": true,
+      "dungeon.dreamBuyGoldItems": true,
+      "dungeon.dreamAutoClear": true,
+    },
+    [
+      ["dungeon.dreamEnable", "0 9 * * 0,1,3,4"],
+      ["dungeon.dreamBuyGoldItems", "0 9 * * 0,1,3,4"],
+      ["dungeon.dreamAutoClear", "0 9 * * 0,1,3,4"],
+    ],
+  );
+  Object.assign(f.player, {
+    dungeon: {
+      id: 141,
+      beginTime: Date.parse("2026-03-29T12:00:00+08:00") / 1000,
+      activeHeroId: 0,
+      currMerchantId: 0,
+      battleTeam: {},
+      merchant: { 1: [5], 2: [6] },
+    },
+  });
+  await f.trigger("0 9 * * 0,1,3,4");
+  assert.ok(!f.calls.includes("dungeon_buymerchant"));
+  assert.ok(!f.calls.includes("fight_startdungeon"));
+  assert.deepEqual(f.attempts(), []);
+  assert.ok(f.messages().some((message) => message.includes("本期梦境")));
+  assert.equal(f.history()[0]?.status, "succeeded");
+});
+
+test("a dream session must start in the current two-day period and remain stable", async (t) => {
+  const { currentDreamSession } = await import("./dungeon.js");
+  const now = Date.parse("2026-12-28T09:00:00+08:00");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const start = Date.parse("2026-12-27T00:00:00+08:00") / 1000;
+  const profile = (beginTime?: number) => ({
+    role: { dungeon: { beginTime } },
+  });
+  const send = async () => profile(start + 1);
+  for (const x of [undefined, 0, start - 1, now / 1000 + 1])
+    assert.equal(currentDreamSession(send, profile(x)), undefined);
+  const current = currentDreamSession(send, profile(start));
+  assert.ok(current);
+  await assert.rejects(current("role_getroleinfo"), /Dream session changed/);
+  t.mock.timers.tick(86400000);
+  assert.equal(currentDreamSession(send, profile(start + 1)), undefined);
+  await assert.rejects(current("dungeon_buymerchant"), /Dream day changed/);
+});
+
+test("the saved per-role wood batch reaches only its own scheduled action and records ten once", async (t) => {
+  const f = await setup(
+    t,
+    "07:59",
+    {
+      "daily.openBoxes3": true,
+      "daily.openBoxType": "wood",
+      "daily.loginOnce": true,
+    },
+    [
+      ["daily.openBoxes3", morning],
+      ["daily.loginOnce", "59 7 * * *"],
+    ],
+  );
+  f.player.items[2001] = 120;
+  await f.trigger("59 7 * * *");
+  assert.ok(!f.calls.includes("item_openbox"));
+  const path = f.path + "/automation";
+  const prior = AutomationApprovalSchema.parse(
+    await f.a.call(path, 200, undefined, "GET"),
+  );
+  assert.ok(prior.gameRoleId);
+  await f.a.call(
+    path,
+    200,
+    {
+      expectedUpdatedAt: prior.updatedAt,
+      expectedSettingsUpdatedAt: prior.settingsUpdatedAt,
+      expectedGameRoleId: prior.gameRoleId,
+      grants: [],
+      options: { "daily.woodenChestBatchSize": 10 },
+    },
+    "PUT",
+  );
+  t.mock.timers.tick(60000);
+  await f.trigger(morning);
+  await f.trigger(morning);
+  assert.equal(f.player.items[2001], 110);
+  assert.deepEqual(
+    f.calls.filter((c) => c === "item_openbox"),
+    ["item_openbox"],
+  );
+  const receipts = f.db.select().from(operations).all();
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0]!.receipt.requestedCount, 10);
+  assert.equal(receipts[0]!.receipt.status, "responded");
+  assert.ok(
+    f
+      .messages()
+      .some((m) => m.includes("消耗 10 个") && m.includes("目标已达成")),
+  );
+  assert.equal(f.history().at(-1)?.status, "succeeded");
 });

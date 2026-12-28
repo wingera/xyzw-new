@@ -5,15 +5,12 @@ import {
 } from "./automation/definitions.js";
 import { z } from "zod";
 import { signIn, state } from "./dailyState.js";
-import { reserveOnce } from "./automation/reservation.js";
+import { attempted, reserveOnce } from "./automation/reservation.js";
 import { AutomationKeySchema, type RoleSettingValues } from "@xyzw/contracts";
 import { formation } from "../modules/game/formation.js";
 import { fillMonthly, monthlyPeriod } from "../modules/game/monthly.js";
-import {
-  defaultPaceWait,
-  RESOURCE_CONSUME_PACE_MS,
-  type PaceWait,
-} from "../modules/game/battles.js";
+import type { PaceWait } from "../modules/game/battles.js";
+import { ChestDenied, openDailyChests } from "./dailyChests.js";
 import type { Db } from "../db/client.js";
 import {
   gameDate,
@@ -24,6 +21,7 @@ import { dream, jar } from "../modules/game/helpers.js";
 import { shanghaiDay } from "../modules/game/reports.js";
 import {
   buyDreamItems,
+  currentDreamSession,
   dreamOptions,
   weirdTower,
   weirdTowerSteps,
@@ -116,6 +114,7 @@ export async function daily(
     if (!claimed) log("当日已尝试，跳过 " + key);
     return claimed;
   }
+  let partialFailure: string | undefined;
   const SKIPPED = Symbol("skipped");
   const ALREADY = Symbol("already");
   async function run(
@@ -160,7 +159,6 @@ export async function daily(
         log(key + " 已跳过 · " + error.message, "warn");
         return;
       }
-      log(key + " 执行中断，请核对本轮结果", "warn");
       if (current)
         recordDailyOutcome(
           db,
@@ -168,8 +166,16 @@ export async function daily(
           day.replaceAll("/", "-"),
           key,
           "failed",
-          "本次执行失败，请刷新官方进度",
+          error instanceof ChestDenied
+            ? error.message
+            : "本次执行失败，请刷新官方进度",
         );
+      if (error instanceof ChestDenied) {
+        log(key + " · " + error.message + "，继续其余任务", "warn");
+        partialFailure = "本轮部分失败 · " + error.message;
+        return;
+      }
+      log(key + " 执行中断，请核对本轮结果", "warn");
       throw error;
     }
   }
@@ -211,40 +217,30 @@ export async function daily(
   await run(
     "daily.openBoxes3",
     async (s) => {
-      const itemId = chestBox[s["daily.openBoxType"]][0];
-      const openSend: Send = (cmd, payload) => {
-        const latest = settings();
-        if (
-          cmd === "item_openbox" &&
-          (gameDate() !== day ||
-            !latest["daily.openBoxes3"] ||
-            latest["daily.openBoxType"] !== s["daily.openBoxType"])
-        )
-          throw new Error("Chest plan changed");
-        return send(cmd, payload);
-      };
-      try {
-        await runScheduledResource(
-          openSend,
-          { actionId: "chest", itemId, count: boxCount },
-          wait,
-        );
-      } catch (error) {
-        if (!(error instanceof GameFailure && error.rejected && boxCount > 1))
-          throw error;
-        log("批量开箱被拒（" + error.message + "），改按单次开启补足", "warn");
-        const pace = wait ?? defaultPaceWait;
-        for (let i = 0; i < boxCount; i++) {
-          if (i > 0) await pace(RESOURCE_CONSUME_PACE_MS);
-          await runScheduledResource(
-            openSend,
-            { actionId: "chest", itemId, count: 1 },
-            wait,
-          );
-        }
+      if (attempted(db, id, "daily.openBoxes3", day)) {
+        log("当日已尝试，跳过 daily.openBoxes3");
+        return ALREADY;
       }
+      const result = await openDailyChests(
+        send,
+        settings,
+        s["daily.openBoxType"],
+        chestBox[s["daily.openBoxType"]][0],
+        boxCount,
+        day,
+        () => reserve("daily.openBoxes3"),
+        options,
+        log,
+        wait,
+      );
+      return result === "skipped"
+        ? SKIPPED
+        : result === "attempted"
+          ? ALREADY
+          : undefined;
     },
     boxCount > 0,
+    false,
   );
   await run(
     "daily.recruitEnable",
@@ -639,34 +635,46 @@ export async function daily(
     true,
     false,
   );
-  await run(
-    "dungeon.dreamAutoClear",
-    async () => {
-      let started = false;
-      await dream(send, undefined, () => {
-        const next = settings();
-        if (
-          !next["dungeon.dreamEnable"] ||
-          !next["dungeon.dreamAutoClear"] ||
-          day !== gameDate()
-        )
-          return false;
-        if (!started) started = reserve("dungeon.dreamAutoClear");
-        return started;
-      });
-    },
-    !!current &&
-      (data?.levelId ?? 0) >= 4000 &&
-      v["dungeon.dreamEnable"] &&
-      [0, 1, 3, 4].includes(weekday),
-    false,
-  );
-  await run(
-    "dungeon.dreamEnable",
-    () => buyDreamItems(send, settings, () => reserve("dungeon.dreamEnable")),
-    true,
-    false,
-  );
+  supported.add("dungeon.dreamAutoClear");
+  supported.add("dungeon.dreamEnable");
+  if (v["dungeon.dreamEnable"]) {
+    const shop = [...dreamOptions].some((key) => v[key]);
+    const dreamSend = currentDreamSession(send, initial);
+    if (!dreamSend) {
+      if (v["dungeon.dreamAutoClear"] || shop)
+        log("未核实本期梦境已开启，跳过挑战和商人购买");
+    } else {
+      await run(
+        "dungeon.dreamAutoClear",
+        async () => {
+          let started = false;
+          await dream(dreamSend, undefined, () => {
+            const next = settings();
+            if (
+              !next["dungeon.dreamEnable"] ||
+              !next["dungeon.dreamAutoClear"] ||
+              day !== gameDate()
+            )
+              return false;
+            if (!started) started = reserve("dungeon.dreamAutoClear");
+            return started;
+          });
+        },
+        !!current && (data?.levelId ?? 0) >= 4000,
+        false,
+      );
+      if (shop)
+        await run(
+          "dungeon.dreamEnable",
+          () =>
+            buyDreamItems(dreamSend, settings, () =>
+              reserve("dungeon.dreamEnable"),
+            ),
+          true,
+          false,
+        );
+    }
+  }
   await run(
     "dungeon.lampSweepFree",
     async () => {
@@ -784,4 +792,5 @@ export async function daily(
   );
   if (skipped.length)
     log("尚未接入，已跳过 " + skipped.map(([name]) => name).join("、"), "warn");
+  return partialFailure;
 }

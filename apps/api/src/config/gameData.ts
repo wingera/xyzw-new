@@ -49,7 +49,10 @@ const questions = z
   )
   .max(10000);
 export const questionKey = (name: string) =>
-  name.replace(/\s+/g, "").toLowerCase();
+  name
+    .replace(/\s+/gu, "")
+    .replace(/。$/u, "")
+    .toLowerCase();
 export function gameData(
   env: Pick<Env, "H5_FEATURE_MANIFEST" | "STUDY_ANSWERS_PATH">,
 ) {

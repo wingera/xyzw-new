@@ -293,9 +293,8 @@ export function createScheduler(
     level: "info" | "warn" | "error" = "info",
     category?: PushLogCategory,
   ) {
-    if (jobs.get(job.run.roleId) !== job) return;
-    const publish = append(job, message, level, category);
-    publish();
+    if (jobs.get(job.run.roleId) === job)
+      append(job, message, level, category)();
   }
   function transition(
     job: Job,
@@ -346,7 +345,7 @@ export function createScheduler(
     transition(job, "running", "任务执行中");
     let stage = "建立游戏连接";
     let readsOnly = true;
-    let failure: string | undefined;
+    let failure: string | undefined, partialFailure: string | undefined;
     let failureCategory: PushLogCategory = "connection";
     try {
       const current = role(userId, id);
@@ -424,7 +423,7 @@ export function createScheduler(
         switch (module) {
           case "daily-tasks":
             if (!scope || scope.daily)
-              await daily(
+              partialFailure = await daily(
                 db,
                 id,
                 settings,
@@ -532,6 +531,7 @@ export function createScheduler(
           ? error.message
           : taskFailure(error, stage);
     } finally {
+      failure ??= partialFailure;
       if (active()) {
         try {
           await adapter.disconnect(id);

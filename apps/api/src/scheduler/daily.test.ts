@@ -350,6 +350,7 @@ test("daily helpers honour expired clocks, purchased passes, study progress and 
     study: { beginTime: now, maxCorrectNum: 0 },
     bottleHelpers: { helperStopTime: 0 },
     dungeon: {
+      beginTime: now,
       id: 2,
       currMerchantId: 0,
       activeHeroId: 101,
@@ -723,7 +724,15 @@ test("dream shop uses selected indices, descending positions and the Shanghai da
   const send: Send = async (command, payload) => {
     commands[command].payload.parse(payload ?? {});
     if (command === "role_getroleinfo")
-      return { role: { levelId, dungeon: { merchant } } };
+      return {
+        role: {
+          levelId,
+          dungeon: {
+            beginTime: Date.parse("2026-12-13T12:00:00+08:00") / 1000,
+            merchant,
+          },
+        },
+      };
     assert.equal(command, "dungeon_buymerchant");
     const shop = Number(payload?.id),
       pos = Number(payload?.pos),
@@ -1093,4 +1102,255 @@ test("daily.openBoxes3 falls back to single chest openings when multi-box number
   assert.deepEqual(numbers, [3, 1, 1, 1]);
   assert.equal(chests, 7);
   assert.ok(warnings.some((w) => w.includes("错误码 9999999")));
+});
+
+test("rejected chest readback cannot replay the write or continue the batch", async (t) => {
+  const { db, id } = setup();
+  t.after(() => db.$client.close());
+  const v = RoleSettingValuesSchema.parse({
+    "daily.openBoxes3": true,
+    "daily.openBoxType": "wood",
+    "daily.friendGold": true,
+  });
+  const dailyTime = Math.floor(Date.now() / 1000);
+  const writes: string[] = [];
+  const send: Send = async (cmd) => {
+    if (cmd === "role_getroleinfo") {
+      if (writes.length)
+        throw new GameFailure("游戏服务拒绝请求（错误码 400122）", true);
+      return {
+        role: {
+          gold: 0,
+          diamond: 0,
+          items: { 2001: 10 },
+          dailyTask: { dailyTime, complete: {} },
+        },
+      };
+    }
+    writes.push(cmd);
+    return {};
+  };
+  await assert.rejects(
+    daily(
+      db,
+      id,
+      () => v,
+      send,
+      () => {},
+    ),
+    GameFailure,
+  );
+  assert.deepEqual(writes, ["item_openbox"]);
+});
+
+test("a rejected batch whose inventory changed cannot fall back to single opens", async (t) => {
+  const { db, id } = setup();
+  t.after(() => db.$client.close());
+  const settings = RoleSettingValuesSchema.parse({
+    "daily.openBoxes3": true,
+    "daily.openBoxType": "wood",
+    "daily.friendGold": true,
+  });
+  const dailyTime = Math.floor(Date.now() / 1000);
+  let stock = 40;
+  const writes: string[] = [];
+  const send: Send = async (command) => {
+    if (command === "role_getroleinfo")
+      return {
+        role: {
+          dailyTask: { dailyTime, complete: {} },
+          gold: 0,
+          diamond: 0,
+          items: { 2001: stock },
+        },
+      };
+    writes.push(command);
+    if (command === "item_openbox") {
+      stock--;
+      throw new GameFailure("游戏服务拒绝请求（错误码 9999999）", true);
+    }
+    return {};
+  };
+  await assert.rejects(
+    daily(
+      db,
+      id,
+      () => settings,
+      send,
+      () => {},
+    ),
+  );
+  assert.deepEqual(writes, ["item_openbox"]);
+});
+
+test("already completed chest progress on the fresh preflight prevents spending and reservation", async (t) => {
+  const { db, id } = setup();
+  t.after(() => db.$client.close());
+  const settings = RoleSettingValuesSchema.parse({
+    "daily.openBoxes3": true,
+    "daily.openBoxType": "wood",
+  });
+  const dailyTime = Math.floor(Date.now() / 1000);
+  let reads = 0;
+  const send: Send = async (command) => {
+    assert.equal(command, "role_getroleinfo");
+    return {
+      role: {
+        dailyTask: { dailyTime, complete: { 7: ++reads === 1 ? 0 : 3 } },
+        gold: 0,
+        diamond: 0,
+        items: { 2001: 40 },
+      },
+    };
+  };
+  await daily(
+    db,
+    id,
+    () => settings,
+    send,
+    () => {},
+  );
+  assert.equal(reads, 2);
+  assert.equal(
+    db.$client.prepare("select count(*) from daily_actions").pluck().get(),
+    0,
+  );
+});
+
+test("ten wooden chests require explicit role opt-in and exactly one confirmed batch", async (t) => {
+  const { db, id } = setup();
+  t.after(() => db.$client.close());
+  const settings = RoleSettingValuesSchema.parse({
+    "daily.openBoxes3": true,
+    "daily.openBoxType": "wood",
+  });
+  let stock = 9,
+    done = 2;
+  const writes: number[] = [];
+  const dailyTime = Math.floor(Date.now() / 1000);
+  const send: Send = async (cmd, body) => {
+    if (cmd === "role_getroleinfo")
+      return {
+        role: {
+          gold: 0,
+          diamond: 0,
+          items: { 2001: stock },
+          dailyTask: { dailyTime, complete: { 7: done } },
+        },
+      };
+    assert.equal(cmd, "item_openbox");
+    assert.deepEqual(body, { itemId: 2001, number: 10 });
+    writes.push(Number(body.number));
+    stock -= 10;
+    done += 10;
+    return {};
+  };
+  const run = () =>
+    daily(
+      db,
+      id,
+      () => settings,
+      send,
+      () => {},
+      undefined,
+      undefined,
+      () => ({ "daily.woodenChestBatchSize": 10 }),
+    );
+  await run();
+  assert.equal(writes.length, 0);
+  stock = 45;
+  await run();
+  await run();
+  assert.deepEqual(writes, [10]);
+  assert.equal(stock, 35);
+  assert.equal(done, 12);
+});
+
+test("the wooden batch setting cannot increase other boxes or survive opt-out during preflight", async (t) => {
+  const { db, id } = setup();
+  t.after(() => db.$client.close());
+  const settings = RoleSettingValuesSchema.parse({
+    "daily.openBoxes3": true,
+    "daily.openBoxType": "wood",
+  });
+  const dailyTime = Math.floor(Date.now() / 1000);
+  const writes: number[] = [];
+  let reads = 0,
+    enabled = true,
+    stock = 20;
+  const send: Send = async (cmd, payload) => {
+    if (cmd === "role_getroleinfo") {
+      if (++reads === 2) enabled = false;
+      return {
+        role: {
+          diamond: 0,
+          gold: 0,
+          items: { 2001: 33, 2003: stock },
+          dailyTask: { dailyTime, complete: { 7: 2 } },
+        },
+      };
+    }
+    assert.equal(cmd, "item_openbox");
+    writes.push(Number(payload?.number));
+    stock -= Number(payload?.number);
+    return {};
+  };
+  const run = () =>
+    daily(
+      db,
+      id,
+      () => settings,
+      send,
+      () => {},
+      undefined,
+      undefined,
+      () => (enabled ? { "daily.woodenChestBatchSize": 10 } : {}),
+    );
+  await assert.rejects(run(), /Chest plan changed/);
+  assert.deepEqual(writes, []);
+  enabled = true;
+  settings["daily.openBoxType"] = "gold";
+  await run();
+  assert.deepEqual(writes, [1]);
+});
+
+test("a refused full wood batch is never split or retried", async (t) => {
+  const { db, id } = setup();
+  t.after(() => db.$client.close());
+  const settings = RoleSettingValuesSchema.parse({
+    "daily.openBoxes3": true,
+    "daily.openBoxType": "wood",
+  });
+  const dailyTime = Math.floor(Date.now() / 1000);
+  const writes: number[] = [];
+  const send: Send = async (cmd, payload) => {
+    if (cmd === "role_getroleinfo")
+      return {
+        role: {
+          diamond: 0,
+          gold: 0,
+          items: { 2001: 120 },
+          dailyTask: { dailyTime, complete: {} },
+        },
+      };
+    writes.push(Number(payload?.number));
+    throw new GameFailure(
+      "游戏服务拒绝请求（宝箱数量不符合要求，错误码 400122）",
+      true,
+    );
+  };
+  const run = () =>
+    daily(
+      db,
+      id,
+      () => settings,
+      send,
+      () => {},
+      undefined,
+      undefined,
+      () => ({ "daily.woodenChestBatchSize": 10 }),
+    );
+  assert.match((await run()) ?? "", /400122/);
+  await run();
+  assert.deepEqual(writes, [10]);
 });
