@@ -25,6 +25,7 @@ const EXTRA_MARKET_LABELS: Record<(typeof ExtraMarketItemSchema.options)[number]
 };
 
 const INLINE_OPTION_KEYS = new Set<string>([
+  "daily.openBoxes3",
   "daily.claimHangup",
   "daily.arena",
   "living.weeklyQuiz",
@@ -75,7 +76,7 @@ export function InlineAutomationOption({
             expectedUpdatedAt: current.updatedAt,
             expectedSettingsUpdatedAt: current.settingsUpdatedAt,
             expectedGameRoleId: current.gameRoleId,
-            grants: [],
+            grants: current.grants,
             options: nextOptions,
           }),
         },
@@ -96,6 +97,26 @@ export function InlineAutomationOption({
   const patch = (next: AutomationOptions) => {
     void mutation.mutateAsync(next);
   };
+
+  if (settingKey === "daily.openBoxes3") {
+    const batch10 = options["daily.woodenChestBatchSize"] !== 3;
+    return (
+      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-secondary)]">
+        <span>宝箱 10 连开启（默认开启，避免 400122 拒收）</span>
+        <Switch
+          checked={batch10}
+          disabled={disabled}
+          onCheckedChange={(checked) => {
+            const next = { ...options };
+            if (checked) delete next["daily.woodenChestBatchSize"];
+            else next["daily.woodenChestBatchSize"] = 3;
+            patch(next);
+          }}
+          label="宝箱 10 连开启"
+        />
+      </div>
+    );
+  }
 
   if (settingKey === "daily.claimHangup") {
     const val = options["daily.hangupExtend"]?.maxPerDay ?? 0;

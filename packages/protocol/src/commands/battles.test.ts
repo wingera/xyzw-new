@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { commands } from "./registry.js";
 import {
+  parseArenaFreeCounters,
   parseArenaTargets,
   parseBattleId,
   parseBattleVersion,
@@ -128,17 +129,43 @@ test("battle proof requires one positive version or ID and rejects conflicting o
   checkArenaArea({ areaArena: { id: 3 } });
   checkArenaArea({ body: { areaArena: { phase: 1 } } });
   checkArenaArea({ areaArena: { weekRank: 3, score: 0 } });
+  checkArenaArea({
+    areaArena: {
+      roleId: 440462810,
+      level: 2,
+      phaseInfo: {
+        "261221": {
+          phase: "261221",
+          seasonIdx: 2,
+          areaId: 37,
+          weekRank: 0,
+          groupId: 89,
+          level: 2,
+          score: 1000.3201743129,
+          createTime: 1798256871,
+        },
+      },
+    },
+  });
+  checkArenaArea({ areaArena: { areaId: 37 } });
   for (const v of [
     {},
     { body: { areaArena: {} } },
+    { areaArena: null },
     { areaArena: { unrelated: true } },
     { areaArena: { id: 0, phase: -1, rank: 0 } },
+    { areaArena: { roleId: 440462810, phaseInfo: {} } },
+    { areaArena: { phaseInfo: [{ phase: 0, weekRank: 0, score: 0 }] } },
     { success: false, areaArena: { id: 3 } },
     { areaArena: [] },
     { areaArena: {} },
     { success: false, areaArena: {} },
   ])
     assert.throws(() => checkArenaArea(v));
+  assert.throws(
+    () => checkArenaArea({ areaArena: null }),
+    /Missing arena area evidence/,
+  );
   assert.equal(
     parseBattleId(
       {
@@ -162,4 +189,51 @@ test("battle proof requires one positive version or ID and rejects conflicting o
     { battleId: 1, success: false },
   ])
     assert.throws(() => parseBattleId(data, 4));
+});
+
+test("parseArenaFreeCounters extracts area:arena:last across seconds, ms, Date and tolerates unrelated stats", () => {
+  const sec = 1798430400;
+  assert.deepEqual(
+    parseArenaFreeCounters({
+      role: {
+        statistics: { "area:arena:last": 2, "other:float": 1.5 },
+        statisticsTime: { "area:arena:last": sec },
+      },
+    }),
+    { lastAt: sec * 1000, used: 2 },
+  );
+  assert.deepEqual(
+    parseArenaFreeCounters({
+      role: {
+        statistics: { "area:arena:last": "1" },
+        statisticsTime: { "area:arena:last": new Date(sec * 1000) },
+      },
+    }),
+    { lastAt: sec * 1000, used: 1 },
+  );
+  assert.deepEqual(
+    parseArenaFreeCounters({
+      role: {
+        statistics: {},
+        statisticsTime: { "area:arena:last": sec * 1000 },
+      },
+    }),
+    { lastAt: sec * 1000, used: 0 },
+  );
+  assert.equal(parseArenaFreeCounters({ role: {} }), null);
+  assert.equal(
+    parseArenaFreeCounters({
+      role: { statistics: { "area:arena:last": 1 }, statisticsTime: {} },
+    }),
+    null,
+  );
+  assert.equal(
+    parseArenaFreeCounters({
+      role: {
+        statistics: { "area:arena:last": -1 },
+        statisticsTime: { "area:arena:last": sec },
+      },
+    }),
+    null,
+  );
 });

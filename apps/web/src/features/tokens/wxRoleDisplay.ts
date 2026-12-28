@@ -1,3 +1,5 @@
+import { MAX_SCAN_IMPORT_ROLES } from "@xyzw/contracts";
+
 function formatScaledUnit(value: number, unit: "万" | "亿"): string {
   const fixed = value.toFixed(2).replace(/\.?0+$/, "");
   return `${fixed}${unit}`;
@@ -40,6 +42,29 @@ export function toggleWxRoleSelection(
   return selectedIds.includes(roleId)
     ? selectedIds.filter((id) => id !== roleId)
     : [...selectedIds, roleId];
+}
+
+/** Select up to the single-batch import cap (sorted by power) or clear selection. */
+export function toggleAllWxRoleSelection(
+  selectedIds: readonly string[],
+  roles: ReadonlyArray<{ id: string }>,
+  maxSelect = MAX_SCAN_IMPORT_ROLES
+): string[] {
+  const limit = Math.min(roles.length, maxSelect);
+  return selectedIds.length >= limit
+    ? []
+    : roles.slice(0, limit).map((role) => role.id);
+}
+
+/** Label for bulk role toggle respecting the per-batch import cap. */
+export function formatWxSelectAllLabel(
+  selectedCount: number,
+  totalCount: number,
+  maxSelect = MAX_SCAN_IMPORT_ROLES
+): string {
+  const limit = Math.min(totalCount, maxSelect);
+  if (selectedCount >= limit && limit > 0) return "清空选择";
+  return totalCount > maxSelect ? `全选前 ${maxSelect}` : "全选";
 }
 
 /** Detect whether multiple authorized roles share the exact same name across servers. */

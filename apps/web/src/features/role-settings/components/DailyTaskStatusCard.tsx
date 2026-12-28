@@ -37,6 +37,9 @@ export interface DailyTaskStatusCardProps {
   compact?: boolean;
   /** Optional preloaded state for SSR / component tests. */
   initialState?: DailyStatusViewState;
+  /** Optional externally managed state + controller for synchronized parent views. */
+  externalState?: DailyStatusViewState;
+  externalController?: DailyStatusController | null;
   /** Optional fixed Shanghai today for deterministic tests. */
   todayShanghai?: string;
 }
@@ -45,25 +48,28 @@ export function DailyTaskStatusCard({
   roleId,
   compact = false,
   initialState,
+  externalState,
+  externalController,
   todayShanghai,
 }: DailyTaskStatusCardProps) {
   const dateInputId = useId();
   const effectiveToday = todayShanghai ?? getTodayShanghaiDate();
-  const [viewState, setViewState] = useState<DailyStatusViewState>(
+  const isExternallyControlled = externalState !== undefined;
+  const [internalState, setInternalState] = useState<DailyStatusViewState>(
     () => initialState ?? createInitialDailyStatusState(roleId)
   );
   const controllerRef = useRef<DailyStatusController | null>(null);
 
   useEffect(() => {
-    if (initialState) return;
+    if (initialState || isExternallyControlled) return;
     const controller = createDailyStatusController({
       initialRoleId: roleId,
       getTodayShanghai: () => todayShanghai ?? getTodayShanghaiDate(),
       fetchDailyStatus: fetchRoleDailyStatusRaw,
-      onStateChange: setViewState,
+      onStateChange: setInternalState,
     });
     controllerRef.current = controller;
-    setViewState(controller.getState());
+    setInternalState(controller.getState());
     if (roleId) {
       void controller.loadSnapshot();
     }
@@ -73,7 +79,12 @@ export function DailyTaskStatusCard({
         controllerRef.current = null;
       }
     };
-  }, [roleId, todayShanghai, initialState]);
+  }, [roleId, todayShanghai, initialState, isExternallyControlled]);
+
+  const viewState = isExternallyControlled ? externalState : internalState;
+  const activeController = isExternallyControlled
+    ? (externalController ?? null)
+    : controllerRef.current;
 
   const expectedViewDate = viewState.selectedDate || effectiveToday;
   const data =
@@ -135,7 +146,7 @@ export function DailyTaskStatusCard({
               value={viewState.selectedDate}
               max={effectiveToday}
               onChange={(e) => {
-                void controllerRef.current?.setDate(e.target.value);
+                void activeController?.setDate(e.target.value);
               }}
               className="h-8 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--surface-fill)] px-2 font-mono text-[11px] text-[var(--ink-primary)]"
             />
@@ -145,7 +156,7 @@ export function DailyTaskStatusCard({
                 size="sm"
                 variant="ghost"
                 aria-label="清空日期并回到今天"
-                onClick={() => void controllerRef.current?.clearDate()}
+                onClick={() => void activeController?.clearDate()}
               >
                 <X className="h-3.5 w-3.5" />
                 今天
@@ -158,7 +169,7 @@ export function DailyTaskStatusCard({
             size="sm"
             variant="ghost"
             disabled={viewState.loading || viewState.refreshing}
-            onClick={() => void controllerRef.current?.loadSnapshot()}
+            onClick={() => void activeController?.loadSnapshot()}
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${viewState.loading ? "animate-spin" : ""}`}
@@ -176,7 +187,7 @@ export function DailyTaskStatusCard({
                 ? "历史日期仅支持查询站内快照，禁止触发连服刷新"
                 : "连接游戏服读取今日实时进度并核验版本领奖配置（可能顶号，不自动领奖）"
             }
-            onClick={() => void controllerRef.current?.refreshTodayVerified()}
+            onClick={() => void activeController?.refreshTodayVerified()}
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${viewState.refreshing ? "animate-spin" : ""}`}
@@ -204,7 +215,7 @@ export function DailyTaskStatusCard({
               type="button"
               size="sm"
               variant="ghost"
-              onClick={() => void controllerRef.current?.loadSnapshot()}
+              onClick={() => void activeController?.loadSnapshot()}
             >
               重试读取
             </Button>

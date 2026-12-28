@@ -15,6 +15,13 @@ const loginPacket = packet.extend({
 });
 const serverFields = new Set(["roles"]);
 const serverEnvelope = new Set([...Object.keys(loginPacket.shape), "roles"]);
+const serverCatalogKeys = new Set([
+  "roles",
+  "serverList",
+  "areaList",
+  "deletedRoles",
+  "roleCount",
+]);
 const otherLogin = (message?: string | null) =>
   /\b(?:kick(?:ed)?|other login|redirect)\b|重复登录|其他设备登录|异地登录|顶号/i.test(
     message ?? "",
@@ -36,9 +43,12 @@ export function decodeLoginFrame(
   const bytes = input[0] === 8 ? input : unpack(input, limit);
   if (input[0] === 8 && (!Number.isSafeInteger(limit) || input.length > limit))
     throw new RangeError("Oversized login packet");
+  let sawRawCatalog = false;
   const raw =
     kind === "serverList"
-      ? new DataReader(bytes).decodeServerList(serverEnvelope)
+      ? new DataReader(bytes).decodeServerList(serverEnvelope, (key) => {
+          if (serverCatalogKeys.has(key)) sawRawCatalog = true;
+        })
       : bon.decode(bytes);
   const parsed = loginPacket.parse(raw);
   const { error, body, ...message } = parsed;
@@ -47,12 +57,38 @@ export function decodeLoginFrame(
     const loginConflict = fatal && otherLogin(error);
     return { ...message, terminal: true, loginConflict, body: {} };
   }
+  let sawCatalog = body == null ? sawRawCatalog : false;
   let decodedBody = body ?? raw;
   if (body instanceof Uint8Array) {
     decodedBody =
       kind === "serverList"
-        ? new DataReader(body).decodeServerList(serverFields)
+        ? new DataReader(body).decodeServerList(serverFields, (key) => {
+            if (serverCatalogKeys.has(key)) sawCatalog = true;
+          })
         : bon.decode(body);
+  } else if (
+    kind === "serverList" &&
+    body !== undefined &&
+    body !== null &&
+    typeof body === "object" &&
+    !Array.isArray(body) &&
+    !(body instanceof Date)
+  ) {
+    sawCatalog = Object.keys(body as Record<string, unknown>).some((key) =>
+      serverCatalogKeys.has(key),
+    );
+  }
+  if (
+    kind === "serverList" &&
+    sawCatalog &&
+    decodedBody !== null &&
+    typeof decodedBody === "object" &&
+    !Array.isArray(decodedBody) &&
+    !(decodedBody instanceof Date) &&
+    !(decodedBody instanceof Uint8Array) &&
+    (decodedBody as Record<string, unknown>).roles == null
+  ) {
+    decodedBody = { ...(decodedBody as Record<string, unknown>), roles: {} };
   }
   return {
     ...message,

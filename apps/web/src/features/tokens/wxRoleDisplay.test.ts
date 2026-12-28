@@ -1,11 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AuthorizedRolesSchema } from "@xyzw/contracts";
+import {
+  AuthorizedRolesSchema,
+  MAX_AUTHORIZED_ROLES,
+  MAX_SCAN_IMPORT_ROLES,
+} from "@xyzw/contracts";
 import {
   formatWxRolePower,
   formatWxRolePowerLabel,
+  formatWxSelectAllLabel,
   hasDuplicateWxRoleNames,
   hasWxRolePower,
+  toggleAllWxRoleSelection,
   toggleWxRoleSelection,
 } from "@/features/tokens/wxRoleDisplay";
 
@@ -92,4 +98,30 @@ test("same-name cross-server roles are detected and toggled independently by id"
   assert.deepEqual(selected, ["role-1001", "role-2036"]);
   selected = toggleWxRoleSelection(selected, "role-1001");
   assert.deepEqual(selected, ["role-2036"]);
+});
+
+test("bulk WeChat role selection respects the single-batch import cap when roster exceeds 100 roles", () => {
+  const largeRoster = Array.from({ length: 120 }, (_, i) => ({
+    id: `role-${i + 1}`,
+    name: `角色${i + 1}`,
+    server: `${i + 1}服`,
+    power: 1000 - i,
+  }));
+  assert.equal(AuthorizedRolesSchema.parse({ items: largeRoster }).items.length, 120);
+  assert.equal(MAX_AUTHORIZED_ROLES, 500);
+  assert.equal(MAX_SCAN_IMPORT_ROLES, 100);
+
+  assert.equal(formatWxSelectAllLabel(0, 120), "全选前 100");
+  const picked = toggleAllWxRoleSelection([], largeRoster);
+  assert.equal(picked.length, 100);
+  assert.equal(picked[0], "role-1");
+  assert.equal(picked[99], "role-100");
+  assert.equal(formatWxSelectAllLabel(picked.length, 120), "清空选择");
+  assert.deepEqual(toggleAllWxRoleSelection(picked, largeRoster), []);
+
+  assert.equal(formatWxSelectAllLabel(0, 2), "全选");
+  assert.deepEqual(
+    toggleAllWxRoleSelection([], [{ id: "a" }, { id: "b" }]),
+    ["a", "b"]
+  );
 });

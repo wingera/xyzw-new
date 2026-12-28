@@ -88,3 +88,30 @@ test("server-list scanning has a hard work limit independent of output size", ()
   ]);
   assert.throws(() => decodeLoginFrame(data, data.length, "serverList"));
 });
+
+test("server-list normalizes omitted or null roles only when recognized catalog keys exist", () => {
+  for (const payload of [
+    bon.encode({ code: 0, body: bon.encode({ serverList: [], deletedRoles: {} }) }),
+    bon.encode({ code: 0, body: bon.encode({ roles: null, serverList: [] }) }),
+    bon.encode({ code: 0, body: bon.encode({ areaList: [], roleCount: {} }) }),
+    bon.encode({ code: 0, roles: null, serverList: [] }),
+    bon.encode({ code: 0, body: { serverList: [] } }),
+  ]) {
+    const frame = decodeLoginFrame(payload, 4096, "serverList");
+    assert.equal(frame.terminal, false);
+    assert.deepEqual((frame.body as { roles: unknown }).roles, {});
+  }
+  for (const incomplete of [
+    bon.encode({ code: 0, seq: 3 }),
+    bon.encode({ code: 0, body: bon.encode({}) }),
+  ]) {
+    const frame = decodeLoginFrame(incomplete, 4096, "serverList");
+    assert.equal((frame.body as { roles?: unknown }).roles, undefined);
+  }
+  const wrongType = decodeLoginFrame(
+    bon.encode({ code: 0, body: bon.encode({ roles: "bad", serverList: [] }) }),
+    4096,
+    "serverList",
+  );
+  assert.equal((wrongType.body as { roles?: unknown }).roles, "bad");
+});

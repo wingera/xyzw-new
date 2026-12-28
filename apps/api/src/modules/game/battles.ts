@@ -3,10 +3,13 @@ import { z } from "zod";
 import type { ArenaAvoid } from "@xyzw/contracts";
 import {
   checkArenaArea,
+  parseArenaFreeCounters,
   parseBattleId,
   parseBattleVersion,
 } from "@xyzw/protocol";
 import { chooseArenaTarget, type ArenaSelection } from "./arena/targeting.js";
+import { shanghaiDay } from "./reports.js";
+import { readBatchBalances } from "./resources.js";
 import type { Send } from "./actions.js";
 
 export const RESOURCE_CONSUME_PACE_MS = 2500;
@@ -14,6 +17,52 @@ export const ARENA_HELPER_PACE_MS = 1112;
 export const MONTHLY_FISH_PACE_MS = 700;
 export const MONTHLY_ARENA_PACE_MS = 1000;
 export const ARENA_MIN_LEVEL = 401;
+export const ARENA_MAX_FREE_PER_DAY = 3;
+
+export function freeArenaRemaining(data: unknown, now = Date.now()) {
+  const counters = parseArenaFreeCounters(data);
+  if (
+    !counters ||
+    counters.lastAt > now + 300_000 ||
+    (!counters.lastAt && counters.used)
+  )
+    return null;
+  return counters.lastAt > 0 &&
+    shanghaiDay(counters.lastAt) === shanghaiDay(now)
+    ? Math.max(0, ARENA_MAX_FREE_PER_DAY - counters.used)
+    : ARENA_MAX_FREE_PER_DAY;
+}
+
+export function arenaBalance(data: unknown, now = Date.now()) {
+  return {
+    tickets: readBatchBalances(data, ["arena-ticket"])[0]!.value,
+    free: freeArenaRemaining(data, now),
+  };
+}
+
+export function checkArenaBalance(
+  before: { tickets: number; free: number | null },
+  after: { tickets: number; free: number | null },
+  n = 1,
+) {
+  const free = (before.free ?? 0) > 0;
+  if (free) {
+    if (before.tickets - after.tickets !== 0) return "balance_mismatch";
+    if (n !== 1 || after.free !== before.free! - 1) return "progress_mismatch";
+    return null;
+  }
+  // First-ever free battle when area:arena:last did not exist before the fight.
+  if (
+    before.free === null &&
+    n === 1 &&
+    before.tickets === after.tickets &&
+    after.free === ARENA_MAX_FREE_PER_DAY - 1
+  )
+    return null;
+  if (before.tickets - after.tickets !== n) return "balance_mismatch";
+  if ((after.free ?? 0) > 0) return "progress_mismatch";
+  return null;
+}
 
 export type PaceWait = (ms: number, signal?: AbortSignal) => Promise<void>;
 export const defaultPaceWait: PaceWait = async (ms, signal) => {

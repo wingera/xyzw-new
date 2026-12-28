@@ -73,7 +73,10 @@ const success = z.object({ success: z.literal(true).optional() });
 export function arenaBody(data: unknown) {
   const outer = arenaObject.parse(data);
   success.parse(outer);
-  const body = outer.body === undefined ? outer : arenaObject.parse(outer.body);
+  const body =
+    outer.body === undefined || outer.body === null
+      ? outer
+      : arenaObject.parse(outer.body);
   success.parse(body);
   return body;
 }
@@ -86,7 +89,7 @@ export function arenaRows(value: unknown, limit: number) {
 }
 
 export function arenaList(body: Record<string, unknown>, fields: string[]) {
-  const matches = fields.filter((key) => Object.hasOwn(body, key));
+  const matches = fields.filter((key) => body[key] != null);
   if (matches.length > 1) throw new Error("Ambiguous arena lists");
   return matches[0];
 }
@@ -268,17 +271,30 @@ function players(rows: unknown[]) {
   return values;
 }
 
+const candidateFields = [
+  "targets",
+  "target",
+  "targetList",
+  "roleList",
+  "rankList",
+  "list",
+];
+
 export function parseArenaCandidates(data: unknown) {
+  if (data == null) return [];
   const body = Array.isArray(data) ? { list: data } : arenaBody(data);
-  const field = arenaList(body, [
-    "targets",
-    "target",
-    "targetList",
-    "roleList",
-    "rankList",
-    "list",
-  ]);
-  if (!field) return players([body]);
+  const field = arenaList(body, candidateFields);
+  if (!field) {
+    const hasNullList = candidateFields.some(
+      (key) => Object.hasOwn(body, key) && body[key] == null,
+    );
+    if (
+      hasNullList ||
+      Object.keys(body).every((key) => key === "success" || key === "body")
+    )
+      return [];
+    return players([body]);
+  }
   const source = body[field];
   if (field === "target" && !Array.isArray(source)) {
     const single = arenaObject.parse(source);
@@ -297,10 +313,16 @@ export function parseArenaRanking(data: unknown, expectedType: 0 | 1) {
     };
   }
   z.literal(expectedType).optional().parse(body.rankType);
-  const key = arenaList(body, ["list", "rankList", "arenaRankList"]);
+  const rankingFields = ["list", "rankList", "arenaRankList"];
+  const key = arenaList(body, rankingFields);
+  const hasNullRanking =
+    !key &&
+    rankingFields.some((name) => Object.hasOwn(body, name) && body[name] == null);
   const source = key
     ? body[key]
-    : z.object({ list: z.unknown() }).parse(body.data).list;
+    : hasNullRanking
+      ? []
+      : z.object({ list: z.unknown() }).parse(body.data).list;
   const list = players(arenaRows(source, 1000)).sort(
     (a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity),
   );

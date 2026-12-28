@@ -1,19 +1,15 @@
 import {
   automationDefinitions,
   type Definitions,
-  dataVersion,
 } from "./automation/definitions.js";
 import { z } from "zod";
 import { signIn, state } from "./dailyState.js";
-import { reserveOnce } from "./automation/reservation.js";
+import { attempted, reserveOnce } from "./automation/reservation.js";
 import { AutomationKeySchema, type RoleSettingValues } from "@xyzw/contracts";
 import { formation } from "../modules/game/formation.js";
 import { fillMonthly, monthlyPeriod } from "../modules/game/monthly.js";
-import {
-  defaultPaceWait,
-  RESOURCE_CONSUME_PACE_MS,
-  type PaceWait,
-} from "../modules/game/battles.js";
+import type { PaceWait } from "../modules/game/battles.js";
+import { ChestDenied, openDailyChests } from "./dailyChests.js";
 import type { Db } from "../db/client.js";
 import {
   gameDate,
@@ -24,6 +20,7 @@ import { dream, jar } from "../modules/game/helpers.js";
 import { shanghaiDay } from "../modules/game/reports.js";
 import {
   buyDreamItems,
+  currentDreamSession,
   dreamOptions,
   weirdTower,
   weirdTowerSteps,
@@ -34,7 +31,15 @@ import {
 import { signup } from "./signup.js";
 import { mergeBox } from "./mergeBox.js";
 import { fallbackBuy, shopClub, shopKeys, type ReadOptions } from "./shops.js";
-import { runLegacy, runProgress, runMatch, towerClub } from "./progress.js";
+import {
+  runDailyArena,
+  runFishPointExchange,
+  runFreeGacha,
+  runLegacy,
+  runMatch,
+  runProgress,
+  towerClub,
+} from "./progress.js";
 import { genieKeys, runGenie } from "./genie.js";
 import { runSkin } from "./skin.js";
 import { runStay, stayKeys } from "./stay.js";
@@ -116,6 +121,7 @@ export async function daily(
     if (!claimed) log("当日已尝试，跳过 " + key);
     return claimed;
   }
+  let partialFailure: string | undefined;
   const SKIPPED = Symbol("skipped");
   const ALREADY = Symbol("already");
   async function run(
@@ -160,7 +166,6 @@ export async function daily(
         log(key + " 已跳过 · " + error.message, "warn");
         return;
       }
-      log(key + " 执行中断，请核对本轮结果", "warn");
       if (current)
         recordDailyOutcome(
           db,
@@ -168,8 +173,16 @@ export async function daily(
           day.replaceAll("/", "-"),
           key,
           "failed",
-          "本次执行失败，请刷新官方进度",
+          error instanceof ChestDenied
+            ? error.message
+            : "本次执行失败，请刷新官方进度",
         );
+      if (error instanceof ChestDenied) {
+        log(key + " · " + error.message + "，继续其余任务", "warn");
+        partialFailure = "本轮部分失败 · " + error.message;
+        return;
+      }
+      log(key + " 执行中断，请核对本轮结果", "warn");
       throw error;
     }
   }
@@ -211,40 +224,30 @@ export async function daily(
   await run(
     "daily.openBoxes3",
     async (s) => {
-      const itemId = chestBox[s["daily.openBoxType"]][0];
-      const openSend: Send = (cmd, payload) => {
-        const latest = settings();
-        if (
-          cmd === "item_openbox" &&
-          (gameDate() !== day ||
-            !latest["daily.openBoxes3"] ||
-            latest["daily.openBoxType"] !== s["daily.openBoxType"])
-        )
-          throw new Error("Chest plan changed");
-        return send(cmd, payload);
-      };
-      try {
-        await runScheduledResource(
-          openSend,
-          { actionId: "chest", itemId, count: boxCount },
-          wait,
-        );
-      } catch (error) {
-        if (!(error instanceof GameFailure && error.rejected && boxCount > 1))
-          throw error;
-        log("批量开箱被拒（" + error.message + "），改按单次开启补足", "warn");
-        const pace = wait ?? defaultPaceWait;
-        for (let i = 0; i < boxCount; i++) {
-          if (i > 0) await pace(RESOURCE_CONSUME_PACE_MS);
-          await runScheduledResource(
-            openSend,
-            { actionId: "chest", itemId, count: 1 },
-            wait,
-          );
-        }
+      if (attempted(db, id, "daily.openBoxes3", day)) {
+        log("当日已尝试，跳过 daily.openBoxes3");
+        return ALREADY;
       }
+      const result = await openDailyChests(
+        send,
+        settings,
+        s["daily.openBoxType"],
+        chestBox[s["daily.openBoxType"]][0],
+        boxCount,
+        day,
+        () => reserve("daily.openBoxes3"),
+        options,
+        log,
+        wait,
+      );
+      return result === "skipped"
+        ? SKIPPED
+        : result === "attempted"
+          ? ALREADY
+          : undefined;
     },
     boxCount > 0,
+    false,
   );
   await run(
     "daily.recruitEnable",
@@ -278,23 +281,17 @@ export async function daily(
   );
   await run(
     "daily.arena",
-    (s) =>
-      formation(send, s["daily.arenaFormation"], () =>
-        runScheduledResource(
-          (cmd, payload) => {
-            const latest = settings();
-            if (
-              gameDate() !== day ||
-              !latest["daily.arena"] ||
-              latest["daily.arenaFormation"] !== s["daily.arenaFormation"]
-            )
-              throw new Error("Arena plan changed");
-            return send(cmd, payload);
-          },
-          { actionId: "arena", count: 1 },
-          wait,
-        ),
-      ),
+    async (s) =>
+      (await runDailyArena(
+        send,
+        settings,
+        s["daily.arenaFormation"],
+        day,
+        log,
+        wait,
+      )) === "skipped"
+        ? SKIPPED
+        : undefined,
     remaining(13, 1) > 0 && monthlyPeriod().arenaOpen,
   );
   await run(
@@ -391,8 +388,13 @@ export async function daily(
     await run(
       key,
       () =>
-        runProgress(send, settings, key, current!.dailyTime, () =>
-          reserve(key),
+        runProgress(
+          send,
+          settings,
+          key,
+          current!.dailyTime,
+          () => reserve(key),
+          wait,
         ),
       remaining(hang ? 5 : 6, hang ? 5 : 3) > 0,
       false,
@@ -639,34 +641,46 @@ export async function daily(
     true,
     false,
   );
-  await run(
-    "dungeon.dreamAutoClear",
-    async () => {
-      let started = false;
-      await dream(send, undefined, () => {
-        const next = settings();
-        if (
-          !next["dungeon.dreamEnable"] ||
-          !next["dungeon.dreamAutoClear"] ||
-          day !== gameDate()
-        )
-          return false;
-        if (!started) started = reserve("dungeon.dreamAutoClear");
-        return started;
-      });
-    },
-    !!current &&
-      (data?.levelId ?? 0) >= 4000 &&
-      v["dungeon.dreamEnable"] &&
-      [0, 1, 3, 4].includes(weekday),
-    false,
-  );
-  await run(
-    "dungeon.dreamEnable",
-    () => buyDreamItems(send, settings, () => reserve("dungeon.dreamEnable")),
-    true,
-    false,
-  );
+  supported.add("dungeon.dreamAutoClear");
+  supported.add("dungeon.dreamEnable");
+  if (v["dungeon.dreamEnable"]) {
+    const shop = [...dreamOptions].some((key) => v[key]);
+    const dreamSend = currentDreamSession(send, initial);
+    if (!dreamSend) {
+      if (v["dungeon.dreamAutoClear"] || shop)
+        log("未核实本期梦境已开启，跳过挑战和商人购买");
+    } else {
+      await run(
+        "dungeon.dreamAutoClear",
+        async () => {
+          let started = false;
+          await dream(dreamSend, undefined, () => {
+            const next = settings();
+            if (
+              !next["dungeon.dreamEnable"] ||
+              !next["dungeon.dreamAutoClear"] ||
+              day !== gameDate()
+            )
+              return false;
+            if (!started) started = reserve("dungeon.dreamAutoClear");
+            return started;
+          });
+        },
+        !!current && (data?.levelId ?? 0) >= 4000,
+        false,
+      );
+      if (shop)
+        await run(
+          "dungeon.dreamEnable",
+          () =>
+            buyDreamItems(dreamSend, settings, () =>
+              reserve("dungeon.dreamEnable"),
+            ),
+          true,
+          false,
+        );
+    }
+  }
   await run(
     "dungeon.lampSweepFree",
     async () => {
@@ -690,7 +704,7 @@ export async function daily(
     await runGenie(send, settings, current.dailyTime, reserve, options);
   await run(
     "event.skinEnable",
-    () => runSkin(send, settings, () => reserve("event.skinEnable")),
+    () => runSkin(send, settings, () => reserve("event.skinEnable"), definitions, log),
     !!current,
     false,
   );
@@ -702,51 +716,35 @@ export async function daily(
   );
   await run(
     "event.gachaWorkshop",
-    async () => {
-      const version = dataVersion.safeParse(
-        await send("system_getdatabundlever"),
-      ).data;
-      const rules =
-        version &&
-        (await definitions(version.dataBundleVer).catch(() => undefined));
-      const active = z
-        .object({
-          gachaFreeDay: z.array(z.int().min(1).max(7)).min(1).max(7),
-          gachaFreeNum: z.literal(1),
-        })
-        .safeParse(rules?.GachaConstant).data;
-      if (!active || !active.gachaFreeDay.includes(weekday || 7)) {
-        log("无已核实的当日免费扭蛋，已跳过", "warn");
-        return;
-      }
-      const before = z
-        .object({ role: state })
-        .parse(await send("role_getroleinfo")).role;
-      if (
-        !before.statistics ||
-        before.dailyTask?.dailyTime !== current?.dailyTime ||
-        !available(before.statistics["gacha:free"]) ||
-        !settings()["event.gachaWorkshop"] ||
-        !reserve("event.gachaWorkshop")
-      )
-        return;
-      await send("gacha_drawreward", { num: 1, isGroup: false });
-      const after = z
-        .object({ role: state })
-        .parse(await send("role_getroleinfo")).role;
-      const at = after.statistics?.["gacha:free"];
-      if (
-        after.dailyTask?.dailyTime !== current?.dailyTime ||
-        !at ||
-        available(at) ||
-        at > Date.now() / 1000
-      )
-        throw Error("Free gacha not confirmed");
-    },
-    !!stats && available(stats["gacha:free"]),
+    async () =>
+      (await runFreeGacha(
+        send,
+        settings,
+        current!.dailyTime,
+        weekday,
+        () => reserve("event.gachaWorkshop"),
+        log,
+        definitions,
+      )) === "skipped"
+        ? SKIPPED
+        : undefined,
+    !!stats && available(stats["gacha:free"]) && available(times?.["gacha:free"]),
     false,
   );
-  await run("living.fishPointExchange", () => send("artifact_exchange"));
+  await run(
+    "living.fishPointExchange",
+    async () => {
+      const res = await runFishPointExchange(
+        send,
+        settings,
+        () => reserve("living.fishPointExchange"),
+        log,
+      );
+      return res === "skipped" ? SKIPPED : res === "attempted" ? ALREADY : undefined;
+    },
+    true,
+    false,
+  );
   await run(
     "living.weeklyQuiz",
     () => {
@@ -784,4 +782,5 @@ export async function daily(
   );
   if (skipped.length)
     log("尚未接入，已跳过 " + skipped.map(([name]) => name).join("、"), "warn");
+  return partialFailure;
 }

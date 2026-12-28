@@ -39,7 +39,9 @@ import {
   ARENA_HELPER_PACE_MS,
   arenaLevelAllowed,
   arenaSession,
+  checkArenaBalance,
   defaultPaceWait,
+  freeArenaRemaining,
   readBattleVersion,
   RESOURCE_CONSUME_PACE_MS,
   type PaceWait,
@@ -204,14 +206,19 @@ export async function runScheduledResource(
     const data = await send("role_getroleinfo");
     return {
       balance: readBatchBalances(data, [key])[0]!.value,
-      free: normal ? freeFishingRemaining(data) : null,
+      free: normal
+        ? freeFishingRemaining(data)
+        : arena
+          ? freeArenaRemaining(data)
+          : null,
       arenaLevelOk: arenaLevelAllowed(data),
     };
   }
   check();
   let before = await read();
   if (arena && !before.arenaLevelOk) throw conflict();
-  let progress = before.free ? await readFishingProgress(send) : undefined;
+  let progress =
+    normal && before.free ? await readFishingProgress(send) : undefined;
   const prepare = arenaSession(send, check);
   for (let left = input.count; left > 0; ) {
     const wasFree = (before.free ?? 0) > 0;
@@ -236,7 +243,13 @@ export async function runScheduledResource(
           { rods: after.balance, free: after.free },
           n,
         )
-      : before.balance - after.balance !== n;
+      : arena
+        ? checkArenaBalance(
+            { tickets: before.balance, free: before.free },
+            { tickets: after.balance, free: after.free },
+            n,
+          )
+        : before.balance - after.balance !== n;
     if (invalid) throw new Error("Resource change not confirmed");
     if (progress !== undefined) {
       const observed = await readFishingProgress(send);

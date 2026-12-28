@@ -47,12 +47,13 @@ import {
   sameImportedRole,
   saveScannedBin,
 } from "../wechat/roleFiles.js";
+import { previewContext, type BinPreview } from "../wechat/binPreview.js";
 import {
-  previewBins,
-  previewItem,
-  previewContext,
-  type BinPreview,
-} from "../wechat/binPreview.js";
+  previewStandaloneBatchBins,
+  previewStandaloneSingleBin,
+  type BinImportSession,
+  type DirectAccount,
+} from "../wechat/binDirect.js";
 import { secureTransport, type WechatTransport } from "../wechat/transport.js";
 import {
   checkHost,
@@ -138,6 +139,7 @@ export function importRoutes(
     );
   }
   const scans = new Map<string, Scan>();
+  const binPreviews = new Map<string, BinImportSession>();
   const base = "/api/v1/wechat-proxy",
     byId = base + "/:scanId",
     params = c.ScanParamsSchema;
@@ -183,11 +185,14 @@ export function importRoutes(
     );
   }
   const cleanup = setInterval(() => {
-    for (const [id, s] of scans) if (s.expiresAt <= iso()) scans.delete(id);
+    const now = iso();
+    for (const [id, s] of scans) if (s.expiresAt <= now) scans.delete(id);
+    for (const [sid, p] of binPreviews) if (p.expiresAt <= now) binPreviews.delete(sid);
   }, 30000).unref();
   app.addHook("onClose", async () => {
     clearInterval(cleanup);
     scans.clear();
+    binPreviews.clear();
   });
   app.post(
     base + "/qrconnect",
@@ -281,13 +286,14 @@ export function importRoutes(
                 : "微信授权换取游戏账号失败，请重新扫码。",
             ),
           );
-          const roles = await listGameRoles(wechatTransport, combUser).catch(
-            (error: unknown) =>
-              fail(
-                error instanceof GameResponseError
-                  ? "读取角色列表失败。" + error.message
-                  : "微信授权已完成，读取游戏角色列表失败，请稍后重新扫码。",
-              ),
+          const roles = await listGameRoles(wechatTransport, combUser, (diag) =>
+            app.log.warn({ event: "wechat.direct.serverlist_failed", ...diag }),
+          ).catch((error: unknown) =>
+            fail(
+              error instanceof GameResponseError
+                ? "读取角色列表失败。" + error.message
+                : "微信授权已完成，读取游戏角色列表失败，请稍后重新扫码。",
+            ),
           );
           const current = scan(req, id);
           current.direct = {
@@ -400,6 +406,7 @@ export function importRoutes(
     bind?: { grant: string; origin: string };
     bin?: Buffer;
     renew?: Pick<Role, "id" | "encrypted">;
+    direct?: DirectAccount;
   };
   function checkRoleAvailable(owner: string, gameRoleId: string) {
     const existing = db
@@ -463,16 +470,19 @@ export function importRoutes(
     }
     return matches;
   }
-  function save(owner: string, entries: Entry[], direct?: Scan["direct"]) {
+  function save(owner: string, entries: Entry[], defaultDirect?: Scan["direct"]) {
     const saved = db.transaction(
       () => {
         const key = env.TOKEN_ENCRYPTION_KEY;
-        const files = direct
-          ? matchingRoleFiles(db, key, owner, direct)
-          : undefined;
-        const account = direct
-          ? accountDigest(key, owner, direct.combUser.uid)
-          : null;
+        const filesByAccount = new Map<DirectAccount, ReturnType<typeof matchingRoleFiles>>();
+        const matchFiles = (src: DirectAccount) => {
+          let cached = filesByAccount.get(src);
+          if (!cached) {
+            cached = matchingRoleFiles(db, key, owner, src);
+            filesByAccount.set(src, cached);
+          }
+          return cached;
+        };
         const active = and(
           eq(roleTable.userId, owner),
           isNull(roleTable.deletedAt),
@@ -493,7 +503,11 @@ export function importRoutes(
         const issued = entries[0]?.bind;
         const linked = issued ? providerRoles(owner, issued.grant) : undefined;
         return entries.map(
-          ({ id, input, bind, avatarUrl, bin, power, upload, renew }) => {
+          ({ id, input, bind, avatarUrl, bin, power, upload, renew, direct: entryDirect }) => {
+            const direct = entryDirect ?? defaultDirect;
+            const account = direct
+              ? accountDigest(key, owner, direct.combUser.uid)
+              : null;
             const selected = direct?.roles.get(id);
             const providerRole = linked?.get(id);
             const previous = selected
@@ -564,16 +578,18 @@ export function importRoutes(
               if (!hasMatchingLinkedBin(key, refreshedTarget)) {
                 if (upload) {
                   const fileId = randomUUID();
+                  const meta = binMetadata(key, owner, upload.bytes);
                   db.insert(bins)
                     .values({
                       id: fileId, userId: owner, roleId: refreshedTarget.id, filename: upload.filename,
                       sizeBytes: upload.bytes.length, sha256: createHash("sha256").update(upload.bytes).digest("hex"),
                       uploadedAt: iso(), encrypted: sealBytes(key, "bin:" + owner + ":" + fileId, upload.bytes),
-                      ...binMetadata(key, owner, upload.bytes),
+                      ...(!meta.fileAccount && !meta.declaredRoleId ? { scanGameRoleId: selected.id } : {}),
+                      ...meta,
                     })
                     .run();
                   if (h5Identity(db, key, refreshedTarget, { binId: fileId }).state !== "matched") throw conflict();
-                } else if (linkRoleFile(db, refreshedTarget, files?.get(id))) linkedExisting = true;
+                } else if (linkRoleFile(db, refreshedTarget, matchFiles(direct).get(id))) linkedExisting = true;
                 else saveScannedBin(db, key, refreshedTarget, selected.id, bin);
               }
               if (renew || linkedExisting) refreshScannedBin(db, key, refreshedTarget, selected, bin);
@@ -609,6 +625,64 @@ export function importRoutes(
       outcomes: saved.map(({ outcome }) => outcome),
     };
   }
+  async function exchangeRoleEntry(
+    owner: string,
+    account: DirectAccount,
+    role: DirectRole,
+    template: string,
+    buffers: Buffer[],
+    recheck: () => void,
+    renewScanned: boolean,
+  ): Promise<Entry> {
+    recheck();
+    const saved = renewScanned
+      ? checkRoleAvailable(owner, role.id).find((r) => r.serverId === role.serverId)?.role
+      : undefined;
+    let avatarUrl: string | null = null;
+    const bin = accountBin(account.combUser, role.serverId);
+    buffers.push(bin);
+    const rawToken = await roleLoginToken(
+      wechatTransport,
+      bin,
+      role.serverId,
+      role.id,
+      async (login, returnedId) => {
+        if (returnedId && account.roles.has(returnedId)) return returnedId;
+        recheck();
+        checkRoleAvailable(owner, role.id);
+        let verifyReason: string | undefined;
+        const profile = await currentGameProfile(adapter, login, role.serverId, (diag) => {
+          verifyReason = diag.label;
+          app.log.warn({ event: "wechat.direct.verify_failed", ...diag });
+        });
+        avatarUrl = profile?.avatarUrl ?? null;
+        return { roleId: profile?.gameRoleId, reason: verifyReason };
+      },
+      {
+        allowMergedServer: true,
+        onDiagnostic: (diag) => app.log.warn({ event: "wechat.direct.authuser_failed", ...diag }),
+      },
+    );
+    const label = template.replace(/\{(server|name)\}/g, (_, key: string) =>
+      key === "server" ? role.server : role.name,
+    );
+    const sameName = [...account.roles.values()].some(
+      (other) => other.server === role.server && other.name === role.name && other.id !== role.id,
+    );
+    return {
+      id: role.id,
+      renew: saved && { id: saved.id, encrypted: saved.encrypted },
+      avatarUrl,
+      power: role.power,
+      bin,
+      direct: account,
+      input: external.parse({
+        name: fitName(label, sameName ? " · " + role.id : ""),
+        server: role.server,
+        rawToken,
+      }),
+    };
+  }
   async function directEntries(
     req: FastifyRequest,
     id: string,
@@ -625,69 +699,16 @@ export function importRoutes(
       if (!role) throw conflict();
       return role;
     });
+    const owner = identity(req).user.id;
     row.releaseScan = tasks.reserveDirectScan(
-      identity(req).user.id,
-      selected.map(({ id: gameRoleId, serverId }) => ({
-        gameRoleId,
-        serverId,
-      })),
+      owner,
+      selected.map(({ id: gameRoleId, serverId }) => ({ gameRoleId, serverId })),
     );
     const entries: Entry[] = [];
     for (const role of selected) {
-      scan(req, id);
-      const saved = renewScanned
-        ? checkRoleAvailable(identity(req).user.id, role.id).find(
-            (row) => row.serverId === role.serverId,
-          )?.role
-        : undefined;
-      let avatarUrl: string | null = null;
-      const bin = accountBin(account.combUser, role.serverId);
-      buffers.push(bin);
-      const rawToken = await roleLoginToken(
-        wechatTransport,
-        bin,
-        role.serverId,
-        role.id,
-        async (login, returnedId) => {
-          if (returnedId && account.roles.has(returnedId)) return returnedId;
-          scan(req, id);
-          checkRoleAvailable(identity(req).user.id, role.id);
-          let verifyReason: string | undefined;
-          const profile = await currentGameProfile(
-            adapter,
-            login,
-            role.serverId,
-            (diag) => {
-              verifyReason = diag.label;
-              app.log.warn({ event: "wechat.direct.verify_failed", ...diag });
-            },
-          );
-          avatarUrl = profile?.avatarUrl ?? null;
-          return { roleId: profile?.gameRoleId, reason: verifyReason };
-        },
+      entries.push(
+        await exchangeRoleEntry(owner, account, role, template, buffers, () => scan(req, id), renewScanned),
       );
-      const label = template.replace(/\{(server|name)\}/g, (_, key: string) =>
-        key === "server" ? role.server : role.name,
-      );
-      const sameName = [...account.roles.values()].some(
-        (other) =>
-          other.server === role.server &&
-          other.name === role.name &&
-          other.id !== role.id,
-      );
-      const suffix = sameName ? " · " + role.id : "";
-      entries.push({
-        id: role.id,
-        renew: saved && { id: saved.id, encrypted: saved.encrypted },
-        avatarUrl,
-        power: role.power,
-        bin,
-        input: external.parse({
-          name: fitName(label, suffix),
-          server: role.server,
-          rawToken,
-        }),
-      });
     }
     scan(req, id);
     return entries;
@@ -710,16 +731,17 @@ export function importRoutes(
         "当前扫码方式不支持 BIN 解析导入",
       );
   }
-  function storePreview(row: Scan, preview?: BinPreview) {
+  function storeBinPreview(session: string, next?: BinImportSession) {
+    if (!binPreviews.has(session) && binPreviews.size >= 1000) throw conflict();
     let total = 0;
-    for (const existing of scans.values()) {
-      const data = existing === row ? preview : existing.preview;
-      if (data)
-        for (const file of data.files.values()) total += file.encrypted.length;
+    for (const [sid, existing] of binPreviews) {
+      const data = sid === session ? next : existing;
+      if (data) for (const file of data.files.values()) total += file.encrypted.length;
     }
     if (total > 32 * 1024 * 1024)
       throw new ApiError(429, "RATE_LIMITED", "预览繁忙，请稍后重试");
-    row.preview = preview;
+    if (next) binPreviews.set(session, next);
+    else binPreviews.delete(session);
   }
   const importBin = "/api/v1/roles/import-bin";
   app.register(async (child) => {
@@ -738,96 +760,51 @@ export function importRoutes(
         requireDirectBin();
         const { bytes, filename, roleId } = await upload(req);
         try {
-          const key = env.TOKEN_ENCRYPTION_KEY,
-            owner = auth.current(req).user.id;
-          const meta = binMetadata(key, owner, bytes);
-          if (roleId || !meta.fileServerId || !meta.fileAccount)
-            throw new ApiError(
-              400,
-              "VALIDATION_ERROR",
-              "无法识别 BIN 的账号和区服",
-            );
-          const row = freshDirect(req)?.[1];
-          if (
-            !row?.direct ||
-            row.busy ||
-            meta.fileAccount !==
-              accountDigest(key, owner, row.direct.combUser.uid)
-          )
-            throw new ApiError(
-              409,
-              "CONFLICT",
-              "请先用同一账号扫码确认，再预览 BIN",
-            );
-          const matches = [...row.direct.roles.values()].filter(
-            (r) =>
-              r.serverId === meta.fileServerId &&
-              (!meta.declaredRoleId || meta.declaredRoleId === r.id),
-          );
-          const role = matches[0];
-          if (!role || matches.length !== 1) throw conflict();
-          const uploadToken = randomUUID();
-          storePreview(row, {
-            uploadToken,
-            files: new Map([
-              [
-                role.id,
-                {
-                  filename,
-                  encrypted: sealBytes(
-                    key,
-                    previewContext(owner, uploadToken, role.id),
-                    bytes,
-                  ),
-                },
-              ],
-            ]),
+          if (roleId) throw new ApiError(400, "VALIDATION_ERROR", "无法识别 BIN 的账号和区服");
+          const current = auth.current(req);
+          const { preview, result } = await previewStandaloneSingleBin({
+            key: env.TOKEN_ENCRYPTION_KEY,
+            owner: current.user.id,
+            session: current.session.id,
+            filename,
+            bytes,
+            expiresAt: iso(Date.now() + 180000),
+            transport: wechatTransport,
+            onDiagnostic: (diag) => app.log.warn({ event: "wechat.direct.serverlist_failed", ...diag }),
           });
-          return success(req, {
-            uploadToken,
-            expiresAt: row.expiresAt,
-            items: [previewItem(role)],
-          });
+          storeBinPreview(current.session.id, preview);
+          return success(req, result);
         } finally {
           bytes.fill(0);
         }
       },
     );
-    child
-      .withTypeProvider<ZodTypeProvider>()
-      .post(
-        importBin + "/batch/preview",
-        {
-          config,
-          schema: {
-            headers,
-            consumes: ["multipart/form-data"],
-            response: response(c.BinBatchPreviewSchema),
-          },
+    child.withTypeProvider<ZodTypeProvider>().post(
+      importBin + "/batch/preview",
+      {
+        config,
+        schema: {
+          headers,
+          consumes: ["multipart/form-data"],
+          response: response(c.BinBatchPreviewSchema),
         },
-        async (req) => {
-          requireDirectBin();
-          const pair = freshDirect(req);
-          if (!pair) throw conflict();
-          const [id, row] = pair;
-          if (row.busy || !row.direct) throw conflict();
-          row.busy = true;
-          try {
-            const { preview, result } = await previewBins(
-              req,
-              env.TOKEN_ENCRYPTION_KEY,
-              auth.current(req).user.id,
-              row.direct,
-              row.expiresAt,
-            );
-            scan(req, id);
-            storePreview(row, preview);
-            return success(req, result);
-          } finally {
-            row.busy = false;
-          }
-        },
-      );
+      },
+      async (req) => {
+        requireDirectBin();
+        const current = auth.current(req);
+        const { preview, result } = await previewStandaloneBatchBins({
+          req,
+          key: env.TOKEN_ENCRYPTION_KEY,
+          owner: current.user.id,
+          session: current.session.id,
+          expiresAt: iso(Date.now() + 180000),
+          transport: wechatTransport,
+          onDiagnostic: (diag) => app.log.warn({ event: "wechat.direct.serverlist_failed", ...diag }),
+        });
+        storeBinPreview(current.session.id, preview);
+        return success(req, result);
+      },
+    );
   });
   app.post(
     importBin,
@@ -841,47 +818,69 @@ export function importRoutes(
     },
     async (req) => {
       requireDirectBin();
-      const pair = freshDirect(req);
-      if (!pair) throw conflict();
-      const [id, row] = pair,
-        preview = row.preview;
+      const current = auth.current(req);
+      const preview = binPreviews.get(current.session.id);
       if (
-        row.busy ||
         !preview ||
+        preview.expiresAt <= iso() ||
+        preview.busy ||
+        preview.owner !== current.user.id ||
         preview.uploadToken !== req.body.uploadToken ||
-        !req.body.ids.every((roleId) => preview.files.has(roleId))
+        !req.body.ids.every((roleId) =>
+          preview.allowAccountRoles ? preview.roleAccount.has(roleId) : preview.files.has(roleId),
+        )
       )
         throw conflict();
-      const owner = identity(req).user.id,
-        buffers: Buffer[] = [];
-      row.busy = true;
+      const targets = req.body.ids.map((roleId) => {
+        const accountKey = preview.roleAccount.get(roleId);
+        const account = accountKey ? preview.accounts.get(accountKey) : undefined;
+        const role = account?.roles.get(roleId);
+        if (!account || !role) throw conflict();
+        return { account, role };
+      });
+      const recheck = () => {
+        const latest = binPreviews.get(current.session.id);
+        if (latest !== preview || latest.expiresAt <= iso()) throw conflict();
+      };
+      const buffers: Buffer[] = [];
+      preview.busy = true;
       try {
-        const entries = await directEntries(
-          req,
-          id,
-          req.body.ids,
-          req.body.template,
-          buffers,
+        preview.releaseScan = tasks.reserveDirectScan(
+          current.user.id,
+          targets.map(({ role }) => ({ gameRoleId: role.id, serverId: role.serverId })),
         );
-        for (const entry of entries) {
-          const file = preview.files.get(entry.id);
-          if (!file) throw conflict();
-          const bytes = unsealBytes(
-            env.TOKEN_ENCRYPTION_KEY,
-            previewContext(owner, preview.uploadToken, entry.id),
-            file.encrypted,
+        const entries: Entry[] = [];
+        for (const { account, role } of targets) {
+          const entry = await exchangeRoleEntry(
+            current.user.id,
+            account,
+            role,
+            req.body.template,
+            buffers,
+            recheck,
+            true,
           );
-          buffers.push(bytes);
-          entry.upload = { bytes, filename: file.filename };
+          const file = preview.files.get(role.id);
+          if (file) {
+            const bytes = unsealBytes(
+              env.TOKEN_ENCRYPTION_KEY,
+              previewContext(current.user.id, preview.uploadToken, file.contextKey),
+              file.encrypted,
+            );
+            buffers.push(bytes);
+            entry.upload = { bytes, filename: file.filename };
+          }
+          entries.push(entry);
         }
-        const result = save(owner, entries, row.direct);
-        scans.delete(id);
+        recheck();
+        const result = save(current.user.id, entries);
+        binPreviews.delete(current.session.id);
         return success(req, result);
       } finally {
         buffers.forEach((b) => b.fill(0));
-        row.releaseScan?.();
-        row.releaseScan = undefined;
-        row.busy = false;
+        preview.releaseScan?.();
+        preview.releaseScan = undefined;
+        preview.busy = false;
       }
     },
   );
@@ -986,9 +985,9 @@ export function importRoutes(
           eq(scannedRoles.accountDigest, scanRow.accountDigest),
         ),
       )
-      .limit(101)
+      .limit(c.MAX_AUTHORIZED_ROLES + 1)
       .all();
-    if (rows.length > 100) throw conflict();
+    if (rows.length > c.MAX_AUTHORIZED_ROLES) throw conflict();
     const pair = freshDirect(req);
     const live = pair?.[1].direct;
     const approved =

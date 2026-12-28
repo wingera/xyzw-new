@@ -326,4 +326,15 @@ test("an unbound roleId on the envelope cannot override the direction or introdu
       list: [{ id: 2, teamInfo: { roleId: 3, team: [103] } }],
     }),
   );
+  assert.deepEqual(parseArenaCandidates({ list: null }), []);
+  assert.deepEqual(parseArenaCandidates({ targets: null }), []);
+  assert.deepEqual(parseArenaCandidates({ target: null }), []);
+  assert.deepEqual(parseArenaCandidates({ body: null }), []);
+  assert.deepEqual(parseArenaCandidates({}), []);
+  assert.deepEqual(parseArenaCandidates(null), []);
+  assert.equal(
+    parseArenaCandidates({ targets: null, list: [{ roleId: 5 }] })[0]?.roleId,
+    "5",
+  );
+  assert.throws(() => parseArenaCandidates({ success: false, list: null }));
 });

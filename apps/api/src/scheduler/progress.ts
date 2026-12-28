@@ -1,8 +1,22 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import type { Send } from "../modules/game/actions.js";
-import { gameDate } from "../modules/game/actions.js";
+import {
+  gameDate,
+  runScheduledResource,
+  type Send,
+} from "../modules/game/actions.js";
+import { formation } from "../modules/game/formation.js";
+import { defaultPaceWait, type PaceWait } from "../modules/game/battles.js";
+import {
+  dataVersion,
+  type Definitions,
+} from "./automation/definitions.js";
+import { state } from "./dailyState.js";
+import { GameFailure } from "./gameFailure.js";
 import type { Settings } from "./shops.js";
+
+export const GOLD_TOUCH_PACE_MS = 1200;
+export const GOLD_TOUCH_RETRY_DELAYS_MS = [2500, 4000, 5500] as const;
 
 const uint = z.int().nonnegative();
 const map = z.record(z.string(), uint);
@@ -141,6 +155,7 @@ export async function runProgress(
   key: "daily.claimHangup5" | "daily.goldTouch",
   stamp: number,
   reserve: () => boolean,
+  wait: PaceWait = defaultPaceWait,
 ) {
   const hang = key === "daily.claimHangup5",
     condition = hang ? 5 : 6,
@@ -159,21 +174,243 @@ export async function runProgress(
   while (result.count < goal) {
     if (hang) {
       if (!result.last || result.last * 1000 > Date.now()) return;
-      const wait = result.last * 1000 + 5000 - Date.now();
-      if (wait > 0) await delay(wait);
+      const pause = result.last * 1000 + 5000 - Date.now();
+      if (pause > 0) await delay(pause);
+    } else if (started) {
+      await wait(GOLD_TOUCH_PACE_MS);
     }
     if (!settings()[key] || gameDate() !== day || (!started && !reserve()))
       return;
     started = true;
-    if (hang) await send("system_claimhangupreward");
-    else await send("system_buygold", { buyNum: 1 });
-    const next = await read();
+    let next: Awaited<ReturnType<typeof read>> | undefined;
+    if (hang) {
+      await send("system_claimhangupreward");
+      next = await read();
+    } else {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await send("system_buygold", { buyNum: 1 });
+          next = await read();
+          break;
+        } catch (error) {
+          const tooFast =
+            error instanceof GameFailure &&
+            error.rejected &&
+            error.message.includes("操作太快");
+          if (!tooFast) throw error;
+          const observed = await read();
+          if (observed.count > result.count) {
+            next = observed;
+            break;
+          }
+          const backoff = GOLD_TOUCH_RETRY_DELAYS_MS[attempt];
+          if (backoff === undefined) throw error;
+          await wait(backoff);
+          if (!settings()[key] || gameDate() !== day) return;
+        }
+      }
+    }
     if (
+      !next ||
       next.count !== result.count + 1 ||
       (hang && (!next.last || next.last <= result.last!))
     )
       throw new Error("Daily progress not confirmed");
     result = next;
+  }
+}
+
+const gachaRule = z.object({
+  gachaFreeDay: z.array(z.int().min(1).max(7)).min(1).max(7),
+  gachaFreeNum: z.literal(1),
+});
+const WEEKDAY_NAMES = ["", "一", "二", "三", "四", "五", "六", "日"] as const;
+
+function parseGachaConstant(raw: unknown) {
+  const direct = gachaRule.safeParse(raw);
+  if (direct.success) return direct.data;
+  if (Array.isArray(raw) && raw.length === 1)
+    return gachaRule.safeParse(raw[0]).data;
+  const wrapped = z.record(z.string(), z.unknown()).safeParse(raw).data;
+  if (wrapped) {
+    const entries = Object.values(wrapped);
+    if (entries.length === 1) return gachaRule.safeParse(entries[0]).data;
+  }
+  return undefined;
+}
+
+export async function runFreeGacha(
+  send: Send,
+  settings: Settings,
+  stamp: number,
+  weekday: number,
+  reserve: () => boolean,
+  log: (message: string, level?: "warn") => void,
+  definitions: Definitions,
+): Promise<"done" | "skipped"> {
+  const version = dataVersion.safeParse(
+    await send("system_getdatabundlever"),
+  ).data;
+  if (!version) {
+    log("未能获取游戏配置版本，跳过免费扭蛋", "warn");
+    return "skipped";
+  }
+  const rules = await definitions(version.dataBundleVer).catch(() => undefined);
+  if (!rules) {
+    log("未能读取游戏配置表，跳过免费扭蛋", "warn");
+    return "skipped";
+  }
+  const active = parseGachaConstant(rules.GachaConstant);
+  if (!active) {
+    log("无已核实的当日免费扭蛋（配置未开启或规则缺失），已跳过", "warn");
+    return "skipped";
+  }
+  const today = weekday || 7;
+  if (!active.gachaFreeDay.includes(today)) {
+    const openDays = active.gachaFreeDay
+      .map((d) => "周" + WEEKDAY_NAMES[d])
+      .join("、");
+    log(
+      "今日（周" +
+        WEEKDAY_NAMES[today] +
+        "）非免费扭蛋开放日（开放日：" +
+        openDays +
+        "），已跳过",
+    );
+    return "skipped";
+  }
+  const available = (ts: number | undefined) => (ts ?? 0) < stamp;
+  const before = z
+    .object({ role: state })
+    .parse(await send("role_getroleinfo")).role;
+  if (
+    !before.statistics ||
+    before.dailyTask?.dailyTime !== stamp ||
+    !available(before.statistics["gacha:free"]) ||
+    !available(before.statisticsTime?.["gacha:free"]) ||
+    !settings()["event.gachaWorkshop"] ||
+    !reserve()
+  )
+    return "skipped";
+  await send("gacha_drawreward", { num: 1, isGroup: false });
+  const after = z
+    .object({ role: state })
+    .parse(await send("role_getroleinfo")).role;
+  const nowSec = Date.now() / 1000;
+  const maxAllowed = Math.min(stamp + 86400, nowSec + 300);
+  const statAt = after.statistics?.["gacha:free"];
+  const timeAt = after.statisticsTime?.["gacha:free"];
+  const confirmed =
+    (statAt !== undefined && statAt >= stamp && statAt <= maxAllowed) ||
+    (timeAt !== undefined && timeAt >= stamp && timeAt <= maxAllowed);
+  if (after.dailyTask?.dailyTime !== stamp || !confirmed)
+    throw Error("Free gacha not confirmed");
+  return "done";
+}
+
+const FISH_EXCHANGE_THRESHOLD = 20;
+const fishPointValue = z
+  .union([
+    uint,
+    z
+      .bigint()
+      .nonnegative()
+      .max(BigInt(Number.MAX_SAFE_INTEGER))
+      .transform(Number),
+    z
+      .string()
+      .regex(/^\d{1,16}$/)
+      .transform(Number),
+  ])
+  .pipe(uint);
+const fishPointState = z.object({
+  role: z
+    .object({
+      statistics: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
+});
+
+export async function runFishPointExchange(
+  send: Send,
+  settings: Settings,
+  reserve: () => boolean,
+  log: (message: string, level?: "warn") => void,
+): Promise<"done" | "skipped" | "attempted"> {
+  const info = fishPointState.parse(await send("role_getroleinfo"));
+  const rawPoints = info.role?.statistics?.["artifact:point"];
+  const points =
+    rawPoints == null ? 0 : fishPointValue.safeParse(rawPoints).data ?? 0;
+  if (points < FISH_EXCHANGE_THRESHOLD) {
+    log(
+      "钓鱼积分不足（" +
+        points +
+        "/" +
+        FISH_EXCHANGE_THRESHOLD +
+        "），跳过积分兑换",
+    );
+    return "skipped";
+  }
+  if (!settings()["living.fishPointExchange"]) return "skipped";
+  if (!reserve()) return "attempted";
+  try {
+    await send("artifact_exchange");
+    return "done";
+  } catch (error) {
+    if (
+      error instanceof GameFailure &&
+      error.rejected &&
+      error.message.includes("400180")
+    ) {
+      log("钓鱼积分暂不可兑换（400180），已跳过", "warn");
+      return "skipped";
+    }
+    throw error;
+  }
+}
+
+export async function runDailyArena(
+  send: Send,
+  settings: Settings,
+  slot: ReturnType<Settings>["daily.arenaFormation"],
+  day: string,
+  log: (message: string, level?: "warn") => void,
+  wait?: PaceWait,
+): Promise<"done" | "skipped"> {
+  try {
+    const outcome = await formation(send, slot, () =>
+      runScheduledResource(
+        (cmd, payload) => {
+          const latest = settings();
+          if (
+            gameDate() !== day ||
+            !latest["daily.arena"] ||
+            latest["daily.arenaFormation"] !== slot
+          )
+            throw new Error("Arena plan changed");
+          return send(cmd, payload);
+        },
+        { actionId: "arena", count: 1 },
+        wait,
+      ),
+    );
+    if ("arenaStopped" in outcome && outcome.arenaStopped) {
+      log("竞技场暂无可挑战对手，已跳过");
+      return "skipped";
+    }
+    return "done";
+  } catch (error) {
+    if (error instanceof Error) {
+      if (error.message === "Missing arena opponent") {
+        log("竞技场暂无可挑战对手，已跳过");
+        return "skipped";
+      }
+      if (error.message === "Missing arena area evidence") {
+        log("竞技场当前未开放或分区状态未就绪，已跳过", "warn");
+        return "skipped";
+      }
+    }
+    throw error;
   }
 }
 

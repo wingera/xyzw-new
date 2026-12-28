@@ -1222,7 +1222,7 @@ test("Hortor login payload cipher round trips", () => {
   assert.equal(decodeLoginPayload(encoded), text);
 });
 
-test("manual BIN preview is scoped to the matching approved account, links the original and expires after use", async (t) => {
+test("standalone single BIN preview lists account roles without QR scan, preserves original and expires after use", async (t) => {
   const clients = setup(t, fakeTransport()),
     a = await clients(),
     b = await clients();
@@ -1255,18 +1255,16 @@ test("manual BIN preview is scoped to the matching approved account, links the o
     return response.json().data as unknown;
   }
   await preview(Buffer.from("bad"), 400);
-  await preview(bytes, 409);
-  await startScan(a);
-  await preview(accountBin({ ...combUser, uid: 777 }, 1_001_028), 409);
   const result = c.BinImportPreviewSchema.parse(await preview(bytes, 200));
   assert.deepEqual(
     result.items.map((r) => r.id),
-    ["r1"],
+    ["r1", "r2"],
   );
+  assert.equal(result.matchedRoleId, "r1");
   assert.equal(result.items[0]?.serverId, 1_001_028);
   const request = { uploadToken: result.uploadToken, ids: ["r1"] };
   await b.call(path, 409, request);
-  await a.call(path, 409, { ...request, ids: ["r2"] });
+  await a.call(path, 409, { ...request, ids: ["unknown"] });
   const imported = c.BatchImportRolesResponseSchema.parse(
     await a.call(path, 200, request),
   );
@@ -1575,17 +1573,18 @@ async function previewMany(
   return c.BinBatchPreviewSchema.parse(response.json().data);
 }
 
-test("multi-BIN preview deduplicates transport masks, excludes other accounts and never authenticates uploaded bytes", async (t) => {
+test("multi-BIN preview works standalone, deduplicates transport masks and preserves originals", async (t) => {
   const exchanged: number[] = [];
   const data = fakeTransport();
   const create = setup(t, async (req) => {
+    if (req.url.pathname === "/login/serverlist" && req.body instanceof Uint8Array) {
+      const { info } = bon.decode(unpack(req.body, 8192)) as { info: { uid?: number } };
+      if (info.uid === 777) return gameReply({ roles: {} });
+      return data(req);
+    }
     if (req.url.pathname !== "/login/authuser") return data(req);
     assert.ok(req.body instanceof Uint8Array);
-    const { serverId, info } = bon.decode(unpack(req.body, 8192)) as {
-      serverId: number;
-      info: Record<string, unknown>;
-    };
-    assert.equal(info.upload, undefined);
+    const { serverId } = bon.decode(unpack(req.body, 8192)) as { serverId: number };
     exchanged.push(serverId);
     return gameReply({
       roleId: serverId === 2028 ? "r2" : "r1",
@@ -1605,8 +1604,6 @@ test("multi-BIN preview deduplicates transport masks, excludes other accounts an
   });
   await previewMany(guest, [first], 401);
   await previewMany(a, [first], 403, false);
-  await previewMany(a, [first], 409);
-  await startScan(a);
   const ready = await previewMany(a, [
     first,
     accountBin({ ...combUser, upload: 1 }, 1_001_028),
@@ -1619,7 +1616,7 @@ test("multi-BIN preview deduplicates transport masks, excludes other accounts an
     { index: 0, status: "ready", roleId: "r1" },
     { index: 1, status: "duplicate", duplicateOf: 0 },
     { index: 2, status: "ready", roleId: "r2" },
-    { index: 3, status: "account_mismatch" },
+    { index: 3, status: "unmatched" },
     { index: 4, status: "invalid" },
     { index: 5, status: "unmatched" },
   ]);
@@ -1715,7 +1712,7 @@ test("batch preview bounds input, verifies selection again and rolls back every 
 });
 
 test("a partial roster or disagreeing role identifiers cannot create false unique matches", async () => {
-  const hundred = Array.from({ length: 100 }, (_, i) => ({
+  const maxRoles = Array.from({ length: c.MAX_AUTHORIZED_ROLES }, (_, i) => ({
     roleId: i + 1,
     serverId: i + 100,
   }));
@@ -1724,9 +1721,9 @@ test("a partial roster or disagreeing role identifiers cannot create false uniqu
       fakeTransport({ serverList: () => gameReply({ roles: rows }) }),
       combUser,
     );
-  assert.equal((await read(hundred)).length, 100);
-  await assert.rejects(read([...hundred, { roleId: 101, serverId: 100 }]));
-  await assert.rejects(read([...hundred, { roleId: 1, serverId: 200 }]));
+  assert.equal((await read(maxRoles)).length, c.MAX_AUTHORIZED_ROLES);
+  await assert.rejects(read([...maxRoles, { roleId: c.MAX_AUTHORIZED_ROLES + 1, serverId: 100 }]));
+  await assert.rejects(read([...maxRoles, { roleId: 1, serverId: 200 }]));
   await assert.rejects(read([{ roleId: 7, id: 9, serverId: 100 }]));
 });
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DailyTaskStatusCard } from "@/features/role-settings/components/DailyTaskStatusCard";
+import { RoleLogsDailySection } from "@/features/tokens/components/quick-actions/RoleLogsDailySection";
 import { ResourceLogsSection } from "@/features/game/components/ResourceLogsSection";
 import { OperationLogsSection } from "./components/OperationLogsSection";
 import type { DailyStatusViewState } from "./dailyStatus";
@@ -330,4 +331,90 @@ test("C2 OperationLogsSection renders big integer verbatim, unknown type/itemId,
     assert.ok(html.includes("锚点 #7"));
     assert.ok(html.includes("加载更多"));
   }
+});
+
+test("RoleLogsDailySection counts completed items (claimed + claimable + reached), surfaces sync errors, and shares state with DailyTaskStatusCard", () => {
+  const unverifiedReachedState: DailyStatusViewState = {
+    roleId: ROLE_A,
+    selectedDate: "",
+    data: {
+      roleId: ROLE_A,
+      sampledAt: "2026-12-15T17:04:26.891Z",
+      configVersion: null,
+      date: "2026-12-16",
+      items: [
+        {
+          key: "daily.loginOnce",
+          condition: 1,
+          progress: 1,
+          target: 1,
+          rewardId: null,
+          claimState: "reached",
+          status: "done",
+          updatedAt: "2026-12-15T17:04:26.891Z",
+          detail: "1/1",
+        },
+        {
+          key: "daily.arena",
+          condition: 13,
+          progress: 1,
+          target: 1,
+          rewardId: null,
+          claimState: "reached",
+          status: "done",
+          updatedAt: "2026-12-15T17:04:26.891Z",
+          detail: "1/1",
+        },
+        {
+          key: "daily.friendGold",
+          condition: 3,
+          progress: 0,
+          target: 3,
+          rewardId: null,
+          claimState: "incomplete",
+          status: "pending",
+          updatedAt: "2026-12-15T17:04:26.891Z",
+          detail: "0/3",
+        },
+      ],
+    },
+    loading: false,
+    refreshing: false,
+    error: "连接游戏服失败（502）",
+    errorStatus: 502,
+  };
+
+  const collapsedHtml = renderToStaticMarkup(
+    React.createElement(RoleLogsDailySection, {
+      roleId: ROLE_A,
+      todayShanghai: "2026-12-16",
+      dailyStatusState: unverifiedReachedState,
+      dailyController: null,
+      detailOpen: false,
+      onToggleDetail: () => {},
+    })
+  );
+  assert.ok(collapsedHtml.includes(">2<"));
+  assert.ok(collapsedHtml.includes("已完成"));
+  assert.ok(collapsedHtml.includes("67%"));
+  assert.ok(collapsedHtml.includes("已达标 2"));
+  assert.ok(collapsedHtml.includes("已同步 3 项 · 完成 2 项"));
+  assert.ok(collapsedHtml.includes("连接游戏服失败（502）"));
+
+  const expandedHtml = renderToStaticMarkup(
+    React.createElement(RoleLogsDailySection, {
+      roleId: ROLE_A,
+      todayShanghai: "2026-12-16",
+      dailyStatusState: unverifiedReachedState,
+      dailyController: null,
+      detailOpen: true,
+      onToggleDetail: () => {},
+    })
+  );
+  assert.ok(expandedHtml.includes("官方日常进度"));
+  assert.ok(expandedHtml.includes("已达参考目标"));
+  assert.equal(
+    expandedHtml.match(/连接游戏服失败（502）/g)?.length ?? 0,
+    1
+  );
 });
