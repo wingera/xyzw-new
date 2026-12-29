@@ -21,6 +21,15 @@ function setup(t: TestContext) {
   f.handlers.apex_taskclaim = ({ confId }) => {
     info.taskClaimedMap[Number(confId)] = true;
   };
+  f.handlers.apex_getguesslist = () => ({
+    last: true,
+    apexGuessList: [
+      [
+        { teamId: "a", isWin: true },
+        { teamId: "other", isWin: false },
+      ],
+    ],
+  });
   f.handlers.apex_guessclaim = ({ scheduleId }) => {
     assert.equal(scheduleId, 202);
     info.guessClaimMap[202].a = true;
@@ -143,4 +152,115 @@ test("no entry for salt-mountain coins is reported without authorizing an exchan
   assert.match(item.reason, /盐山金币/);
   await f.execute();
   assert.deepEqual(f.actions, []);
+});
+
+test("December claims must not submit an August guess left in the same season", async (t) => {
+  const f = setup(t);
+  f.settings({ "event.apexEnable": true, "event.apexClaimBet": true });
+  Object.assign(f.info, {
+    guessMap: { 46: ["old"] },
+    guessClaimMap: { 46: { old: false } },
+  });
+  f.rules.ApexScheduleConf = {
+    46: {
+      id: 46,
+      season: 1,
+      round: 2,
+      ApexStage: 4,
+      serverDate: "2026/08/10",
+      endTime: 71100,
+    },
+    52: {
+      id: 52,
+      season: 1,
+      round: 2,
+      ApexStage: 10,
+      serverDate: "2026/08/18",
+      endTime: 80100,
+      endDate: "2026/09/06",
+    },
+  };
+  f.handlers.apex_guessclaim = () => {
+    throw new Error("stale claim rejected");
+  };
+  await f.execute();
+  assert.deepEqual(f.actions, []);
+  assert.ok(!f.reads.includes("apex_getguesslist"));
+  assert.ok(f.logs.some((entry) => entry.includes("超过截止日")));
+  assert.equal(
+    (await f.preview("event.apexClaimBet")).items[0]?.status,
+    "unavailable",
+  );
+});
+
+test("a false claim flag never authorizes a losing, unknown or ambiguous team", async (t) => {
+  const f = setup(t);
+  f.settings({ "event.apexEnable": true, "event.apexClaimBet": true });
+  for (const pair of [
+    [
+      { teamId: "a", isWin: false },
+      { teamId: "x", isWin: true },
+    ],
+    [{ teamId: "a" }, { teamId: "x" }],
+    [
+      { teamId: "a", isWin: true },
+      { teamId: "x", isWin: true },
+    ],
+    [
+      { teamId: "x", isWin: true },
+      { teamId: "y", isWin: false },
+    ],
+  ]) {
+    f.handlers.apex_getguesslist = () => ({
+      apexGuessList: [pair],
+      last: true,
+    });
+    await f.execute();
+  }
+  assert.deepEqual(f.actions, []);
+});
+
+test("winner checks are paged, and expired guesses do not hide a later winning pick", async (t) => {
+  const f = setup(t);
+  f.settings({ "event.apexEnable": true, "event.apexClaimBet": true });
+  Object.assign(f.info.guessMap, { 46: ["old"] });
+  Object.assign(f.info.guessClaimMap, { 46: { old: false } });
+  Object.assign(f.rules.ApexScheduleConf as object, {
+    46: {
+      id: 46,
+      season: 1,
+      round: 2,
+      ApexStage: 4,
+      serverDate: "2026/08/10",
+      endTime: 71100,
+    },
+    52: {
+      id: 52,
+      season: 1,
+      round: 2,
+      ApexStage: 10,
+      serverDate: "2026/08/18",
+      endTime: 80100,
+      endDate: "2026/09/06",
+    },
+  });
+  const pages: unknown[] = [];
+  f.handlers.apex_getguesslist = ({ scheduleId, idx }) => {
+    assert.equal(scheduleId, 202);
+    pages.push(idx);
+    return {
+      last: idx === 1,
+      apexGuessList: [
+        [
+          { teamId: idx ? "a" : "x", isWin: true },
+          { teamId: idx ? "y" : "z", isWin: false },
+        ],
+      ],
+    };
+  };
+  await f.execute();
+  assert.deepEqual(pages, [0, 1]);
+  assert.deepEqual(f.actions, [
+    { command: "apex_guessclaim", payload: { scheduleId: 202, teamId: "" } },
+  ]);
 });

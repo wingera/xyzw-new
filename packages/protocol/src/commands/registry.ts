@@ -439,6 +439,7 @@ export const commands = {
     response,
   },
   collection_claimfreereward: query("珍宝阁免费福利"),
+  bottlehelper_getinfo: query("盐罐助手进度"),
   bottlehelper_claim: query("领取盐罐"),
   study_startgame: query("每周答题"),
   study_answer: {

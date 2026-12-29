@@ -47,6 +47,8 @@ const slot = z.object({
   id,
   season: id,
   ApexStage: id,
+  round: id,
+  endDate: z.union([slashDate, z.literal("")]).optional(),
   serverDate: slashDate,
   endTime: uint.max(86400),
 });
@@ -69,6 +71,44 @@ const bets = z.object({
     z.record(z.string().max(128), z.boolean()),
   ),
 });
+const opponent = z.object({ teamId, isWin: z.boolean().optional() });
+const matchPage = z.object({
+  apexGuessList: z.array(z.tuple([opponent, opponent])).max(32),
+  last: z.boolean().optional(),
+});
+
+// A false flag alone does not establish a win. Check the actual results of
+// the selected teams, never using our own guess or a different round as proof.
+async function winningPicks(
+  ctx: Inspect,
+  scheduleId: number,
+  pending: string[],
+) {
+  const seen = new Set<string>();
+  const winners = new Set<string>();
+  let idx = 0;
+  for (let page = 0; page < 8 && idx < 32; page++) {
+    const { apexGuessList, last } = matchPage.parse(
+      await ctx.read("apex_getguesslist", { scheduleId, idx }),
+    );
+    if (!apexGuessList.length) break;
+    idx += apexGuessList.length;
+    check(idx <= 32);
+    for (const [a, b] of apexGuessList) {
+      check(
+        a.teamId !== b.teamId && !seen.has(a.teamId) && !seen.has(b.teamId),
+      );
+      seen.add(a.teamId);
+      seen.add(b.teamId);
+      check(!(a.isWin && b.isWin));
+      if (a.isWin) winners.add(a.teamId);
+      if (b.isWin) winners.add(b.teamId);
+    }
+    if (last !== false || pending.every((key) => seen.has(key))) break;
+  }
+  return pending.filter((key) => winners.has(key));
+}
+
 async function state(ctx: Inspect) {
   const { apexRoleInfo: raw } = z
     .object({ apexRoleInfo: z.unknown() })
@@ -127,29 +167,53 @@ export async function apexPlan(ctx: Inspect, key: Key): Promise<Plan> {
   if (key === "event.apexClaimBet") {
     const { guessMap, guessClaimMap } = bets.parse(raw);
     const list = table(rules.ApexScheduleConf, slot, 1024);
+    let expired = 0;
     for (const row of list) {
       if (
         row.season !== resetTime.season ||
         row.ApexStage < 4 ||
         row.ApexStage > 10 ||
-        row.id > 624 ||
+        row.id > 312 ||
         midnight(row.serverDate) + row.endTime * 1000 > ctx.now
       )
         continue;
       const claimed = guessClaimMap[row.id];
       if (!claimed) continue;
-      const ids = Object.keys(claimed).filter((k) => !k.startsWith("_"));
-      if (!ids.some((k) => claimed[k] === false)) continue;
-      check(
-        ids.length <= 64 &&
-          ids.every(
-            (k) => guessMap[row.id]?.includes(k) && teamId.safeParse(k).success,
-          ),
+      const teams = Object.keys(claimed).filter((k) => !k.startsWith("_"));
+      const pending = teams.filter((k) => claimed[k] === false);
+      if (!pending.length) continue;
+      // Only the final of each round carries its administrative cutoff.
+      // Guess history includes closed rounds of the same season.
+      const finals = list.filter(
+        (s) =>
+          s.season === row.season &&
+          s.round === row.round &&
+          s.ApexStage === 10,
       );
+      const final = finals[0];
+      check(
+        finals.length === 1 &&
+          final?.endDate &&
+          final.endDate >= final.serverDate &&
+          final.serverDate >= row.serverDate,
+      );
+      const validUntil = midnight(final.endDate) + 86400000;
+      if (ctx.now >= validUntil) {
+        expired++;
+        continue;
+      }
+      check(
+        teams.length <= 64 &&
+          pending.length <= 32 &&
+          teams.every((key) => guessMap[row.id]?.includes(key)),
+      );
+      const ids = await winningPicks(ctx, row.id, pending);
+      if (!ids.length) continue;
       return {
-        reason: "已结算场次有明确未领的竞猜奖励",
+        reason: "本期已结算场次有核实猜中的未领奖队伍",
         work: {
           command: "apex_guessclaim",
+          validUntil,
           payload: { scheduleId: row.id, teamId: "" },
           verify: async (after) => {
             const s = await state(after);
@@ -162,7 +226,11 @@ export async function apexPlan(ctx: Inspect, key: Key): Promise<Plan> {
         },
       };
     }
-    return skip("没有可核实的已结算竞猜奖励");
+    return skip(
+      expired
+        ? `已排除 ${expired} 个超过截止日的竞猜场次，当前无可核实的奖励`
+        : "没有可核实的已结算竞猜奖励",
+    );
   }
   check(
     resetTime.month === ctx.day.slice(0, 4) ||

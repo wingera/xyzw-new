@@ -16,6 +16,7 @@ export const taskReads: ReadonlySet<CommandName> = new Set<CommandName>([
   "store_getpurchase",
   "store_goodslist",
   "collection_goodslist",
+  "bottlehelper_getinfo",
   "towers_getinfo",
   "pkroom_getfightroominfo",
   "mergebox_getinfo",

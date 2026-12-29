@@ -36,7 +36,9 @@ const config = z.object({
   BattlePassConf: z.unknown().optional(),
   TenDayConstantConf: z.unknown().optional(),
 });
-export type Rules = z.infer<typeof config>;
+export type Rules = z.infer<typeof config> & {
+  bookStages?: () => Promise<unknown>;
+};
 export type Definitions = (version: string) => Promise<Rules>;
 export function automationDefinitions(
   transport: WechatTransport = secureTransport,
@@ -47,7 +49,18 @@ export function automationDefinitions(
       await readGameTable(version, "config", transport),
     );
     if (parsed.COMMIT_ID !== version) throw Error("Rules version mismatch");
-    return parsed;
+    // Secondary tables are version-bound and loaded only for opted-in roles.
+    let stages: Promise<unknown> | undefined;
+    return {
+      ...parsed,
+      bookStages: () =>
+        (stages ??= readGameTable(version, "config_ap", transport)
+          .then((raw) => raw.BookStageConf)
+          .catch((error: unknown) => {
+            stages = undefined;
+            throw error;
+          })),
+    };
   }
   return async (version) => {
     dataVersion.shape.dataBundleVer.parse(version);

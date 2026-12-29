@@ -96,6 +96,21 @@ export async function readBattleVersion(send: Send) {
   return parseBattleVersion(await send("fight_startlevel"));
 }
 
+// A malformed area reply precedes the first target and battle. Distinguish
+// it from a transport error, an uncertain fight or a failed team restoration.
+export class InvalidArenaArea extends Error {
+  constructor(error: z.ZodError) {
+    const code = error.issues[0]?.code;
+    const reason =
+      code === "too_big"
+        ? "分区记录超限"
+        : code === "invalid_value"
+          ? "分区状态异常"
+          : "分区数据格式异常";
+    super("arena_startarea · " + reason + "，未发起挑战");
+  }
+}
+
 // Keep the version and receipt history local to a single run, after any team
 // switch. Prepare a target before reserving a ticket or logging a write.
 export function arenaSession(
@@ -110,7 +125,13 @@ export function arenaSession(
     if (version === undefined) {
       const value = await readBattleVersion(send);
       guard?.();
-      checkArenaArea(await send("arena_startarea"));
+      const area = await send("arena_startarea");
+      try {
+        checkArenaArea(area);
+      } catch (error) {
+        if (error instanceof z.ZodError) throw new InvalidArenaArea(error);
+        throw error;
+      }
       version = value;
     }
     const targetId = await chooseArenaTarget(

@@ -83,6 +83,7 @@ export function sampleRules(): Rules {
       {
         id: 202,
         season: 1,
+        round: 8,
         ApexStage: 4,
         serverDate: "2026/12/14",
         endTime: 71100,
@@ -90,9 +91,19 @@ export function sampleRules(): Rules {
       {
         id: 206,
         season: 1,
+        round: 8,
         ApexStage: 8,
         serverDate: "2026/12/21",
         endTime: 71100,
+      },
+      {
+        id: 208,
+        season: 1,
+        round: 8,
+        ApexStage: 10,
+        serverDate: "2026/12/22",
+        endDate: "2027/01/10",
+        endTime: 81900,
       },
     ]),
     ApexShopConf: mapById(
@@ -264,6 +275,7 @@ export function automationFixture(
     if (
       command === "presetteam_getinfo" ||
       command === "club_gettargetteam" ||
+      command === "apex_getguesslist" ||
       automationReadNames.some((name) => name === command)
     )
       reads.push(command);

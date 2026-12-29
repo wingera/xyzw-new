@@ -19,6 +19,7 @@ test("workbench samples, guarded lineups, actions and account isolation", async 
     arena = 239,
     boxes = 30,
     boxOpened = 0,
+    bookLastReward = 0,
     tickets = 42,
     opens = 0;
   const commands: string[] = [];
@@ -45,10 +46,14 @@ test("workbench samples, guarded lineups, actions and account isolation", async 
       }
       if (command === "hero_recruit" && payload?.recruitType === 1)
         tickets -= Number(payload.recruitNumber);
+      if (command === "book_claimpointreward") bookLastReward++;
+      if (command === "system_getdatabundlever")
+        data = { dataBundleVer: "fixture" };
       if (command === "role_getroleinfo")
         data = {
           role: {
             diamond,
+            book: { bookPoint: 20, bookLastReward },
             gold: 21,
             items: {
               2005: boxes,
@@ -106,7 +111,19 @@ test("workbench samples, guarded lineups, actions and account isolation", async 
       return { ok: true, command, data };
     },
   };
-  const client = fixture(t, undefined, { adapter }),
+  const client = fixture(t, undefined, {
+    adapter,
+    dailyConfigTransport: async () => ({
+      status: 200,
+      headers: {},
+      body: Buffer.from(
+        JSON.stringify({
+          COMMIT_ID: "fixture",
+          BookStageConf: { 1: { id: 1, start: 0, stage: 20 } },
+        }),
+      ),
+    }),
+  }),
     a = await client(),
     b = await client();
   await a.call("register", 200, account());

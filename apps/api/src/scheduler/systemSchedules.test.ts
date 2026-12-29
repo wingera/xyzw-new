@@ -48,6 +48,7 @@ async function setup(
     signInReward: {} as Record<string, unknown>,
   };
   const failure = new Map<string, string>();
+  const failReadAfter = new Map<string, string>();
   let connections = 0;
   const a = await fixture(t, undefined, {
     db,
@@ -59,6 +60,13 @@ async function setup(
       },
       async sendCommand(_id, { command, payload }) {
         calls.push(command);
+        if (command === "role_getroleinfo") {
+          for (const [write, errorMessage] of failReadAfter) {
+            if (!calls.includes(write)) continue;
+            failReadAfter.delete(write);
+            return { command, ok: false, errorMessage };
+          }
+        }
         if (failure.has(command))
           return { command, ok: false, errorMessage: failure.get(command) };
         let data: unknown = {};
@@ -107,6 +115,7 @@ async function setup(
     calls,
     player,
     failure,
+    failReadAfter,
     trigger,
     connections: () => connections,
     history: () => db.select().from(runs).all(),
@@ -827,4 +836,24 @@ test("scheduled daily wrap-up claims completed points and chests, records receip
       "claimed",
     );
   }
+});
+
+test("a rate-limited role query backs off once without replaying a write", async (t) => {
+  const f = await setup(
+    t,
+    "08:00",
+    { "daily.openBoxes3": true, "daily.openBoxType": "wood" },
+    [["daily.openBoxes3", morning]],
+  );
+  f.player.items[2001] = 20;
+  f.failReadAfter.set(
+    "item_openbox",
+    "游戏服务拒绝请求（操作太快，请稍后再试）",
+  );
+  await f.trigger(morning);
+  assert.equal(f.failReadAfter.size, 0);
+  assert.ok(f.messages().some((text) => text.includes("仅重试本次查询")));
+  assert.equal(f.history()[0]?.status, "succeeded", f.messages().join(" | "));
+  assert.equal(f.calls.filter((cmd) => cmd === "item_openbox").length, 1);
+  assert.equal(f.player.items[2001], 10);
 });

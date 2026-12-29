@@ -1,5 +1,6 @@
 import { commandFailure, GameFailure } from "./gameFailure.js";
-import { taskFailure, taskReads } from "./schedules/report.js";
+import { taskFailure } from "./schedules/report.js";
+import { taskCommands } from "./schedules/commands.js";
 import { runExtras } from "./automation/extras.js";
 import { reserveOnce } from "./automation/reservation.js";
 import { torchSession } from "./automation/torch.js";
@@ -71,7 +72,7 @@ type Job = {
   run: Run;
   done?: Promise<void>;
   position: number;
-  abort?: AbortController;
+  abort: AbortController;
   pushing?: boolean;
 };
 export { validateCron };
@@ -252,8 +253,8 @@ export function createScheduler(
           blocked = !result.ok || result.command !== command;
         }
       }
-      if (!result.ok || result.command !== command)
-        throw commandFailure(result.errorMessage);
+      if (result.command !== command) throw commandFailure();
+      if (!result.ok) throw commandFailure(result.errorMessage);
       if (command === "role_getroleinfo")
         saveRoleProfile(db, current, result.data, { skipDailySnapshot });
       return result.data;
@@ -261,7 +262,7 @@ export function createScheduler(
     return { send, current: () => current };
   }
   function append(
-    job: Job,
+    job: Pick<Job, "run" | "position">,
     message: string,
     level: "info" | "warn" | "error" = "info",
     category?: PushLogCategory,
@@ -298,7 +299,7 @@ export function createScheduler(
       append(job, message, level, category)();
   }
   function transition(
-    job: Job,
+    job: Pick<Job, "run" | "position">,
     status: TaskRunStatus,
     message: string,
     category: PushLogCategory = "progress",
@@ -344,8 +345,12 @@ export function createScheduler(
     const active = () => jobs.get(id) === job;
     if (!active()) return;
     transition(job, "running", "任务执行中");
-    let stage = "建立游戏连接";
-    let readsOnly = true;
+    const commands = taskCommands(
+      (message, level) =>
+        log(job, message, level, job.pushing ? "detail" : undefined),
+      job.abort.signal,
+      wait,
+    );
     let failure: string | undefined, partialFailure: string | undefined;
     let failureCategory: PushLogCategory = "connection";
     try {
@@ -389,19 +394,7 @@ export function createScheduler(
           stop(id);
           return;
         }
-        const send = batch.wrap(async (command, payload) => {
-          stage = module + " / " + command;
-          if (!taskReads.has(command)) readsOnly = false;
-          const data = await session.send(command, payload);
-          log(
-            job,
-            "已收到回包 " + command,
-            "info",
-            job.pushing ? "detail" : undefined,
-          );
-          return data;
-        }, module);
-        stage = module;
+        const send = batch.wrap(commands.forModule(module, session.send), module);
         const settings = () =>
           scheduledSettings(readSettings(db, current).values, scope);
         const v = settings();
@@ -502,7 +495,7 @@ export function createScheduler(
             failure = await push(
               send,
               (message, category) => log(job, message, "info", category),
-              job.abort!.signal,
+              job.abort.signal,
               (level) => {
                 if (!active()) throw conflict();
                 job.run.pushLevel = level;
@@ -530,7 +523,7 @@ export function createScheduler(
       failure =
         error instanceof PushStopped
           ? error.message
-          : taskFailure(error, stage);
+          : taskFailure(error, commands.failedAt(error));
     } finally {
       failure ??= partialFailure;
       if (active()) {
@@ -546,7 +539,7 @@ export function createScheduler(
             job,
             failure ? "failed" : "succeeded",
             failure ??
-              (job.run.trigger === "schedule" && readsOnly
+              (job.run.trigger === "schedule" && commands.readsOnly
                 ? "已完成检查，未下发操作"
                 : "任务已完成"),
             failure ? failureCategory : "progress",
@@ -626,7 +619,7 @@ export function createScheduler(
     }
     const job = jobs.get(id);
     if (!job) return false;
-    job.abort?.abort();
+    job.abort.abort();
     transition(
       job,
       "cancelled",

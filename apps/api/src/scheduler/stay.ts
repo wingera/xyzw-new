@@ -38,9 +38,8 @@ export async function runStay(
       throw new Error("Stay date changed");
     return role;
   };
-  const role = await read();
-  if (!settings()[key]) return;
   if (key === "other.heroStarUp") {
+    if (!settings()[key]) return;
     const heroes = z.object({
       role: z.object({
         heroes: z.record(z.string(), z.object({ star: uint })),
@@ -75,6 +74,8 @@ export async function runStay(
     }
     return;
   }
+  const role = await read();
+  if (!settings()[key]) return;
   if (key === "other.sevenDaySign") {
     const history = role.sevenReward;
     if (!history) return;

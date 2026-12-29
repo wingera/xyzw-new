@@ -1,11 +1,12 @@
 import { automationDefinitions, type Definitions } from "./automation/definitions.js";
 import { z } from "zod";
+import { claimCodex, collectJar, JarDenied } from "./automation/freeClaims.js";
 import { signIn, state } from "./dailyState.js";
 import { attempted, reserveOnce } from "./automation/reservation.js";
 import { AutomationKeySchema, type RoleSettingValues } from "@xyzw/contracts";
 import { formation } from "../modules/game/formation.js";
 import { fillMonthly, monthlyPeriod } from "../modules/game/monthly.js";
-import { freeArenaRemaining, type PaceWait } from "../modules/game/battles.js";
+import { freeArenaRemaining, InvalidArenaArea, type PaceWait } from "../modules/game/battles.js";
 import { ChestDenied, openDailyChests } from "./dailyChests.js";
 import type { Db } from "../db/client.js";
 import { gameDate, runScheduledResource, type Send } from "../modules/game/actions.js";
@@ -153,6 +154,8 @@ export async function daily(
         log(key + " 已跳过 · " + error.message, "warn");
         return;
       }
+      const isolated = error instanceof ChestDenied || error instanceof JarDenied ||
+        (key === "daily.arena" && error instanceof InvalidArenaArea);
       if (current)
         recordDailyOutcome(
           db,
@@ -160,11 +163,11 @@ export async function daily(
           day.replaceAll("/", "-"),
           key,
           "failed",
-          error instanceof ChestDenied
+          isolated
             ? error.message
             : "本次执行失败，请刷新官方进度",
         );
-      if (error instanceof ChestDenied) {
+      if (isolated) {
         log(key + " · " + error.message + "，继续其余任务", "warn");
         partialFailure = "本轮部分失败 · " + error.message;
         return;
@@ -356,8 +359,13 @@ export async function daily(
   );
   await run(
     "daily.collectAnyJar",
-    () => send("bottlehelper_claim"),
-    remaining(14, 1) > 0 && !v["daily.jarSaveMode"],
+    async () => {
+      if (attempted(db, id, "daily.collectAnyJar", day)) return ALREADY;
+      const done = await collectJar({ send, settings, day, log,
+        reserve: () => reserve("daily.collectAnyJar") });
+      return done ? undefined : SKIPPED;
+    },
+    remaining(14, 1) > 0 && !v["daily.jarSaveMode"], false,
   );
   const seconds = {
     "3h5m": 11100,
@@ -456,7 +464,11 @@ export async function daily(
     await send("collection_goodslist");
     await send("collection_claimfreereward");
   });
-  await run("other.claimCodex", () => send("book_claimpointreward"));
+  await run("other.claimCodex", async () => {
+    if (attempted(db, id, "other.claimCodex", day)) return ALREADY;
+    await claimCodex({ send, settings, day, log,
+      reserve: () => reserve("other.claimCodex") }, definitions);
+  }, true, false);
   await run(
     "club.sign",
     () => send("legion_signin"),

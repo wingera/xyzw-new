@@ -356,16 +356,52 @@ const phase = areaScoreFields.extend({
   createTime: optionalAreaUint,
   phase: z.union([z.string().max(64), z.int()]).nullish().catch(null),
 });
+const assignedPhase = z.object({
+  phase: z.string().regex(/^\d{6}$/),
+  areaId: arenaUint.pipe(z.int().positive()),
+  groupId: arenaUint.pipe(z.int().positive()),
+  success: z.literal(true).optional(),
+});
+
+const weekKey = z
+  .string()
+  .regex(/^\d{6}$/)
+  .refine((key) => {
+    const date =
+      "20" + key.slice(0, 2) + "-" + key.slice(2, 4) + "-" + key.slice(4);
+    return (
+      z.iso.date().safeParse(date).success && new Date(date).getUTCDay() === 1
+    );
+  });
+
+// Accept a null as a historical deletion only alongside a verified current
+// assignment. Never authorize the fight with an old ranking or the key alone.
+function arenaPhases(value: unknown) {
+  const rows = arenaRows(value, 100);
+  if (Array.isArray(value) || !rows.includes(null)) return rows;
+  const entries = arenaObject.parse(value);
+  const monday = new Date(Date.now() + 8 * 3600000);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const week = monday.toISOString().slice(2, 10).replaceAll("-", "");
+  const current = assignedPhase.parse(entries[week]);
+  z.literal(week).parse(current.phase);
+  const historical = weekKey.refine((key) => key < week);
+  for (const [key, row] of Object.entries(entries))
+    if (row === null) historical.parse(key);
+  return rows.filter((row) => row !== null);
+}
+
 export function parseArenaArea(data: unknown) {
   const rawArea = arenaBody(data).areaArena;
   if (rawArea == null) return { rank: null, score: null };
   const area = arenaObject.parse(rawArea);
+  success.parse(area);
   if (Object.keys(area).length === 0) return { rank: null, score: null };
   const direct = areaScoreFields.parse(area);
   const latest =
     area.phaseInfo == null
       ? undefined
-      : arenaRows(area.phaseInfo, 100)
+      : arenaPhases(area.phaseInfo)
           .map((row) => phase.parse(arenaObject.parse(row)))
           .sort(
             (a, b) =>

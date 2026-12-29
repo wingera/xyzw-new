@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { requestSchema } from "./registry.js";
-import { parseArenaTargets } from "./battles.js";
+import { checkArenaArea, parseArenaTargets } from "./battles.js";
 import {
   parseArenaArea,
   parseArenaCandidates,
@@ -337,4 +337,73 @@ test("an unbound roleId on the envelope cannot override the direction or introdu
     "5",
   );
   assert.throws(() => parseArenaCandidates({ success: false, list: null }));
+});
+
+test("new weekly arena phase tolerates only deleted older map entries alongside a verified current partition", (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-29T08:00:06+08:00"),
+  });
+  const current = {
+    phase: "261228",
+    areaId: 37,
+    groupId: 89,
+    weekRank: 0,
+    score: 1000.3201743129,
+    createTime: 1798502406,
+  };
+  const response = (phaseInfo: unknown) => ({ areaArena: { phaseInfo } });
+  const mixed = response({
+    "260629": null,
+    "261221": {
+      phase: "261221",
+      areaId: 30,
+      weekRank: 5,
+      score: 1600,
+      createTime: 1798000000,
+    },
+    "261228": current,
+  });
+  assert.deepEqual(parseArenaArea(mixed), { rank: null, score: 1000 });
+  checkArenaArea(mixed);
+  for (const value of [
+    { "260629": null },
+    { "261221": { phase: "261221", areaId: 5 }, "261228": null },
+    { "260629": null, "261228": { ...current, phase: "261221" } },
+    { "260629": null, "261228": { ...current, areaId: 0, groupId: 0 } },
+    { "260629": null, "261221": { phase: "261221", areaId: 1 } },
+    { "270104": null, "261228": current },
+    { "260630": null, "261228": current },
+    { "260231": null, "261228": current },
+    { "260629": null, "261228": { ...current, success: false } },
+    { "260629": 0, "261228": current },
+    { "260629": false, "261228": current },
+    { bad: null, "261228": current },
+    [null, current],
+    Array(101).fill(current),
+  ])
+    assert.throws(() => checkArenaArea(response(value)));
+  assert.throws(() => checkArenaArea({ success: false, ...mixed }));
+  assert.throws(() =>
+    checkArenaArea({ areaArena: { ...mixed.areaArena, success: false } }),
+  );
+  assert.throws(() => checkArenaArea({ body: { success: false, ...mixed } }));
+});
+
+test("the Shanghai week boundary changes which dated tombstones can be ignored", (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2027-01-03T23:59:59+08:00"),
+  });
+  const area = {
+    areaArena: {
+      phaseInfo: {
+        "261228": null,
+        "270104": { phase: "270104", areaId: 1, groupId: 2, weekRank: 0 },
+      },
+    },
+  };
+  assert.throws(() => checkArenaArea(area));
+  t.mock.timers.tick(1000);
+  checkArenaArea(area);
 });

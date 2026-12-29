@@ -92,6 +92,8 @@ export function expense(
       itemId === null ? uint.parse(role.diamond) : quantity(role, itemId),
   };
 }
+// These extra checks are for planning only, never for credential renewal.
+type InspectionRead = AutomationReadName | "apex_getguesslist";
 export type Inspect = {
   now: number;
   date: string;
@@ -102,7 +104,7 @@ export type Inspect = {
   values: RoleSettingValues;
   cheerLegionId?: string;
   read: (
-    command: AutomationReadName,
+    command: InspectionRead,
     payload?: Record<string, unknown>,
   ) => Promise<unknown>;
   rules: () => Promise<Rules>;
@@ -134,17 +136,17 @@ export function inspector(
   expected: string | null,
   cheerLegionId?: string,
 ) {
-  const allowed = new Set<string>(automationReadNames);
+  const allowed = new Set<InspectionRead>([
+    ...automationReadNames,
+    "apex_getguesslist",
+  ]);
   let rules: Promise<Rules> | undefined;
   let identity = expected;
   return async (initial?: unknown): Promise<Inspect> => {
     const now = Date.now(),
       date = shanghaiDay(now).replaceAll("-", "/");
     const reads = new Map<string, Promise<unknown>>();
-    function read(
-      command: AutomationReadName,
-      payload?: Record<string, unknown>,
-    ) {
+    function read(command: InspectionRead, payload?: Record<string, unknown>) {
       if (!allowed.has(command)) throw new Error("Unexpected automation read");
       const tag = command + JSON.stringify(payload ?? {});
       const existing = reads.get(tag);
