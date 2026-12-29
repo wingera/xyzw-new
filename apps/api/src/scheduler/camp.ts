@@ -10,10 +10,15 @@ import {
 import {
   automationDefinitions,
   dataVersion,
+  numericId,
   table,
   type Definitions,
 } from "./automation/definitions.js";
-import { parseCampPreview, parsePushSlots } from "@xyzw/protocol";
+import {
+  parseCampPreview,
+  parseLineupSlots,
+  parsePushSlots,
+} from "@xyzw/protocol";
 import { iso } from "../plugins/auth.js";
 import { ApiError } from "../plugins/errorHandler.js";
 import type { Send } from "../modules/game/actions.js";
@@ -65,7 +70,12 @@ export async function previewCamp(
   const day = result.date.slice(2).replaceAll("-", "");
   let snapshot: ReturnType<typeof parseCampPreview>;
   try {
-    snapshot = parseCampPreview(info, day, weekday, dayNumber(weekStart(start)));
+    snapshot = parseCampPreview(
+      info,
+      day,
+      weekday,
+      dayNumber(weekStart(start)),
+    );
   } catch (error) {
     if (!(error instanceof z.ZodError)) throw error;
     throw new ApiError(502, "PROTOCOL_ERROR", "营地预览数据格式异常");
@@ -102,22 +112,49 @@ export async function previewCamp(
   return result;
 }
 
-async function formation(send: Send, slot: string) {
-  const teams = parsePushSlots(await send("presetteam_getinfo"));
+async function formation(
+  send: Send,
+  slot: string,
+  member?: { roleId: string; legionId: string },
+) {
+  const raw = await send("presetteam_getinfo");
+  const teams = parsePushSlots(raw);
   const index = slot === "current" ? teams.active : Number(slot);
   const selected = teams.slots[index - 1];
-  if (
-    selected?.status !== "usable" ||
-    !selected.heroes?.length ||
-    selected.heroes.some((h) => h.position > 4)
-  )
-    throw Error("Camp formation unavailable");
-  const battleTeam = Object.fromEntries(
-    selected.heroes.map((h) => [h.position, h.heroId]),
-  );
+  if (!selected?.heroCount) return;
+  // A camp attack sends a lineup, never a preset switch. Some servers omit
+  // unlock flags on saved inactive slots. Only read the exact requested slot
+  // when the preset and the current profile independently identify its owner.
+  const inactive = selected.status === "unknown";
+  const heroes = inactive
+    ? parseLineupSlots(raw).items.find((s) => s.teamId === index)?.heroes
+    : selected.heroes;
+  if (!heroes?.length || heroes.some((h) => h.position > 4)) return;
+  const preset = z
+    .object({
+      presetTeamInfo: z.object({ roleId: numericId.optional() }),
+    })
+    .parse(raw).presetTeamInfo;
   const { role } = z
-    .object({ role: z.object({ lordWeaponId: uint.default(0) }) })
+    .object({
+      role: z.object({
+        lordWeaponId: uint.default(0),
+        roleId: numericId.optional(),
+        legionId: z.unknown().optional(),
+      }),
+    })
     .parse(await send("role_getroleinfo"));
+  if (
+    (inactive && !preset.roleId) ||
+    (preset.roleId !== undefined && preset.roleId !== role.roleId) ||
+    (member &&
+      (member.roleId !== role.roleId ||
+        numericId.safeParse(role.legionId).data !== member.legionId))
+  )
+    return;
+  const battleTeam = Object.fromEntries(
+    heroes.map((h) => [h.position, h.heroId]),
+  );
   return { battleTeam, petUId: "", lordWeaponId: role.lordWeaponId };
 }
 export async function runCamp(
@@ -157,7 +194,7 @@ export async function runCamp(
           slot() === formationId
         );
       },
-      formation: () => formation(send, formationId),
+      formation: (member) => formation(send, formationId, member),
     });
   }
   if (settings()["club.campClaimTasks"]) {

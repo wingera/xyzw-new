@@ -175,6 +175,40 @@ test("major event claims use completed month dates and fresh server ranks, then 
     { command: "legion_claimwarrankreward", payload: { date: "2026/10/25" } },
   ]);
 });
+test("major events accept the dated monthly division only and still confirm the claim", async (t) => {
+  const f = automationFixture(t, "2026-12-29T08:00:00+08:00");
+  const key = "club.bigEventGift";
+  f.settings({ [key]: true });
+  const schedule = f.rules.LegionScheduleConf as Record<number, object>;
+  Object.assign(schedule[5]!, { thirdLegionWarType_3: [21] });
+  Object.assign(schedule[4]!, { thirdLegionWarType_3: [23] });
+  let event: unknown;
+  f.handlers.legionwar_getmajoreventslist = ({ date }) =>
+    date === "2026/12/27" ? event : {};
+  for (event of [
+    { warType: 23, legionRankList: [{ id: 7 }] },
+    { warType: 20, legionRankList: [{ id: 7 }] },
+    { warType: 21, legionRankList: [{}] },
+    { warType: 21, legionRankList: [{ id: 7 }, { id: "7" }] },
+    { warType: 21, success: false, legionRankList: [{ id: 7 }] },
+  ]) {
+    assert.equal((await f.preview(key)).items[0]?.status, "incomplete");
+    await f.run();
+  }
+  event = { warType: 21, legionRankList: [] };
+  assert.equal((await f.preview(key)).items[0]?.status, "unavailable");
+  await f.run();
+  assert.equal(f.actions.length, 0);
+  event = { warType: 21, legionRankList: [{ id: 7 }, { id: 8 }] };
+  f.handlers.legion_claimwarrankreward = ({ date }) => {
+    f.actor.statistics["war:rank:reward:" + date] = 1;
+  };
+  await f.run();
+  await f.run();
+  assert.deepEqual(f.actions, [
+    { command: "legion_claimwarrankreward", payload: { date: "2026/12/27" } },
+  ]);
+});
 test("monthly cheering spends exactly one clapper on the chosen competitor and reads the vote count back", async (t) => {
   const f = automationFixture(t, "2026-12-27T19:54:59+08:00");
   const key = "club.monthlyCheer";

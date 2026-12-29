@@ -143,6 +143,8 @@ export async function campPlan(ctx: Inspect, key: Key): Promise<Plan> {
           .object({ chestItemId: z.literal(41004) })
           .safeParse(rules.ClubWarConstantConf).success,
     );
+    if (ctx.role.items && !Object.hasOwn(ctx.role.items, 41004))
+      return skip("背包中没有篝火抽奖材料，已跳过抽奖");
     const cost = expense(ctx.role, 41004, row.drawCost.value);
     return {
       reason: "仅进行一次篝火抽奖，不替换奖品",
@@ -220,6 +222,9 @@ export async function campPlan(ctx: Inspect, key: Key): Promise<Plan> {
       },
     };
   }
+  if (before.level === levels.length) return skip("已达到已知最高声望等级");
+  if (ctx.role.items && !Object.hasOwn(ctx.role.items, 41003))
+    return skip("背包中没有声望材料，已跳过升级");
   const plan = upgrade(
     ctx,
     Object.fromEntries(levels.map((r) => [r.id, { id: r.id, cost: r.exp }])),

@@ -236,3 +236,159 @@ test("camp logs the selected node and result once personal and node counters agr
     "营地节点 2 目标 102 已确认失败",
   ]);
 });
+
+function firstMatch(t: TestContext) {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-29T10:00:02+08:00"),
+  });
+  const settings = RoleSettingValuesSchema.parse({
+    "club.campAutoChallenge": true,
+    "club.campFormation": "1",
+  });
+  const state = {
+    used: 0,
+    reads: 0,
+    report: {} as unknown,
+    owner: 7001,
+    presetOwner: 7001,
+    locked: undefined as boolean | undefined,
+    change: () => {},
+    advance: true,
+    phase: "261228",
+    legionId: 401,
+    buy: 0,
+  };
+  const calls: string[] = [],
+    messages: string[] = [];
+  const send: Send = async (command, payload) => {
+    calls.push(command);
+    commands[command].payload.parse(payload ?? {});
+    switch (command) {
+      case "club_getinfo":
+        if (++state.reads === 2) state.change();
+        return {
+          club: {
+            phase: state.phase,
+            dan: 4,
+            legionId: state.legionId,
+            members: { 1: { roleId: 7001 } },
+            oppoMap: {
+              2: {
+                defenders: {
+                  1: { roleId: 8001, challengeCnt: state.used, failCnt: 0 },
+                  2: { roleId: 8002, challengeCnt: 0, failCnt: 0 },
+                },
+              },
+            },
+          },
+          siege: {
+            roleId: 7001,
+            taskResetTime: Date.now() / 1000 - 1,
+            signUpMap: { 261228: state.legionId },
+            attackMap: {
+              261224: { attackCnt: 2, aSuccessCnt: 1, buyCnt: 0 },
+              ...(state.used
+                ? {
+                    261229: {
+                      attackCnt: state.used,
+                      aSuccessCnt: state.used,
+                      buyCnt: state.buy,
+                    },
+                  }
+                : {}),
+            },
+          },
+        };
+      case "club_getattackrecord":
+        return state.report;
+      case "presetteam_getinfo":
+        return {
+          presetTeamInfo: {
+            roleId: state.presetOwner,
+            useTeamId: 2,
+            presetTeamInfo: {
+              1: { teamInfo: { 0: 101, 1: 103 }, locked: state.locked },
+              2: { teamInfo: { 0: 102 } },
+            },
+          },
+        };
+      case "role_getroleinfo":
+        return {
+          role: { roleId: state.owner, legionId: 401, lordWeaponId: 4 },
+        };
+      case "club_gettargetteam":
+        return { targetId: payload?.targetId, team: { heroes: [107] } };
+      case "club_attack":
+        assert.deepEqual(payload?.teamSetParams, {
+          battleTeam: { 0: 101, 1: 103 },
+          petUId: "",
+          lordWeaponId: 4,
+        });
+        assert.equal(payload?.useDiamond, 0);
+        assert.equal(payload?.useItem, false);
+        if (state.advance) state.used++;
+        return {};
+      default:
+        assert.fail(command);
+    }
+  };
+  const record = {
+    roleId: randomUUID(),
+    updatedAt: new Date().toISOString(),
+    strategy: { ...defaultCampStrategy(), enabled: true, reserveCount: 9 },
+  };
+  const run = () =>
+    runCamp(
+      send,
+      () => settings,
+      () => record,
+      (line) => messages.push(line),
+    );
+  return { run, state, calls, messages };
+}
+
+test("camp opens a registered match only after checking personal history and the selected preset", async (t) => {
+  const f = firstMatch(t);
+  await f.run();
+  assert.equal(f.calls.filter((c) => c === "club_attack").length, 1);
+  assert.ok(f.calls.includes("club_getattackrecord"));
+  assert.ok(!f.calls.includes("presetteam_saveteam"));
+  assert.equal(f.state.reads, 3);
+  assert.ok(f.messages.some((line) => line.includes("已确认胜利")));
+});
+
+test("a conflicting history, role, preset or late membership change blocks the first camp attack", async (t) => {
+  const f = firstMatch(t);
+  f.state.report = { records: [{ created: Date.now() / 1000 - 1, roleId: 8 }] };
+  await f.run();
+  f.state.report = { success: false, records: [] };
+  await f.run();
+  f.state.report = {};
+  f.state.presetOwner = 999;
+  await f.run();
+  f.state.presetOwner = 7001;
+  f.state.owner = 7002;
+  await f.run();
+  f.state.owner = 7001;
+  f.state.locked = true;
+  await f.run();
+  f.state.locked = undefined;
+  f.state.reads = 0;
+  f.state.change = () => {
+    f.state.legionId = 402;
+  };
+  await f.run();
+  assert.ok(!f.calls.includes("club_attack"));
+});
+
+test("a missing first counter or a paid attempt in the readback stops the camp batch", async (t) => {
+  for (const reason of ["missing", "paid"])
+    await t.test(reason, async (child) => {
+      const f = firstMatch(child);
+      f.state.advance = reason !== "missing";
+      f.state.buy = reason === "paid" ? 1 : 0;
+      await assert.rejects(f.run(), /Unconfirmed camp progress/);
+      assert.equal(f.calls.filter((c) => c === "club_attack").length, 1);
+    });
+});

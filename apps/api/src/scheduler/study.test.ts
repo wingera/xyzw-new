@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { commands } from "@xyzw/protocol";
-import { weeklyQuiz } from "./study.js";
+import { quizTable, resolveQuiz, weeklyQuiz } from "./study.js";
 import { mapById } from "../test/automation.js";
 import type { Send } from "../modules/game/actions.js";
 
@@ -145,6 +145,37 @@ test("the game's Chinese text field matches the same verified question and answe
   f.questions[0]!.question = "另一种完整表述";
   await f.run(new Map([["另一种完整表述", 2]]));
   assert.equal(f.state.count, 2);
+});
+
+test("quiz 284 accepts a known wording only with the complete local prompt and agreeing answer", (t) => {
+  const f = setup(t);
+  const question = "《咸鱼之王》中，蔡文姬是红色咸将";
+  const legacy = question.replace("咸将", "武将");
+  const entry = { ...f.current.StudyConf[201]!, id: 284, question };
+  const official = quizTable({ ...f.current, StudyConf: mapById([entry]) });
+  const lookup = (text: string, answer?: number, id = 284) =>
+    resolveQuiz(
+      [{ id, question: text }],
+      new Map(answer === undefined ? [] : [[legacy, answer]]),
+      official,
+    );
+  assert.deepEqual(lookup(legacy + "。", 2).options, [2]);
+  assert.ok(lookup(legacy).error);
+  assert.ok(lookup(legacy, 0).error);
+  assert.ok(lookup(legacy, 1).error);
+  assert.ok(lookup("蔡文姬是红色武将", 2).error);
+  assert.ok(lookup(legacy, 2, 502).error);
+  const collision = quizTable({
+    ...f.current,
+    StudyConf: mapById([entry, { ...entry, id: 285, question: legacy }]),
+  });
+  assert.ok(
+    resolveQuiz(
+      [{ id: 284, question: legacy }],
+      new Map([[legacy, 2]]),
+      collision,
+    ).error,
+  );
 });
 
 for (const scenario of [

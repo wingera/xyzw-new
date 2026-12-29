@@ -14,14 +14,14 @@ import { dream, jar } from "../modules/game/helpers.js";
 import { shanghaiDay } from "../modules/game/reports.js";
 import {
   buyDreamItems, dreamRequested, dreamOptions, openDreamSession,
-  weirdTower, weirdTowerSteps, claimTowerPass, type TowerStep, type TowerStepRunner,
+  weirdTowerSteps,
 } from "./dungeon.js";
 import { signup } from "./signup.js";
-import { mergeBox } from "./mergeBox.js";
+import { runTowerSteps } from "./schedules/tower.js";
 import { fallbackBuy, shopClub, shopKeys, type ReadOptions } from "./shops.js";
 import {
-  runDailyArena, runFishPointExchange, runFreeFishing, runFreeGacha, runLegacy,
-  runMatch, runProgress, towerClub,
+  runDailyArena, runFishPointExchange, runFreeFishing, runFreeGacha, runLegacy, legacyLocked,
+  runMatch, runProgress,
 } from "./progress.js";
 import { genieKeys, runGenie } from "./genie.js";
 import { runSkin } from "./skin.js";
@@ -400,10 +400,20 @@ export async function daily(
       false,
     );
   }
+  let legacyUnavailable: boolean | undefined;
   for (const key of ["daily.claimGongfa", "daily.gongfaRaiseCap"] as const) {
     await run(
       key,
       async () => {
+        if (attempted(db, id, key, day)) {
+          log("当日已尝试，跳过 " + key);
+          return ALREADY;
+        }
+        legacyUnavailable ??= await legacyLocked(initial, send, definitions);
+        if (legacyUnavailable) {
+          log("功法需主公 6000 级且主线达到 8001 关，已跳过 " + key);
+          return SKIPPED;
+        }
         try {
           await runLegacy(send, settings, key, () => reserve(key));
         } catch (error) {
@@ -565,82 +575,10 @@ export async function daily(
   await run(
     "dungeon.weirdTowerEnable",
     async () => {
-      const selected = new Map<
-        TowerStep,
-        { confirmed: number; detail?: string }
-      >();
-      const initial = settings();
-      for (const key of Object.keys(weirdTowerSteps) as TowerStep[]) {
-        if (initial[key]) selected.set(key, { confirmed: 0 });
-      }
-      let failed: TowerStep | undefined;
-      const step: TowerStepRunner = async (key, work) => {
-        const receipt = selected.get(key);
-        if (!receipt) return;
-        const latest = settings();
-        if (
-          !latest["dungeon.weirdTowerEnable"] ||
-          !latest[key] ||
-          gameDate() !== day
-        ) {
-          receipt.detail = "设置或日期已变化";
-          return;
-        }
-        try {
-          const detail = await work(() => receipt.confirmed++);
-          receipt.detail =
-            detail ?? (receipt.confirmed ? undefined : "未满足执行条件");
-        } catch (error) {
-          failed ??= key;
-          throw error;
-        }
-      };
-      try {
-        await weirdTower(send, settings, formation, step, { wait });
-        await step("dungeon.weirdTowerPass", async (confirm) =>
-          current
-            ? claimTowerPass(
-                send,
-                settings,
-                () => reserve("dungeon.weirdTowerPass"),
-                confirm,
-              )
-            : "缺少当日角色进度",
-        );
-        await step("dungeon.weirdTowerClubReward", async (confirm) =>
-          current
-            ? towerClub(
-                send,
-                settings,
-                () => reserve("dungeon.weirdTowerClubReward"),
-                confirm,
-              )
-            : "缺少当日角色进度",
-        );
-        await mergeBox(send, settings, step);
-      } finally {
-        for (const [key, receipt] of selected) {
-          const prefix = "怪异塔 · " + weirdTowerSteps[key] + "：";
-          const confirmed = receipt.confirmed
-            ? "已回读确认 " + receipt.confirmed + " 次；"
-            : "";
-          if (key === failed) {
-            log(
-              prefix + confirmed + "本次操作结果未确认，已停止后续写入",
-              "warn",
-            );
-          } else {
-            const detail =
-              receipt.detail ??
-              (receipt.confirmed
-                ? "本项已结束"
-                : failed
-                  ? "前序操作中止，本项未执行"
-                  : "未满足执行条件，本项未执行");
-            log(prefix + confirmed + detail);
-          }
-        }
-      }
+      const refusal = await runTowerSteps({
+        send, settings, reserve, log, day, current: !!current, wait,
+      });
+      if (refusal) partialFailure ??= "本轮部分失败 · " + refusal;
     },
     true,
     false,

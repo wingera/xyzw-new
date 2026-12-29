@@ -29,6 +29,7 @@ const config = z.object({
   LegionScheduleConf: z.unknown().optional(),
   SeasonLegionScheduleConf: z.unknown().optional(),
   ConstantConf: z.unknown().optional(),
+  ModuleConf: z.unknown().optional(),
   DailyTaskConf: z.unknown().optional(),
   DayLimitConf: z.unknown().optional(),
   WeekLimitConf: z.unknown().optional(),

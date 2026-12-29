@@ -47,6 +47,32 @@ function setup(t: TestContext, when = "2026-12-20T20:00:00+08:00") {
   };
   return { ...f, group, info, execute: () => f.run("camp-challenge") };
 }
+test("absent camp materials are unavailable without reserving a draw or upgrade", async (t) => {
+  const f = setup(t);
+  const keys = ["club.campUpgradeReputation", "club.campBonfireDraw"] as const;
+  f.settings({ [keys[0]]: true, [keys[1]]: true });
+  delete f.actor.items[41003];
+  delete f.actor.items[41004];
+  const { items } = await f.preview(...keys);
+  assert.deepEqual(
+    items.map((i) => i.status),
+    ["unavailable", "unavailable"],
+  );
+  assert.match(items[0]!.reason, /声望材料/);
+  assert.match(items[1]!.reason, /篝火/);
+  await f.execute();
+  assert.equal(f.actions.length, 0);
+  Object.assign(f.actor.items, { 41003: { quantity: -1 }, 41004: null });
+  assert.ok(
+    (await f.preview(...keys)).items.every((i) => i.status === "incomplete"),
+  );
+  Object.assign(f.actor.items, { 41003: 2400, 41004: 30 });
+  await f.execute();
+  assert.deepEqual(
+    f.actions.map((a) => a.command),
+    ["club_upgradelevel", "club_draw"],
+  );
+});
 test("camp signs up the verified club only after checking leadership, current week, power, membership and confirmed next phase", async (t) => {
   const f = setup(t);
   f.settings({ "club.campSignup": true });

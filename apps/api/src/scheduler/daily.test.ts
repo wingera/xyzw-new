@@ -978,6 +978,69 @@ test("the three cash purchases and automatic mail deletion are inert even if imp
   assert.ok(disabled.every((k) => warnings.some((s) => s.includes(k))));
 });
 
+test("a verified legacy unlock gate avoids unavailable queries without claiming or reserving", async (t) => {
+  const { db, id } = setup();
+  t.after(() => db.$client.close());
+  const settings = RoleSettingValuesSchema.parse({
+    "daily.claimGongfa": true,
+    "daily.gongfaRaiseCap": true,
+    "other.claimMail": true,
+  });
+  const role = {
+    levelId: 8000,
+    lord: { level: 6000 },
+    legacy: {},
+    dailyTask: { dailyTime: Math.floor(Date.now() / 1000), complete: {} },
+  };
+  const calls: string[] = [],
+    logs: string[] = [];
+  const send: Send = async (cmd) => {
+    calls.push(cmd);
+    if (cmd === "role_getroleinfo") return { role };
+    if (cmd === "system_getdatabundlever") return { dataBundleVer: "current" };
+    if (cmd === "legacy_getinfo") return { roleLegacy: { hangUpBeginTime: 0 } };
+    if (cmd === "mail_claimallattachment") return {};
+    assert.fail(cmd);
+  };
+  const run = (version = "current") =>
+    daily(
+      db,
+      id,
+      () => settings,
+      send,
+      (msg) => logs.push(msg),
+      undefined,
+      async () => ({
+        COMMIT_ID: version,
+        ModuleConf: {
+          10139: {
+            type: 10139,
+            name: "梦魇遗物",
+            condition: [
+              { type: 2, value: 6000 },
+              { type: 1, value: 8001 },
+            ],
+          },
+        },
+      }),
+    );
+  await run();
+  assert.deepEqual(calls, [
+    "role_getroleinfo",
+    "system_getdatabundlever",
+    "mail_claimallattachment",
+  ]);
+  assert.ok(logs.some((m) => m.includes("8001")));
+  calls.length = 0;
+  await run("other");
+  assert.ok(calls.includes("legacy_getinfo"));
+  calls.length = 0;
+  role.levelId = 8001;
+  await run();
+  assert.ok(calls.includes("legacy_getinfo"));
+  assert.ok(!calls.includes("system_getdatabundlever"));
+});
+
 test("claimHangup5 runs despite claimHangup interval, empty chests skip without locking, and rejected legacy skips cleanly", async (t) => {
   const { db, id } = setup();
   t.after(() => db.$client.close());

@@ -9,6 +9,7 @@ import {
   type CampStrategyPreview,
 } from "@xyzw/contracts";
 import {
+  parseCampAttacks,
   parseCampRoster,
   parseCampTeam,
   parseCampParticipant,
@@ -267,7 +268,10 @@ export async function runStrategy(options: {
   start: number;
   send: Send;
   active: () => boolean;
-  formation: () => Promise<Formation>;
+  formation: (member?: {
+    roleId: string;
+    legionId: string;
+  }) => Promise<Formation | undefined>;
   reservePet?: (gameRoleId: string, day: string) => boolean;
   log: (message: string) => void;
 }) {
@@ -293,6 +297,10 @@ export async function runStrategy(options: {
     const original = petParticipant(info, date);
     if (!original) return info;
     const team = await formation();
+    if (!team) {
+      log("营地阵容未核实，跳过宠物空投");
+      return info;
+    }
     const { role } = z
       .object({ role: z.object({ roleId: numericId, legionId: numericId }) })
       .parse(await send("role_getroleinfo"));
@@ -341,7 +349,7 @@ export async function runStrategy(options: {
   if (!planned || result.status !== "ready") {
     const reason = {
       incomplete: "资料不完整",
-      stale: "资料已过期",
+      stale: "资料已过期，未核实本周对阵或当天挑战次数",
       outside_window: "预计时段外",
       reserved: "已保留全部余量",
       exhausted: "当日次数已用完",
@@ -359,7 +367,36 @@ export async function runStrategy(options: {
   };
   let expected = planned.roster.used;
   if (!active() || !current(date)) return stop();
-  const team = await formation();
+  const first = planned.roster.first;
+  function sameParticipant(snapshot: unknown, used: number) {
+    if (!first) return true;
+    const member = parseCampParticipant(snapshot, day, phase);
+    return (
+      member?.roleId === first.roleId &&
+      member.legionId === first.legionId &&
+      member.attackCnt === used &&
+      member.buyCnt === 0
+    );
+  }
+  if (first) {
+    const records = await send("club_getattackrecord");
+    if (
+      !z.object({ success: z.literal(true).optional() }).safeParse(records)
+        .success ||
+      parseCampAttacks(records).some(
+        (r) => shanghaiDay(Date.parse(r.foughtAt)) >= date,
+      )
+    ) {
+      log("营地当天次数缺失且进攻记录无法确认首战，已跳过挑战");
+      return info;
+    }
+    if (!active() || !current(date)) return stop();
+  }
+  const team = await formation(first);
+  if (!team) {
+    log("营地指定阵容或角色身份未核实，已跳过挑战");
+    return info;
+  }
   for (const target of result.targets.filter(
     (row) => row.reason === "candidate",
   )) {
@@ -385,7 +422,10 @@ export async function runStrategy(options: {
     if (
       !row ||
       !isDeepStrictEqual(row, original) ||
-      !isDeepStrictEqual(team, await formation()) ||
+      (expected === 0
+        ? !isDeepStrictEqual(fresh.first, first)
+        : !sameParticipant(info, expected)) ||
+      !isDeepStrictEqual(team, await formation(first)) ||
       fresh.stale ||
       fresh.used !== expected ||
       fresh.used + strategy.reserveCount >= CAMP_DAILY_LIMIT ||
@@ -412,6 +452,7 @@ export async function runStrategy(options: {
     const updated = after.targets?.find((entry) => entry.nodeId === row.nodeId);
     if (
       after.stale ||
+      !sameParticipant(info, expected + 1) ||
       !current(date) ||
       after.used !== expected + 1 ||
       !updated ||

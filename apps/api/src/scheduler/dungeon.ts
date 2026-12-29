@@ -296,6 +296,7 @@ export async function buyDreamItems(
 }
 
 const tower = z.object({
+  success: z.literal(true).optional(),
   evoTower: z.object({
     towerId: z.int().nonnegative(),
     energy: z.int().nonnegative().optional(),
@@ -309,28 +310,33 @@ const TOWER_DAILY_TARGETS = [
   [2, 6],
   [3, 10],
 ] as const;
-function claimableDailyTasks(state: z.infer<typeof tower>["evoTower"]) {
-  if (!state.taskMap) return [] as Array<1 | 2 | 3>;
-  const dayKey = Object.keys(state.taskMap)
-    .filter((k) => /^\d{6,}$/.test(k))
-    .sort()
-    .at(-1);
-  if (!dayKey) return [];
-  const rawProgress = state.taskMap[dayKey];
-  const rawClaimed = state.taskClaimMap?.[dayKey];
-  const progress =
-    rawProgress && typeof rawProgress === "object"
-      ? (rawProgress as Record<string, unknown>)
-      : {};
+type TowerState = z.infer<typeof tower>["evoTower"];
+const dailyCounts = z.record(z.string(), z.int().nonnegative());
+const dailyFlags = z.record(
+  z.string(),
+  z.union([z.int().nonnegative(), z.boolean()]),
+);
+function towerTasks(state: TowerState, day: string) {
+  const key = day.slice(2).replaceAll("-", "");
+  const progress = dailyCounts.safeParse(state.taskMap?.[key]).data;
+  const flags = state.taskClaimMap;
   const claimed =
-    rawClaimed && typeof rawClaimed === "object"
-      ? (rawClaimed as Record<string, unknown>)
-      : {};
-  return TOWER_DAILY_TARGETS.filter(
-    ([id, target]) =>
-      Number(progress[String(id)] ?? 0) >= target &&
-      Number(claimed[String(id)] ?? 0) <= 0,
-  ).map(([id]) => id);
+    flags && !Object.hasOwn(flags, key)
+      ? {}
+      : dailyFlags.safeParse(flags?.[key]).data;
+  return { progress, claimed };
+}
+const TOWER_BATTLE_INTERVAL_MS = 1200;
+const towerDenied = "游戏服务拒绝请求（错误码 7800008）";
+const towerTeam = z.object({
+  presetTeamInfo: z.object({ useTeamId: z.int().min(1).max(6) }),
+});
+function unchangedTower(a: TowerState, b: TowerState) {
+  return (
+    a.towerId === b.towerId &&
+    a.energy === b.energy &&
+    a.rewardTowerId === b.rewardTowerId
+  );
 }
 export const weirdTowerSteps = {
   "dungeon.weirdTowerBox": "章节宝箱",
@@ -365,6 +371,7 @@ export async function weirdTower(
     settings()["dungeon.weirdTowerEnable"] && shanghaiDay() === day;
   if (!active()) return;
   const read = async () => tower.parse(await send("evotower_getinfo")).evoTower;
+  let refusal: string | undefined;
   let current: Awaited<ReturnType<typeof read>> | undefined;
   const observe = async () => (current ??= await read());
   const collect = () =>
@@ -383,12 +390,18 @@ export async function weirdTower(
         confirm();
         didClaim = true;
       }
-      for (const taskId of claimableDailyTasks(current ?? state)) {
+      for (const [taskId, target] of TOWER_DAILY_TARGETS) {
+        const { progress, claimed } = towerTasks(current ?? state, day);
+        if (!claimed || claimed[taskId] || (progress?.[taskId] ?? 0) < target)
+          continue;
         if (!active() || !settings()["dungeon.weirdTowerBox"])
           return "设置或日期已变化";
         await send("evotower_claimtask", { taskId });
         current = await read();
-        if (claimableDailyTasks(current).includes(taskId))
+        if (
+          shanghaiDay() !== day ||
+          !towerTasks(current, day).claimed?.[taskId]
+        )
           throw new Error("Tower daily task not confirmed");
         confirm();
         didClaim = true;
@@ -414,8 +427,58 @@ export async function weirdTower(
     await formation(send, slot, async () => {
       const battles = new Set<string>();
       for (let n = 0; n < 100 && canClimb(); n++) {
+        if (n > 0) {
+          await wait(TOWER_BATTLE_INTERVAL_MS);
+          if (!canClimb()) {
+            reason = "设置或日期变化，已停止爬塔";
+            return;
+          }
+          const previous = current!;
+          current = await read();
+          if (!canClimb() || !unchangedTower(current, previous)) {
+            reason = "场间体力、进度、设置或日期变化，停止爬塔";
+            return;
+          }
+          const team = towerTeam.parse(
+            await send("presetteam_getinfo"),
+          ).presetTeamInfo;
+          if (!canClimb() || team.useTeamId !== Number(slot)) {
+            reason = "阵容、设置或日期变化，已停止爬塔";
+            return;
+          }
+        }
         const before = current!;
-        const id = parseBattleId(await send("evotower_readyfight"));
+        if (
+          before.rewardTowerId !== undefined &&
+          before.rewardTowerId < Math.floor(before.towerId / 10)
+        ) {
+          reason = "仍有章节宝箱未领取，未发起下一场";
+          return;
+        }
+        let ready: unknown;
+        try {
+          ready = await send("evotower_readyfight");
+        } catch (error) {
+          // No published meaning for this code. Only isolate an explicit
+          // preparation refusal after a new read confirms no battle was spent.
+          if (
+            !(
+              error instanceof GameFailure &&
+              error.rejected &&
+              error.message === towerDenied
+            )
+          )
+            throw error;
+          await wait(500);
+          if (!canClimb()) throw error;
+          const latest = await read();
+          if (!canClimb() || !unchangedTower(latest, before)) throw error;
+          current = latest;
+          refusal = "怪异塔备战被拒（7800008），层数和体力未变，未重发";
+          reason = refusal;
+          return;
+        }
+        const id = parseBattleId(ready);
         if (battles.has(id)) throw new Error("Repeated tower battle");
         battles.add(id);
         if (!canClimb()) return;
@@ -448,4 +511,5 @@ export async function weirdTower(
     return reason;
   });
   await collect();
+  return refusal;
 }

@@ -7,6 +7,16 @@ import { taskFailure } from "./report.js";
 const fast = "游戏服务拒绝请求（操作太快，请稍后再试）";
 const reject = () => new GameFailure(fast, true);
 
+test("camp defense lookups are reads even when a battle was skipped", async () => {
+  const trace = taskCommands(() => {}, new AbortController().signal);
+  const send = trace.forModule("camp-challenge", async () => ({}));
+  await send("club_getinfo");
+  await send("club_getdefenserecord", { targetId: 1, targetIsMirror: false });
+  assert.equal(trace.readsOnly, true);
+  await send("club_claimlevelreward");
+  assert.equal(trace.readsOnly, false);
+});
+
 test("profile pacing spans modules but not roles, and calls always return fresh data", async (t) => {
   t.mock.timers.enable({
     apis: ["Date"],

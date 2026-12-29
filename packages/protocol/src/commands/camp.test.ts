@@ -68,3 +68,43 @@ test("camp preview enforces safe identifiers and a 100-row bound", () => {
   assert.throws(() => parse({ 1: { roleId: -1 } }));
   assert.throws(() => parse({ 1: { roleId: 1, defeated: "false" } }));
 });
+
+test("the first match of a current, registered camp day may have only older attack records", (t) => {
+  const now = Date.parse("2026-12-29T10:00:01+08:00");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const member = { roleId: 7 };
+  const club = {
+    phase: "261228",
+    legionId: 401,
+    members: { 1: member },
+    oppoMap: { 2: { defenders: { 1: { roleId: 8 } } } },
+  };
+  const siege = {
+    roleId: 7,
+    signUpMap: { 261228: 401 },
+    taskResetTime: now / 1000 - 1,
+    attackMap: { 261224: { attackCnt: 3 } },
+  };
+  const preview = (data: unknown) =>
+    parseCampPreview(data, "261229", 2, "261228");
+  for (const attackMap of [siege.attackMap, {}]) {
+    const result = preview({ club, siege: { ...siege, attackMap } });
+    assert.equal(result.stale, false);
+    assert.equal(result.used, 0);
+    assert.equal(result.targets?.length, 1);
+  }
+  for (const change of [
+    { club: { ...club, phase: "260907" } },
+    { club: { ...club, members: { 1: member, 2: member } } },
+    { club: { ...club, oppoMap: {} } },
+    { siege: { ...siege, taskResetTime: now / 1000 + 60 } },
+    { siege: { ...siege, taskResetTime: now / 1000 - 86400 } },
+    { siege: { ...siege, signUpMap: { 261228: 402 } } },
+    { siege: { ...siege, roleId: 8 } },
+    { siege: { ...siege, attackMap: { 261229: {} } } },
+    { siege: { ...siege, attackMap: { 261230: { attackCnt: 0 } } } },
+    { siege: { ...siege, attackMap: { 261132: { attackCnt: 1 } } } },
+    { siege: { ...siege, attackMap: undefined } },
+  ])
+    assert.equal(preview({ club, siege, ...change }).used, null);
+});

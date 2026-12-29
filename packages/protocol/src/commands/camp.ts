@@ -36,6 +36,68 @@ const reply = z.object({
     .optional(),
 });
 const opponent = z.object({ defenders: roster.optional() });
+const memberKey = z
+  .union([
+    z.int().positive(),
+    z.bigint().positive(),
+    z.string().regex(/^[1-9]\d{0,30}$/),
+  ])
+  .transform(String);
+const membership = z.object({
+  legionId: memberKey,
+  phase: z.string().regex(/^\d{6}$/),
+  members: z
+    .record(z.string(), z.object({ roleId: memberKey }))
+    .refine((m) => Object.keys(m).length <= 100),
+});
+const opening = z.object({
+  success: z.literal(true).optional(),
+  club: membership,
+  siege: z.object({
+    roleId: memberKey,
+    taskResetTime: uint.positive().max(253402300799),
+    signUpMap: z.record(z.string(), z.unknown()),
+  }),
+});
+
+// The server creates today's entry on the first attack. Old records alone
+// cannot establish a fresh zero. Require a current reset and signed-up member.
+function openingDay(
+  data: unknown,
+  day: string,
+  weekday: number,
+  phase: string,
+  history: string[],
+) {
+  const parsed = opening.safeParse(data);
+  if (!parsed.success) return;
+  const { siege, club } = parsed.data;
+  const reset = siege.taskResetTime * 1000;
+  const date = new Date(reset + 28800000);
+  const stamp = (d: Date) => d.toISOString().slice(2, 10).replaceAll("-", "");
+  if (
+    reset > Date.now() ||
+    stamp(date) !== day ||
+    date.getUTCDay() !== weekday ||
+    ![2, 3, 4].includes(weekday) ||
+    stamp(new Date(date.getTime() - (weekday - 1) * 86400000)) !== phase ||
+    club.phase !== phase ||
+    memberKey.safeParse(siege.signUpMap[phase]).data !== club.legionId ||
+    Object.values(club.members).filter((m) => m.roleId === siege.roleId)
+      .length !== 1 ||
+    history.some(
+      (key) =>
+        key >= day ||
+        !z.iso
+          .date()
+          .safeParse(
+            "20" + key.slice(0, 2) + "-" + key.slice(2, 4) + "-" + key.slice(4),
+          ).success,
+    )
+  )
+    return;
+  return { roleId: siege.roleId, legionId: club.legionId, reset };
+}
 
 // Only today's roster is relevant. Array indices do not identify camp nodes.
 function readCamp(
@@ -46,12 +108,19 @@ function readCamp(
 ) {
   const { siege, club } = reply.parse(data);
   const map = siege?.attackMap;
-  const used = map?.[day]?.attackCnt ?? null;
+  const raw = club?.oppoMap?.[weekday];
+  const first =
+    expectedPhase && map && !Object.hasOwn(map, day) && raw !== undefined
+      ? openingDay(data, day, weekday, expectedPhase, Object.keys(map))
+      : undefined;
+  const used = map?.[day]?.attackCnt ?? (first ? 0 : null);
   const stale =
     (!!expectedPhase && !!club?.phase && club.phase !== expectedPhase) ||
-    (!!map && !Object.hasOwn(map, day) && Object.keys(map).length > 0);
+    (!first &&
+      !!map &&
+      !Object.hasOwn(map, day) &&
+      Object.keys(map).length > 0);
   if (stale) return { used, stale, targets: null };
-  const raw = club?.oppoMap?.[weekday];
   const defenders =
     raw === undefined ? undefined : opponent.parse(raw).defenders;
   if (!defenders || used === null) return { used, stale, targets: null };
@@ -81,7 +150,7 @@ function readCamp(
       ...(row.mirror === undefined ? {} : { mirror: row.mirror }),
     });
   }
-  return { used, stale, targets };
+  return { used, stale, targets, first };
 }
 
 export function parseCampPreview(
@@ -195,21 +264,8 @@ export function parseCampTeam(data: unknown, targetId: number) {
   };
 }
 
-const memberKey = z
-  .union([
-    z.int().positive(),
-    z.bigint().positive(),
-    z.string().regex(/^[1-9]\d{0,30}$/),
-  ])
-  .transform(String);
 const participant = z.object({
-  club: z.object({
-    legionId: memberKey,
-    phase: z.string().regex(/^\d{6}$/),
-    members: z
-      .record(z.string(), z.object({ roleId: memberKey }))
-      .refine((m) => Object.keys(m).length <= 100),
-  }),
+  club: membership,
   siege: z.object({
     roleId: memberKey,
     attackMap: z.record(

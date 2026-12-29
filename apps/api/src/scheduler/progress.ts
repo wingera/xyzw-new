@@ -624,6 +624,49 @@ export async function runDailyArena(
   }
 }
 
+const legacyUnlock = z.object({
+  10139: z.object({
+    type: z.literal(10139),
+    name: z.literal("梦魇遗物"),
+    condition: z.tuple([
+      z.object({ type: z.literal(2), value: z.literal(6000) }),
+      z.object({ type: z.literal(1), value: z.literal(8001) }),
+    ]),
+  }),
+});
+
+// Only suppress a lookup when the current release confirms both conditions.
+// Older profiles and unrecognized rules still use the server's read-only check.
+export async function legacyLocked(
+  initial: unknown,
+  send: Send,
+  definitions: Definitions,
+) {
+  const role = z
+    .object({
+      role: z.object({
+        levelId: uint,
+        lord: z.object({ level: uint }),
+        legacy: z.unknown(),
+      }),
+    })
+    .safeParse(initial).data?.role;
+  if (
+    !role ||
+    role.legacy === undefined ||
+    (role.levelId >= 8001 && role.lord.level >= 6000)
+  )
+    return false;
+  const version = dataVersion.safeParse(await send("system_getdatabundlever"))
+    .data?.dataBundleVer;
+  if (!version) return false;
+  const rules = await definitions(version).catch(() => undefined);
+  return (
+    rules?.COMMIT_ID === version &&
+    legacyUnlock.safeParse(rules.ModuleConf).success
+  );
+}
+
 const legacy = z.object({
   roleLegacy: z.object({
     hangUpBeginTime: uint.optional(),

@@ -59,6 +59,23 @@ const question = z.object({
   correctOption: z.literal([1, 2]),
 });
 const reward = z.object({ id, actId: id, correctNum: id, periodType: id });
+
+// Reviewed differences between the dated game table and the local bank.
+// These are tied to a single question ID. An alias still needs a full local
+// match and the same answer as that ID in the current game table.
+const legacyWording = new Map<number, [string, string]>([
+  [251, ["名字", "名宇"]],
+  [277, ["对应阵营的咸将", "对应阵营的减将"]],
+  [280, ["红色咸将", "红色武将"]],
+  [284, ["红色咸将", "红色武将"]],
+  [291, ["拔矢啖睛", "拔矢啖晴"]],
+  [324, ["俱乐部boss", "俱乐部×oss"]],
+  [357, ["同阵营的咸将", "同阵营的武将"]],
+  [358, ["达标奖励", "达标奖动"]],
+  [392, ["奖励", "奖动"]],
+  [397, ["金币与挂机奖励", "金币「招募令」与挂机奖励"]],
+]);
+
 export function quizTable(rules: Rules) {
   const rewards = table(rules.StudyRewardConf, reward, 256).filter(
     (row) => row.actId === 1,
@@ -74,17 +91,30 @@ export function quizTable(rules: Rules) {
   const questions = table(rules.StudyConf, question, 10000);
   const byId = new Map<number, { texts: Set<string>; answer: 1 | 2 }>();
   const byText = new Map<string, number>();
+  const aliases = new Map<string, number>();
   for (const row of questions) {
-    const texts = new Set([questionKey(row.question)]);
+    const main = questionKey(row.question);
+    const texts = new Set([main]);
     if (row.chinese) texts.add(questionKey(row.chinese));
     for (const text of texts) {
       if (!text || byText.has(text)) throw Error("Ambiguous quiz text");
       byText.set(text, row.id);
     }
     byId.set(row.id, { texts, answer: row.correctOption });
+    const wording = legacyWording.get(row.id);
+    if (wording && main.includes(wording[0])) {
+      const alias = main.replaceAll(...wording);
+      aliases.set(alias, aliases.has(alias) ? 0 : row.id);
+    }
   }
   const ids = [...byId.keys()];
-  return { byId, byText, min: Math.min(...ids), max: Math.max(...ids) };
+  return {
+    byId,
+    byText,
+    aliases,
+    min: Math.min(...ids),
+    max: Math.max(...ids),
+  };
 }
 
 export function resolveQuiz(
@@ -100,8 +130,16 @@ export function resolveQuiz(
     if (!text || seen.has(text)) return { error: "题干为空或重复" };
     seen.add(text);
     const entry = official?.byId.get(q.id);
-    if (entry) {
-      if (!entry.texts.has(text)) return { error: "题号和同版题干不一致" };
+    if (official && entry) {
+      if (!entry.texts.has(text)) {
+        if (
+          official.byText.has(text) ||
+          official.aliases.get(text) !== q.id ||
+          answers.get(text) !== entry.answer
+        )
+          return { error: `题号和同版题干不一致（题号 ${q.id}）` };
+        localCount++;
+      }
       for (const variant of entry.texts) {
         const local = answers.get(variant);
         if (local !== undefined && local !== entry.answer)
@@ -115,6 +153,7 @@ export function resolveQuiz(
     if (
       official &&
       (official.byText.has(text) ||
+        official.aliases.has(text) ||
         (q.id >= official.min && q.id <= official.max))
     )
       return { error: "同版题号与题干无法对应" };

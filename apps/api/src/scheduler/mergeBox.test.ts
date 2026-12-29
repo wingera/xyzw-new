@@ -239,7 +239,8 @@ test("unchanged tower inventory stops further use and invalid positions fail val
   );
 });
 
-test("weirdTower claims daily tasks before and after climbing and retries once after 500ms settle delay", async () => {
+test("weirdTower claims daily tasks before and after climbing and retries once after 500ms settle delay", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-24T12:05:00+08:00") });
   const values = RoleSettingValuesSchema.parse({
     "dungeon.weirdTowerEnable": true,
     "dungeon.weirdTowerBox": true,

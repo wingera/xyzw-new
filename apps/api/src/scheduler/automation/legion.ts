@@ -17,11 +17,26 @@ import {
   type Plan,
 } from "./inspect.js";
 
+const divisions = z.array(id).max(16).optional();
 const war = z.object({
   id,
   season: id,
   legionWarType: id,
   serverDate: slashDate,
+  secondLegionWarType: divisions,
+  thirdLegionWarType_1: divisions,
+  thirdLegionWarType_2: divisions,
+  thirdLegionWarType_3: divisions,
+  thirdLegionWarType_4: divisions,
+  thirdLegionWarType_5: divisions,
+});
+const majorEvents = z.object({
+  success: z.literal(true).optional(),
+  warType: id,
+  legionRankList: z
+    .array(z.object({ id: numericId }))
+    .max(1000)
+    .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length),
 });
 const final = z.object({ id, seasonLegionWarType: id, serverDate: slashDate });
 const start = z.object({ firstMonthDate: slashDate });
@@ -79,13 +94,22 @@ async function majorEvent(ctx: Inspect): Promise<Plan> {
       .record(z.string(), z.unknown())
       .parse(await ctx.read("legionwar_getmajoreventslist", { date }));
     if (Object.keys(rawEvents).length === 0) continue;
-    const data = z
-      .object({
-        warType: id,
-        legionRankList: z.array(z.object({})).min(1).max(1000),
-      })
-      .parse(rawEvents);
-    check(data.warType === (replacements[0]?.seasonLegionWarType ?? 2));
+    // Ordinary months can report the division (e.g. 21) instead of type 2.
+    // A season final has its own date and type, never borrow a monthly division.
+    const data = majorEvents.parse(rawEvents);
+    const allowed = replacements[0]
+      ? [replacements[0].seasonLegionWarType]
+      : [
+          month.legionWarType,
+          ...(month.secondLegionWarType ?? []),
+          ...(month.thirdLegionWarType_1 ?? []),
+          ...(month.thirdLegionWarType_2 ?? []),
+          ...(month.thirdLegionWarType_3 ?? []),
+          ...(month.thirdLegionWarType_4 ?? []),
+          ...(month.thirdLegionWarType_5 ?? []),
+        ];
+    check(allowed.includes(data.warType));
+    if (data.legionRankList.length === 0) continue;
     return {
       reason: "领取已结束且有排名的大事件礼包 " + date,
       work: {
