@@ -21,7 +21,9 @@ import type {
   LineupApplicationReceipt,
   DuelSeries,
   FullLineupReceipt,
+  H5GamePreferences,
 } from "@xyzw/contracts";
+import { users } from "./auth.js";
 import { roles } from "./roles.js";
 const owner = () =>
   text("role_id")
@@ -116,6 +118,16 @@ export const presets = sqliteTable("h5_presets", {
   roleId: owner().primaryKey(),
   enabled: text({ mode: "json" }).$type<string[]>().notNull(),
 });
+export const h5GamePreferences = sqliteTable(
+  "h5_game_preferences",
+  {
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    serverId: integer("server_id").notNull(),
+    gameRoleId: text("game_role_id").notNull(),
+    settings: text({ mode: "json" }).$type<H5GamePreferences>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.serverId, t.gameRoleId] })],
+);
 export const bindings = sqliteTable("game_bindings", {
   roleId: owner().primaryKey(),
   encrypted: text().notNull(),

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { H5PreferenceContextSchema } from "./h5/preferences.js";
 import { H5CachedFilesSchema } from "./gameAssets.js";
 import { ArenaActionSchema, ArenaBatchActionSchema } from "./arena/arenaWorkspace.js";
 import { DuelSummarySchema, TowerProgressSchema } from "./rankings.js";
@@ -687,6 +688,7 @@ export const H5AuthContextSchema = z.strictObject({
     scripts: runtimeScripts,
     featurePlan: h5FeaturePlan.optional(),
     fileCache: H5CachedFilesSchema.optional(),
+    preferences: H5PreferenceContextSchema.optional(),
     expiresAt: z.int().positive(),
   }),
 });

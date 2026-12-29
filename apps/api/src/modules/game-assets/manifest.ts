@@ -24,6 +24,12 @@ import {
   readJson,
 } from "./files.js";
 
+// Per-request envelope metadata changes. Only the selected public data and
+// variant policy participate in the weak validator.
+export function publicIndex(index: GameAssetIndex, digest: string, variants: boolean) {
+  return { index, etag: 'W/"h5-1-' + digest + (variants ? '-ktx2"' : '-base"') };
+}
+
 const id = GameAssetIdSchema;
 const sha = GameAssetDigestSchema;
 const approval = z.strictObject({

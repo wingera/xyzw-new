@@ -191,14 +191,23 @@ export function gameAssetRoutes(
     {
       config: { public: true },
       schema: {
-        querystring: c.GameAssetTargetSchema,
-        response: response(c.GameAssetIndexSchema),
+        querystring: c.GameAssetIndexRequestSchema,
+        response: {
+          ...response(c.GameAssetIndexSchema),
+          304: z.unknown().meta({ type: "null", description: "已复核当前发布版本，无正文" }),
+        },
       },
     },
-    async (req) => {
-      const index = managed(() => store?.select(req.query));
-      if (!index) throw missing();
-      return success(req, index);
+    async (req, reply) => {
+      const active = managed(() => store?.publishedIndex(req.query));
+      if (!active) throw missing();
+      if (req.query.revalidate === "1") {
+        reply.header("Cache-Control", "private, no-cache, must-revalidate")
+          .header("ETag", active.etag);
+        if (req.headers["if-none-match"] === active.etag)
+          return reply.code(304).send(undefined);
+      }
+      return success(req, active.index);
     },
   );
   // Nginx discards client headers and sends the bytes from its internal alias.

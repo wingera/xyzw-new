@@ -341,6 +341,18 @@ test("public index and proxy gate exclude private, candidate, inactive, invalid 
     );
   }
   assert.equal((await status()).delivery.allowed, 3);
+  const url = indexUrl + "&revalidate=1";
+  const cold = await a.app.inject({ url });
+  assert.equal(cold.statusCode, 200);
+  assert.equal(cold.headers["cache-control"], "private, no-cache, must-revalidate");
+  const tag = String(cold.headers.etag);
+  assert.match(tag, /^W\/"h5-1-[a-f0-9]{64}-(base|ktx2)"$/);
+  const warm = () => a.app.inject({ url, headers: { "if-none-match": tag } });
+  const confirmed = await warm();
+  assert.equal(confirmed.statusCode, 304);
+  assert.equal(confirmed.headers.etag, tag);
+  assert.equal(confirmed.body, "");
+  assert.equal((await a.app.inject({ url: indexUrl + "&revalidate=0" })).statusCode, 400);
   for (const url of [
     "/api/v1/game-assets/index",
     indexUrl + "&device=1",
@@ -387,6 +399,9 @@ test("public index and proxy gate exclude private, candidate, inactive, invalid 
   assert.equal(diff.bundles[0]?.changed, 1);
   await post("/publish", { revision: 3, releaseId: "sample-2" }, 409);
   await post("/publish", { revision: 4, releaseId: "sample-2" });
+  const changed = await warm();
+  assert.equal(changed.statusCode, 200);
+  assert.notEqual(changed.headers.etag, tag);
   assert.equal((await a.app.inject({ url: other })).statusCode, 200);
   await job("/verify", { releaseId: "sample-2", repair: false });
   await post("/rollback", { revision: 5 });
@@ -397,6 +412,9 @@ test("public index and proxy gate exclude private, candidate, inactive, invalid 
   await post("/cleanup", { planId: "0".repeat(64) }, 409);
   assert.deepEqual(await post("/cleanup", { planId: plan.planId }), plan);
   await post("/mapping", { revision: 8, enabled: false });
+  const disabled = await warm();
+  assert.equal(disabled.statusCode, 404);
+  assert.equal(disabled.headers["cache-control"], "no-store");
   assert.equal((await a.app.inject({ url: objectPath })).statusCode, 404);
   assert.equal((await a.app.inject({ url: indexUrl })).statusCode, 404);
 });

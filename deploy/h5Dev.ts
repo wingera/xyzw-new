@@ -11,8 +11,12 @@ import {
   type ParsedPublicImageAsset,
 } from "@xyzw/shared";
 import type { Connect } from "vite";
-import type { H5CanvasGesture } from "@xyzw/contracts";
+import { H5_GAME_PREFERENCE_OPTIONS, type H5CanvasGesture, type H5PreferenceContext } from "@xyzw/contracts";
+import { installH5Preferences } from "../apps/web/src/features/game/h5/h5Preferences.ts";
+import { installH5Audio } from "../apps/web/src/features/game/h5/h5Audio.ts";
+import { installFrameRateController, type H5FrameWindow } from "../apps/web/src/features/game/h5/h5FrameRate.ts";
 import type {
+  GameAssetIndex,
   H5CachedFile,
   H5FeatureFailure,
   H5FeatureFailureReason,
@@ -121,7 +125,7 @@ function installMonsterH5Helpers() {
     hideChat: false,
     hideDuelHeader: false,
     longPress: true,
-    audio: true,
+    audio: false,
   };
   if (typeof win.__MONSTER_SETUP_LONG_PRESS_AUTO_CLICK__ === "function") return;
   win.__MONSTER_SETUP_LONG_PRESS_AUTO_CLICK__ = (initial?: boolean) => {
@@ -524,6 +528,12 @@ function shell(layout: (typeof layouts)[number], clientBuild?: string) {
   for (const key of ["platform", "style", "settings", "defines", "main", "engine"] as const)
     html = html.replaceAll("{{" + key + "}}", layout[key]);
   const bridgeArgs = [layout.login, clientBuild ?? null].map((value) => JSON.stringify(value));
+  bridgeArgs.push(
+    installH5Preferences.toString(),
+    JSON.stringify(H5_GAME_PREFERENCE_OPTIONS),
+    installH5Audio.toString(),
+    installFrameRateController.toString(),
+  );
   if (clientBuild) bridgeArgs.push(installH5FileCache.toString());
   const monsterRuntime = existsSync(featureRuntimePath)
     ? readFileSync(featureRuntimePath, "utf8")
@@ -663,7 +673,15 @@ export const localH5 = mountH5(root);
 
 // Runs before any game script. In a sandboxed frame the opaque origin offers
 // no storage, so the client's platform calls would otherwise throw.
-function bridge(login: string, clientBuild: string | null = null, installCache?: typeof installH5FileCache) {
+function bridge(
+  login: string,
+  clientBuild: string | null,
+  installPreferences: typeof installH5Preferences,
+  preferenceOptions: typeof H5_GAME_PREFERENCE_OPTIONS,
+  installAudio: typeof installH5Audio,
+  installFrames: typeof installFrameRateController,
+  installCache?: typeof installH5FileCache,
+) {
   const featureDeadline = Date.now() + 25_000;
   // Keep each launch isolated from other roles and previous launches.
   const opaque = window.origin === "null";
@@ -672,6 +690,7 @@ function bridge(login: string, clientBuild: string | null = null, installCache?:
     : window.parent !== window
       ? window.parent
       : window.opener;
+  let onPreference: ReturnType<typeof installH5Preferences>;
   for (const key of opaque || host ? ["localStorage", "sessionStorage"] : []) {
     const items = new Map<string, string>();
     const storage: Storage = {
@@ -680,6 +699,7 @@ function bridge(login: string, clientBuild: string | null = null, installCache?:
       },
       clear() {
         items.clear();
+        if (key === "localStorage") onPreference?.(null, null);
       },
       key(i) {
         return [...items.keys()][i] ?? null;
@@ -688,10 +708,15 @@ function bridge(login: string, clientBuild: string | null = null, installCache?:
         return items.get(String(k)) ?? null;
       },
       setItem(k, v) {
-        items.set(String(k), String(v));
+        const name = String(k);
+        const value = String(v);
+        items.set(name, value);
+        if (key === "localStorage") onPreference?.(name, value);
       },
       removeItem(k) {
-        items.delete(String(k));
+        const name = String(k);
+        items.delete(name);
+        if (key === "localStorage") onPreference?.(name, null);
       },
     };
     Object.defineProperty(window, key, { value: storage });
@@ -1071,6 +1096,7 @@ function bridge(login: string, clientBuild: string | null = null, installCache?:
         scripts?: unknown;
         featurePlan?: unknown;
         fileCache?: unknown;
+        preferences?: H5PreferenceContext;
         expiresAt?: unknown;
       };
     } | null = null;
@@ -1112,6 +1138,12 @@ function bridge(login: string, clientBuild: string | null = null, installCache?:
     } catch {
       return unavailable();
     }
+    // The engine is now loaded, but no game or extension has run. Restore the
+    // approved settings before Cocos caches its first reads and mute separately.
+    const frame = window as H5FrameWindow;
+    onPreference = installPreferences(frame, data.preferences, preferenceOptions, headers, signal);
+    installAudio(frame, signal);
+    installFrames(frame, frame.__xyzwPreferences?.fps ?? 60);
     report("bin");
     report("login");
     try {
@@ -1694,24 +1726,42 @@ function preview(
       typeof client.installRemoteAssetLoader !== "function"
     )
       return;
-    type SharedKtx2 = {
-      sha256: string;
-      bytes: number;
-      url: string;
-    };
-    type SharedEntry = {
-      path: string;
-      format: "png" | "webp" | "jpeg";
-      sha256: string;
-      bytes: number;
-      url: string;
-      ktx2?: SharedKtx2;
-    };
-    type SharedIndex = {
-      releaseId: string;
-      bundles: Map<string, { version: string; files: Map<string, SharedEntry> }>;
-    };
-    let sharedIndex: SharedIndex | null = null;
+    let sharedIndex: GameAssetIndex | null = null;
+    // Both full and delta releases are canonicalized by the publisher:
+    // bundles by name, files by path. Keep those sorted arrays and resolve
+    // just the requested image instead of rebuilding every URL on each boot.
+    function lookup<T, K extends keyof T>(rows: T[], key: K, target: string) {
+      let lo = 0, hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const row = rows[mid];
+        const value = row?.[key];
+        if (typeof value !== "string") return;
+        if (value === target) return row;
+        if (value < target) lo = mid + 1;
+        else hi = mid;
+      }
+    }
+    const validObject = (file: { sha256: string; bytes: number }) =>
+      typeof file?.sha256 === "string" && /^[0-9a-f]{64}$/.test(file.sha256) &&
+      Number.isSafeInteger(file.bytes) && file.bytes > 0 && file.bytes <= 16 * 1024 * 1024;
+    const objectUrl = (file: { sha256: string; format: string }) =>
+      "/game-assets/objects/" + file.sha256.slice(0, 2) + "/" + file.sha256 + "." + file.format;
+    function imageEntry(index: GameAssetIndex, parsed: ParsedPublicImageAsset) {
+      const bundle = lookup(index.bundles, "name", parsed.bundleName);
+      if (!bundle || bundle.version !== parsed.bundleVersion ||
+          !Array.isArray(bundle.files) || bundle.files.length > 20_000) return;
+      const file = lookup(bundle.files, "path", parsed.relativePath);
+      if (!file || !validObject(file) ||
+          (file.format !== "png" && file.format !== "webp" && file.format !== "jpeg")) return;
+      const variant = Array.isArray(file.variants) && file.variants.length <= 2
+        ? file.variants.find((v) => v?.format === "ktx2" && validObject(v))
+        : undefined;
+      return {
+        format: file.format, bytes: file.bytes, sha256: file.sha256, url: objectUrl(file),
+        ktx2: variant && { sha256: variant.sha256, bytes: variant.bytes, url: objectUrl(variant) },
+      };
+    }
     let hits = 0;
     let ktx2Hits = 0;
     let fallbacks = 0;
@@ -1912,7 +1962,7 @@ function preview(
           : sharedDefaults.build;
       const manifestVersion = sharedDefaults.manifestVersion;
       try {
-        const query = new URLSearchParams({ platform, build, manifestVersion });
+        const query = new URLSearchParams({ platform, build, manifestVersion, revalidate: "1" });
         const signals = [AbortSignal.timeout(sharedDefaults.indexTimeoutMs)];
         if (client.__xyzwH5Abort) signals.push(client.__xyzwH5Abort.signal);
         const res = await fetch(
@@ -1920,39 +1970,14 @@ function preview(
           {
             method: "GET",
             priority: "low",
-            credentials: "same-origin",
-            cache: "no-store",
+            credentials: "omit",
+            cache: "no-cache",
             redirect: "error",
             signal: AbortSignal.any(signals),
           },
         );
         if (!res.ok) return;
-        const body = (await res.json()) as {
-          ok?: boolean;
-          data?: {
-            schemaVersion?: number;
-            releaseId?: string;
-            platform?: string;
-            build?: string;
-            manifestVersion?: string;
-            bundles?: Array<{
-              name?: string;
-              version?: string;
-              files?: Array<{
-                path?: string;
-                format?: string;
-                sha256?: string;
-                bytes?: number;
-                variants?: Array<{
-                  format?: string;
-                  encoding?: string;
-                  sha256?: string;
-                  bytes?: number;
-                }>;
-              }>;
-            }>;
-          };
-        } | null;
+        const body = (await res.json()) as { ok?: boolean; data?: GameAssetIndex } | null;
         const data = body?.ok === true ? body.data : undefined;
         if (
           !data ||
@@ -1961,80 +1986,10 @@ function preview(
           data.build !== build ||
           data.manifestVersion !== manifestVersion ||
           typeof data.releaseId !== "string" ||
-          !Array.isArray(data.bundles)
-        )
-          return;
-        const bundles = new Map<
-          string,
-          { version: string; files: Map<string, SharedEntry> }
-        >();
-        let processed = 0;
-        for (const b of data.bundles) {
-          if (
-            typeof b?.name !== "string" ||
-            typeof b.version !== "string" ||
-            !Array.isArray(b.files)
-          )
-            continue;
-          const files = new Map<string, SharedEntry>();
-          for (const f of b.files) {
-            if (++processed % 1024 === 0) {
-              await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-              if (client.__xyzwH5Abort?.signal.aborted) return;
-            }
-            if (
-              typeof f?.path !== "string" ||
-              (f.format !== "png" && f.format !== "webp" && f.format !== "jpeg") ||
-              typeof f.sha256 !== "string" ||
-              !/^[0-9a-f]{64}$/.test(f.sha256) ||
-              typeof f.bytes !== "number" ||
-              !Number.isSafeInteger(f.bytes) ||
-              f.bytes <= 0
-            )
-              continue;
-            const ktx2Raw = Array.isArray(f.variants)
-              ? f.variants.find(
-                  (v) =>
-                    v?.format === "ktx2" &&
-                    typeof v.sha256 === "string" &&
-                    /^[0-9a-f]{64}$/.test(v.sha256) &&
-                    typeof v.bytes === "number" &&
-                    Number.isSafeInteger(v.bytes) &&
-                    v.bytes > 0,
-                )
-              : undefined;
-            files.set(f.path, {
-              path: f.path,
-              format: f.format,
-              sha256: f.sha256,
-              bytes: f.bytes,
-              url:
-                "/game-assets/objects/" +
-                f.sha256.slice(0, 2) +
-                "/" +
-                f.sha256 +
-                "." +
-                f.format,
-              ...(ktx2Raw
-                ? {
-                    ktx2: {
-                      sha256: ktx2Raw.sha256!,
-                      bytes: ktx2Raw.bytes!,
-                      url:
-                        "/game-assets/objects/" +
-                        ktx2Raw.sha256!.slice(0, 2) +
-                        "/" +
-                        ktx2Raw.sha256! +
-                        ".ktx2",
-                    },
-                  }
-                : {}),
-            });
-          }
-          bundles.set(b.name, { version: b.version, files });
-        }
-        if (client.__xyzwH5Abort?.signal.aborted) return;
-        sharedIndex = { releaseId: data.releaseId, bundles };
+          !Array.isArray(data.bundles) || data.bundles.length > 4096 ||
+          client.__xyzwH5Abort?.signal.aborted
+        ) return;
+        sharedIndex = data;
         postAssetStatus();
       } catch {
         sharedIndex = null;
@@ -2143,11 +2098,7 @@ function preview(
           downloader.bundleVers ?? client._CCSettings?.bundleVers;
         const parsed = parsePublicImage(url, bundleVers);
         if (!parsed) return origDownload(id, url, ext, options, onComplete);
-        const bundle = activeIndex.bundles.get(parsed.bundleName);
-        const entry =
-          bundle && parsed.bundleVersion === bundle.version
-            ? bundle.files.get(parsed.relativePath)
-            : undefined;
+        const entry = imageEntry(activeIndex, parsed);
         if (!entry || !globalThis.crypto?.subtle)
           return origDownload(id, url, ext, options, onComplete);
         const pageAbort = client.__xyzwH5Abort?.signal;

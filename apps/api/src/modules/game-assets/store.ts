@@ -41,6 +41,7 @@ import {
 } from "./files.js";
 import {
   approvedManifest,
+  publicIndex,
   approvedSources,
   buildIndex,
   diffBundles,
@@ -222,6 +223,9 @@ export class GameAssetStore {
     return index;
   }
   select(target: GameAssetTarget) {
+    return this.publishedIndex(target)?.index;
+  }
+  publishedIndex(target: GameAssetTarget) {
     const control = this.catalog.control();
     if (!control.enabled || !control.current) return;
     try {
@@ -258,7 +262,7 @@ export class GameAssetStore {
           index,
         };
       }
-      return this.selected.index;
+      return publicIndex(this.selected.index, row.indexHash, variantsEnabled);
     } catch {
       /* A broken index never falls back to another version. */
     }

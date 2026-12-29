@@ -23,6 +23,9 @@ export const GameAssetTargetSchema = z.strictObject({
   build: version,
   manifestVersion: version,
 });
+export const GameAssetIndexRequestSchema = GameAssetTargetSchema.extend({
+  revalidate: z.literal("1").optional(),
+});
 export const GameAssetVariantSchema = z.strictObject({
   format: z.enum(["ktx2"]),
   encoding: z.enum(["etc1s", "uastc"]),

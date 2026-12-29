@@ -6,6 +6,7 @@ export * from "./game.js";
 export * from "./admin.js";
 export * from "./settings.js";
 export * from "./gameplay.js";
+export * from "./h5/preferences.js";
 export * from "./lineupApplications.js";
 export * from "./roleSessions.js";
 export * from "./gameQueries.js";

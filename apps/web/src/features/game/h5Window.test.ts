@@ -538,3 +538,34 @@ test("H5 feature status tracks available/loaded/failed per window, isolates dual
     failed: [],
   });
 });
+
+test("an explicit close drains pending settings before releasing the lease, with a deadline", async () => {
+  for (const outcome of ["saved", "timeout", "logout"] as const) {
+    const h = createHarness();
+    const { controller } = h;
+    controller.openGameWindow(ROLE_ID, BIN_ID);
+    await h.flushMicrotasks();
+    const session = controller.useStore.getState().sessions[ROLE_ID]!;
+    let finish!: () => void;
+    let flushes = 0;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    controller.attachGameFrame(ROLE_ID, session.launchSeq, {
+      contentWindow: {
+        postMessage() {},
+        __xyzwPreferences: { flush() { flushes++; return pending; } },
+      },
+    });
+    controller.closeGameWindow(ROLE_ID);
+    controller.closeGameWindow(ROLE_ID);
+    assert.equal(flushes, 1);
+    assert.equal(h.closedLeases.length, 0);
+    if (outcome === "timeout")
+      [...h.timers.values()].find((t) => t.ms === 1800)!.fn();
+    if (outcome === "logout") h.triggerAuthChange();
+    if (outcome !== "saved") assert.equal(h.closedLeases.length, 1);
+    finish();
+    await h.flushMicrotasks();
+    assert.equal(h.closedLeases.length, 1);
+    assert.equal(h.timers.size, 0);
+  }
+});

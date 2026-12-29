@@ -119,6 +119,29 @@ export function h5AuthRoutes(
       return reply.type("application/octet-stream").send(file.bytes);
     },
   );
+  app.put(
+    "/api/h5/sessions/preferences",
+    {
+      config: h5RequestConfig(60),
+      bodyLimit: 1024,
+      schema: {
+        headers: c.H5RuntimeHeadersSchema.extend(c.CsrfHeaderSchema.shape),
+        body: c.H5GamePreferencesSchema,
+        response: envelope(c.H5PreferencesSavedSchema),
+      },
+    },
+    async (req) => {
+      const name = req.headers["x-h5-cookie"];
+      tasks.saveH5Preferences(
+        identity(req).session.family,
+        name,
+        secretOf(req.cookies, name),
+        req.headers["x-h5-device"],
+        req.body,
+      );
+      return { success: true as const, data: { saved: true as const } };
+    },
+  );
   app.post(
     "/api/h5/sessions/heartbeat",
     {

@@ -225,6 +225,13 @@
       "when": 1798299068847,
       "tag": "0031_task_logs_created",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1798541230802,
+      "tag": "0032_h5_game_preferences",
+      "breakpoints": true
     }
   ]
 }

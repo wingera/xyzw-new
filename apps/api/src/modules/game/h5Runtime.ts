@@ -1,8 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, gt, isNull } from "drizzle-orm";
+import { H5GamePreferencesSchema, type H5GamePreferences } from "@xyzw/contracts";
 import type { GameFileCacheName, H5AuthContext, H5CachedFile, H5CachedFileQuery, H5Context, H5IdentityQuery, H5Lease } from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
 import type { gameData } from "../../config/gameData.js";
+import { h5GamePreferences } from "../../db/schema/game.js";
 import { sessions } from "../../db/schema/auth.js";
 import type { Role } from "../../db/schema/roles.js";
 import { iso } from "../../plugins/auth.js";
@@ -378,6 +380,46 @@ export function createH5Runtime({
       Buffer.from(bytes),
     );
   }
+  function preferencesFor(entry: Player) {
+    const { gameRoleId, serverId } = entry.identity;
+    const row = db
+      .select({ settings: h5GamePreferences.settings })
+      .from(h5GamePreferences)
+      .where(and(
+        eq(h5GamePreferences.userId, entry.owner),
+        eq(h5GamePreferences.serverId, serverId),
+        eq(h5GamePreferences.gameRoleId, gameRoleId),
+      ))
+      .get();
+    const parsed = H5GamePreferencesSchema.safeParse(row?.settings);
+    return { gameRoleId, values: parsed.success ? parsed.data : {} };
+  }
+
+  function saveH5Preferences(
+    family: string,
+    cookieName: string,
+    secret: string,
+    device: string,
+    settings: H5GamePreferences,
+  ) {
+    const { entry, auth } = authenticate(family, cookieName, secret, device, false);
+    if (!auth.initialized) throw conflict();
+    // The reservation is exclusive across workbench aliases of this identity.
+    // A replaced/closed session cannot redirect or overwrite a new one.
+    const { gameRoleId, serverId } = entry.identity;
+    db.insert(h5GamePreferences)
+      .values({ userId: entry.owner, gameRoleId, serverId, settings })
+      .onConflictDoUpdate({
+        target: [
+          h5GamePreferences.userId,
+          h5GamePreferences.serverId,
+          h5GamePreferences.gameRoleId,
+        ],
+        set: { settings },
+      })
+      .run();
+  }
+
   function h5AuthContext(
     family: string,
     cookieName: string,
@@ -398,6 +440,7 @@ export function createH5Runtime({
     const result = collect(current, entry, (bytes) => ({
       accountBase64: bytes.toString("base64"),
       filename: entry.context.binId + ".bin",
+      preferences: preferencesFor(entry),
       scripts: published,
       ...(fileCache ? { fileCache } : {}),
       ...(Object.keys(plan.requires).length || plan.blocked.length
@@ -476,6 +519,7 @@ export function createH5Runtime({
       closeH5,
       issueH5Session,
       h5AuthContext,
+      saveH5Preferences,
       checkH5CachedFile,
       h5Heartbeat,
       h5Bundle,

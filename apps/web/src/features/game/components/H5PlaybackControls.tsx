@@ -9,7 +9,6 @@ import {
   getSameOriginH5Window,
   initializeH5FrameRate,
   isH5FpsOption,
-  loadSavedH5Fps,
   readH5FrameRateFromWindow,
   saveH5Fps,
 } from "../h5/h5FrameRate";
@@ -25,14 +24,15 @@ export function H5PlaybackControls({
 }) {
   const isAdmin = useAuthStore((state) => state.user?.role === "admin");
   const [fps, setFps] = useState<number | undefined>(() => {
-    const saved = loadSavedH5Fps();
-    if (saved !== null) return saved;
     return readH5FrameRateFromWindow(getSameOriginH5Window(frame));
   });
   const [muted, setMuted] = useState(() => {
-    const audio = getSameOriginH5Window(frame)?.cc?.audioEngine;
-    return audio?.getMusicVolume?.() === 0 && audio.getEffectsVolume?.() === 0;
+    const win = getSameOriginH5Window(frame);
+    const audio = win?.cc?.audioEngine;
+    return win?.__xyzwAudio?.muted ??
+      (audio?.getMusicVolume?.() === 0 && audio.getEffectsVolume?.() === 0);
   });
+  const [saveFailed, setSaveFailed] = useState(false);
   const [volumes, setVolumes] = useState({ music: 1, effects: 1 });
 
   useEffect(() => {
@@ -40,16 +40,27 @@ export function H5PlaybackControls({
     if (!win?.cc?.game) return;
     try {
       initializeH5FrameRate(win);
-      const current = readH5FrameRateFromWindow(win);
-      if (current !== undefined) setFps(current);
+      const update = () => {
+        setFps(readH5FrameRateFromWindow(win));
+        setSaveFailed(!!win.__xyzwPreferences?.failed);
+        if (win.__xyzwAudio) setMuted(win.__xyzwAudio.muted);
+      };
+      update();
+      return win.__xyzwPreferences?.subscribe(update);
     } catch {
       // Keep UI usable even if runtime is still initializing.
     }
   }, [frame]);
 
   function toggleAudio() {
-    const audio = getSameOriginH5Window(frame)?.cc?.audioEngine;
+    const win = getSameOriginH5Window(frame);
+    const audio = win?.cc?.audioEngine;
     try {
+      if (win?.__xyzwAudio) {
+        win.__xyzwAudio.setMuted(!win.__xyzwAudio.muted);
+        setMuted(win.__xyzwAudio.muted);
+        return;
+      }
       if (!audio) throw new Error();
       if (!muted) {
         setVolumes({
@@ -77,7 +88,8 @@ export function H5PlaybackControls({
           try {
             if (!isH5FpsOption(next)) throw new Error();
             if (!applyH5FrameRateToWindow(win, next)) throw new Error();
-            saveH5Fps(next);
+            if (win?.__xyzwPreferences) win.__xyzwPreferences.chooseFps(next);
+            else saveH5Fps(next);
             setFps(next);
           } catch {
             onError("当前游戏画面暂时无法切换帧率。");
@@ -102,6 +114,7 @@ export function H5PlaybackControls({
       >
         {muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
       </Button>
+      {saveFailed && <span role="status">设置未保存，正在重试</span>}
       {isAdmin && <H5CommandDebugButton frame={frame} roleId={roleId} />}
     </div>
   );

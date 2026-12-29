@@ -15,6 +15,7 @@ import {
   launchH5,
   renewH5,
 } from "./api";
+import type { H5Preferences } from "./h5/h5Preferences";
 import { h5ClientPath } from "./h5Client";
 
 export type H5SessionPhase =
@@ -103,7 +104,10 @@ export interface H5LaunchMeta {
 }
 
 export interface H5FrameTarget {
-  contentWindow: { postMessage(message: unknown, targetOrigin: string): void } | null;
+  contentWindow: {
+    postMessage(message: unknown, targetOrigin: string): void;
+    __xyzwPreferences?: Pick<H5Preferences, "flush">;
+  } | null;
 }
 
 export interface H5ControllerDeps {
@@ -535,11 +539,34 @@ export function createH5WorkbenchController(deps: H5ControllerDeps) {
       stop(FATAL_REASONS[parsed.data.code], true);
     }
 
+    const finishClose = () => stop("内嵌游戏已结束，角色占用已释放。", false);
+    let closing = false;
     function close() {
-      stop("内嵌游戏已结束，角色占用已释放。", false);
+      if (closing || signal.aborted) return;
+      closing = true;
+      // Give the last change a bounded chance to reach the server before
+      // releasing the lease. Logout and forced stops always take precedence.
+      const attached = frames.get(roleId);
+      try {
+        const saving = attached?.launchSeq === launchSeq
+          ? attached.frame.contentWindow?.__xyzwPreferences?.flush()
+          : undefined;
+        if (saving) {
+          const timeout = deps.setTimeout(finishClose, 1800);
+          const done = () => {
+            deps.clearTimeout(timeout);
+            finishClose();
+          };
+          void saving.then(done, done);
+          return;
+        }
+      } catch {
+        // A detached or inaccessible frame must not trap its lease.
+      }
+      finishClose();
     }
 
-    const unsubscribeAuth = deps.subscribeAuthUserChange(close);
+    const unsubscribeAuth = deps.subscribeAuthUserChange(finishClose);
     deps.addWindowListener("message", onMessage, { signal });
     deps.addWindowListener("pagehide", close, { signal });
 

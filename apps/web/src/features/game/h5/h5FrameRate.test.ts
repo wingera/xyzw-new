@@ -148,3 +148,36 @@ test("a stall drops obsolete deadlines and repeated setup preserves a user's cho
   assert.equal(stepFrames(60, 1000 / 60, 2000), 30);
   assert.equal(rafQueue.size, 1);
 });
+
+test("60 FPS stays on cadence from the first draw across high-refresh displays and jitter", () => {
+  for (const hz of [60, 75, 90, 120, 144, 165, 240]) {
+    const { win, game, director, rafQueue } = createMockH5Window();
+    game._prepared = false;
+    game._intervalId = 0;
+    const abort = win.__xyzwH5Abort = new AbortController();
+    const stamps: number[] = [];
+    director.mainLoop = (now?: number) => { stamps.push(now!); };
+    initializeH5FrameRate(win);
+    assert.equal(rafQueue.size, 0);
+    game._prepared = true;
+    game._setAnimFrame();
+    game._runMainLoop();
+    const stale = [...rafQueue.values()][0]!;
+    game._runMainLoop();
+    stale(0);
+    for (let i = 0; i < hz * 20; i++) {
+      const entries = [...rafQueue.values()];
+      assert.equal(entries.length, 1);
+      rafQueue.clear();
+      entries[0]!(i * 1000 / hz + Math.sin(i * 0.47) * 0.65);
+    }
+    assert.equal(stamps.length, 1200, String(hz));
+    assert.ok(stamps.every((now, i) =>
+      Math.abs(now - i * 1000 / 60) <= 1000 / hz * 0.7 + 1), String(hz));
+    const staleAfterClose = [...rafQueue.values()][0]!;
+    abort.abort();
+    staleAfterClose(21_000);
+    assert.equal(rafQueue.size, 0);
+    assert.equal(stamps.length, 1200);
+  }
+});

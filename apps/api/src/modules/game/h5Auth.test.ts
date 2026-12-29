@@ -374,6 +374,7 @@ test("H5 runtime routes are part of the generated OpenAPI document", async (t) =
     ["/api/h5/features/{name}/bundle", "get"],
     ["/api/h5/sessions/context", "get"],
     ["/api/h5/sessions/heartbeat", "post"],
+    ["/api/h5/sessions/preferences", "put"],
   ] as const) {
     const route = spec.json().paths[path][method];
     for (const name of ["x-h5-cookie", "x-h5-device"]) {
@@ -1195,4 +1196,73 @@ test("H5 cache binds authenticated context, exact manifest, ETag and active leas
     (await request(path, got.headers.etag as string)).statusCode,
     401,
   );
+});
+
+test("only initialized, live H5 sessions can replace their own finite settings", async (t) => {
+  const a = await setup(t);
+  await upload(a, a.id);
+  const other = await a.client();
+  await other.call("register", 200, { ...account(), username: "Other", email: "other@example.org" });
+  const url = "/api/h5/sessions/preferences";
+  const { leaseId } = c.H5LaunchSchema.parse(await a.call(a.base + "launch"));
+  const page = await issue(a, leaseId);
+  const { name, value } = page.cookie;
+  const write = (payload: object, client = a as Pick<Client, "cookies" | "token">,
+    device = DEVICE, csrf = true) => a.app.inject({
+    url,
+    method: "PUT",
+    cookies: { ...client.cookies, [name]: value },
+    headers: { origin, "x-h5-cookie": name, "x-h5-device": device,
+      ...(csrf && { "x-csrf-token": client.token }) },
+    payload,
+  });
+  const values = {
+    MUSIC_OPEN: "false", SOUND_OPEN: "true", VIBRATE_OPEN: "false",
+    CLICK_EFFECT_OPEN: "true", SIMPLIFY_FLY_NUMBER: "true", PRIVACY_OPEN: "false",
+    ClientFPS: "120", PIXEL_LEVEL: "2", AFK_GAP: "3",
+  };
+  assert.equal((await write(values, a, OTHER_DEVICE)).statusCode, 409);
+  const first = c.H5AuthContextSchema.parse((await page.request()).json()).data;
+  assert.deepEqual(first.preferences, { gameRoleId: "r1", values: {} });
+  assert.equal((await write(values, a, DEVICE, false)).statusCode, 403);
+  assert.equal((await write(values, other)).statusCode, 401);
+  const guest = await a.client();
+  assert.equal((await write(values, guest)).statusCode, 401);
+  for (const bad of [
+    { gameRoleId: "r2" }, { bin_file_list: "true" }, { token: "false" },
+    { MUSIC_OPEN: true }, { SOUND_OPEN: "on" }, { ClientFPS: "144" },
+    { PIXEL_LEVEL: "-1" }, { AFK_GAP: "4" }, { VIBRATE_OPEN: { enabled: true } },
+  ]) assert.equal((await write(bad)).statusCode, 400);
+  assert.equal((await write({ SOUND_OPEN: "0".repeat(1100) })).statusCode, 413);
+  const saved = await write(values);
+  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.headers["cache-control"], "no-store");
+  assert.equal(saved.cookies.length, 0);
+  c.H5PreferencesSavedSchema.parse(saved.json());
+  assert.equal((await page.request()).statusCode, 409);
+  await a.call(a.base + "close", 200, { leaseId });
+  assert.equal((await write({})).statusCode, 401);
+
+  async function read(client: typeof other, base: string) {
+    const lease = c.H5LaunchSchema.parse(await client.call(base + "launch"));
+    const launched = await issue({ ...a, ...client }, lease.leaseId, base);
+    const response = await launched.request("GET", OTHER_DEVICE);
+    const data = c.H5AuthContextSchema.parse(response.json()).data;
+    await client.call(base + "close", 200, { leaseId: lease.leaseId });
+    return data.preferences?.values;
+  }
+  assert.deepEqual(await read(a, a.base), values);
+  for (const [client, role, server] of [
+    [other, "r1", 28], [a, "r2", 28], [a, "r1", 29],
+  ] as const) {
+    const { id } = c.RoleSummarySchema.parse(await client.call("/roles", 200, {
+      name: role + "-" + server, server: String(server - 27), rawToken: h5Login(role),
+    }));
+    await upload(client, id, h5File(role, server));
+    assert.deepEqual(await read(client, "/game/roles/" + id + "/h5/"), {});
+  }
+  assert.deepEqual(await read(a, a.base), values);
+  assert.ok(a.db.select().from(auditLogs).all().some(
+    (row) => row.action === "PUT " + url && row.status === 200,
+  ));
 });
