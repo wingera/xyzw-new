@@ -8,7 +8,7 @@ import {
   parseBattleVersion,
 } from "@xyzw/protocol";
 import { chooseArenaTarget, type ArenaSelection } from "./arena/targeting.js";
-import { shanghaiDay } from "./reports.js";
+import { remainingFreeAttempts } from "./resources/freeAttempts.js";
 import { readBatchBalances } from "./resources.js";
 import type { Send } from "./actions.js";
 
@@ -20,17 +20,11 @@ export const ARENA_MIN_LEVEL = 401;
 export const ARENA_MAX_FREE_PER_DAY = 3;
 
 export function freeArenaRemaining(data: unknown, now = Date.now()) {
-  const counters = parseArenaFreeCounters(data);
-  if (
-    !counters ||
-    counters.lastAt > now + 300_000 ||
-    (!counters.lastAt && counters.used)
-  )
-    return null;
-  return counters.lastAt > 0 &&
-    shanghaiDay(counters.lastAt) === shanghaiDay(now)
-    ? Math.max(0, ARENA_MAX_FREE_PER_DAY - counters.used)
-    : ARENA_MAX_FREE_PER_DAY;
+  return remainingFreeAttempts(
+    parseArenaFreeCounters(data),
+    ARENA_MAX_FREE_PER_DAY,
+    now,
+  );
 }
 
 export function arenaBalance(data: unknown, now = Date.now()) {

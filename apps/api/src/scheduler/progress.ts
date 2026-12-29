@@ -1,16 +1,21 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import {
-  gameDate,
-  runScheduledResource,
-  type Send,
-} from "../modules/game/actions.js";
+import { parseArenaFreeCounters, parseFishingCounters } from "@xyzw/protocol";
+import { gameDate, type Send } from "../modules/game/actions.js";
 import { formation } from "../modules/game/formation.js";
-import { defaultPaceWait, type PaceWait } from "../modules/game/battles.js";
 import {
-  dataVersion,
-  type Definitions,
-} from "./automation/definitions.js";
+  ARENA_HELPER_PACE_MS,
+  ARENA_MAX_FREE_PER_DAY,
+  arenaLevelAllowed,
+  arenaSession,
+  defaultPaceWait,
+  MONTHLY_FISH_PACE_MS,
+  type PaceWait,
+} from "../modules/game/battles.js";
+import { remainingFreeAttempts } from "../modules/game/resources/freeAttempts.js";
+import { monthlyPeriod } from "../modules/game/monthly.js";
+import { readBatchBalances } from "../modules/game/resources.js";
+import { dataVersion, type Definitions } from "./automation/definitions.js";
 import { state } from "./dailyState.js";
 import { GameFailure } from "./gameFailure.js";
 import type { Settings } from "./shops.js";
@@ -369,35 +374,240 @@ export async function runFishPointExchange(
   }
 }
 
+const FISH_TIME_KEY = "artifact:normal:lottery:time";
+const FISH_COUNT_KEY = "ar:normal:lo:cnt";
+const ARENA_FREE_KEY = "area:arena:last";
+const counterMap = z.record(z.string(), z.unknown()).optional();
+const roleCounterBags = z.object({
+  role: z
+    .object({
+      statistics: counterMap,
+      stat: counterMap,
+      statisticsTime: counterMap,
+    })
+    .optional(),
+});
+// A truncated role profile is not proof that a counter has never existed.
+function freeCounter(data: unknown, kind: "fish" | "arena", now = Date.now()) {
+  const fish = kind === "fish";
+  const limit = fish ? 3 : ARENA_MAX_FREE_PER_DAY;
+  const parsed = fish
+    ? parseFishingCounters(data)
+    : parseArenaFreeCounters(data);
+  if (parsed) {
+    const free = remainingFreeAttempts(parsed, limit, now);
+    // Never let clamping to zero mask a jump from two used to four.
+    if (free === null || parsed.used > limit) return null;
+    return { free, lastAt: parsed.lastAt, used: parsed.used };
+  }
+  const role = roleCounterBags.safeParse(data).data?.role;
+  if (!role?.statisticsTime || !(role.statistics || role.stat)) return null;
+  const keys = fish ? [FISH_COUNT_KEY, FISH_TIME_KEY] : [ARENA_FREE_KEY];
+  const bags = [role.statistics, role.stat, role.statisticsTime];
+  if (bags.some((bag) => bag && keys.some((key) => Object.hasOwn(bag, key))))
+    return null;
+  return { free: limit, lastAt: null, used: null };
+}
+
+type FreeCounter = ReturnType<typeof freeCounter>;
+function unchanged(before: FreeCounter, after: FreeCounter) {
+  return (
+    before &&
+    after &&
+    before.free === after.free &&
+    before.used === after.used &&
+    before.lastAt === after.lastAt
+  );
+}
+const freeReceipt = z.object({
+  success: z.literal(true).optional(),
+  cost: z.array(z.unknown()).max(0).optional(),
+});
+
+export async function runFreeFishing(
+  send: Send,
+  settings: Settings,
+  day: string,
+  reserve: () => boolean,
+  log: (message: string, level?: "warn") => void,
+  wait: PaceWait = defaultPaceWait,
+  initial?: unknown,
+): Promise<"done" | "skipped" | "attempted"> {
+  const active = () =>
+    gameDate() === day &&
+    settings()["living.normalFish"] &&
+    !settings()["living.normalFishMonthly"];
+  if (!active()) return "skipped";
+  const read = async () => {
+    const data = await send("role_getroleinfo");
+    return {
+      rods: readBatchBalances(data, ["normal-fishing-rod"])[0]!.value,
+      counter: freeCounter(data, "fish"),
+    };
+  };
+  let before = await read();
+  if (
+    !before.counter ||
+    (initial !== undefined &&
+      !unchanged(freeCounter(initial, "fish"), before.counter))
+  ) {
+    log("免费钓鱼次数状态异常，跳过免费钓鱼", "warn");
+    return "skipped";
+  }
+  if (before.counter.free <= 0) {
+    log("今日 3 次免费钓鱼已用完，跳过");
+    return "skipped";
+  }
+  let fished = 0;
+  while (fished < 3 && active() && before.counter && before.counter.free > 0) {
+    if (fished > 0) {
+      await wait(MONTHLY_FISH_PACE_MS);
+      if (!active()) break;
+      const fresh = await read();
+      if (!active()) break;
+      if (
+        fresh.rods !== before.rods ||
+        !unchanged(before.counter, fresh.counter)
+      ) {
+        log("等待期间鱼竿或免费次数变化，停止免费钓鱼", "warn");
+        break;
+      }
+    } else if (!reserve()) return "attempted";
+    const reply = await send("artifact_lottery", {
+      type: 1,
+      newFree: true,
+      lotteryNumber: 1,
+    });
+    if (gameDate() !== day) throw new Error("Fishing day changed");
+    const after = await read();
+    if (after.rods !== before.rods)
+      throw new Error("Free fishing rod balance changed");
+    if (
+      gameDate() !== day ||
+      !freeReceipt.safeParse(reply).success ||
+      after.counter?.free !== before.counter.free - 1
+    )
+      throw new Error("Free fishing progress not confirmed");
+    fished++;
+    before = after;
+  }
+  if (!fished) return "skipped";
+  const left = before.counter!.free;
+  log("免费钓鱼已回读确认 " + fished + " 次（剩余免费 " + left + " 次）");
+  return "done";
+}
+
 export async function runDailyArena(
   send: Send,
   settings: Settings,
   slot: ReturnType<Settings>["daily.arenaFormation"],
   day: string,
   log: (message: string, level?: "warn") => void,
-  wait?: PaceWait,
-): Promise<"done" | "skipped"> {
+  wait: PaceWait = defaultPaceWait,
+  reserve?: () => boolean,
+  initial?: unknown,
+): Promise<"done" | "skipped" | "attempted"> {
+  const active = () =>
+    gameDate() === day &&
+    monthlyPeriod().arenaOpen &&
+    settings()["daily.arena"] &&
+    settings()["daily.arenaFormation"] === slot;
+  const read = async () => {
+    const data = await send("role_getroleinfo");
+    return {
+      tickets: readBatchBalances(data, ["arena-ticket"])[0]!.value,
+      counter: freeCounter(data, "arena"),
+      levelOk: arenaLevelAllowed(data, true),
+    };
+  };
+  if (!active()) return "skipped";
+  let before = await read();
+  if (!active()) return "skipped";
+  if (!before.levelOk) {
+    log("未确认主线关卡已达 401 关，跳过每日竞技场");
+    return "skipped";
+  }
+  if (
+    !before.counter ||
+    (initial !== undefined &&
+      !unchanged(freeCounter(initial, "arena"), before.counter))
+  ) {
+    log("竞技场免费次数状态异常，跳过每日竞技场", "warn");
+    return "skipped";
+  }
+  if (before.counter.free <= 0) {
+    log("今日 3 次免费竞技场已用完，跳过");
+    return "skipped";
+  }
+  const guard = () => {
+    if (!active()) throw new Error("Arena plan changed");
+  };
   try {
-    const outcome = await formation(send, slot, () =>
-      runScheduledResource(
-        (cmd, payload) => {
-          const latest = settings();
+    let fought = 0;
+    let attempted = false;
+    await formation(
+      send,
+      slot,
+      async () => {
+        const prepare = arenaSession(send, guard);
+        while (
+          fought < ARENA_MAX_FREE_PER_DAY &&
+          active() &&
+          before.counter &&
+          before.counter.free > 0
+        ) {
+          if (fought > 0) {
+            await wait(ARENA_HELPER_PACE_MS);
+            guard();
+          }
+          const fight = await prepare();
+          if (!fight) {
+            log(
+              fought
+                ? "竞技场暂无更多可挑战对手，已停止"
+                : "竞技场暂无可挑战对手，已跳过",
+            );
+            break;
+          }
+          // Switching formations and selecting a target both yield to the server.
+          // The earlier allowance must still be intact immediately before combat.
+          const fresh = await read();
+          guard();
+          if (
+            !fresh.levelOk ||
+            fresh.tickets !== before.tickets ||
+            !unchanged(before.counter, fresh.counter)
+          ) {
+            log("准备期间门票、关卡或免费次数变化，停止每日竞技场", "warn");
+            break;
+          }
+          if (!fought && reserve && !reserve()) {
+            attempted = true;
+            return;
+          }
+          const reply = await fight();
+          if (gameDate() !== day) throw new Error("Arena day changed");
+          const after = await read();
+          if (after.tickets !== before.tickets)
+            throw new Error("Free arena ticket balance changed");
           if (
             gameDate() !== day ||
-            !latest["daily.arena"] ||
-            latest["daily.arenaFormation"] !== slot
+            !freeReceipt.safeParse(reply).success ||
+            after.counter?.free !== before.counter.free - 1
           )
-            throw new Error("Arena plan changed");
-          return send(cmd, payload);
-        },
-        { actionId: "arena", count: 1 },
-        wait,
-      ),
+            throw new Error("Free arena progress not confirmed");
+          fought++;
+          before = after;
+        }
+      },
+      guard,
     );
-    if ("arenaStopped" in outcome && outcome.arenaStopped) {
-      log("竞技场暂无可挑战对手，已跳过");
-      return "skipped";
-    }
+    if (attempted) return "attempted";
+    if (!fought) return "skipped";
+    const left = before.counter.free;
+    log(
+      "每日免费竞技场已回读确认 " + fought + " 场（剩余免费 " + left + " 次）",
+    );
     return "done";
   } catch (error) {
     if (error instanceof Error) {

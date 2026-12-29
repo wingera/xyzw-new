@@ -62,6 +62,21 @@ export const commands = {
     payload: z.strictObject({ achievementId: id.max(10000) }),
     response,
   },
+  task_claimdailypoint: {
+    title: "领取日常任务积分",
+    payload: z.strictObject({ taskId: id.max(1000) }),
+    response,
+  },
+  task_claimdailyreward: {
+    title: "领取日常活跃度奖励",
+    payload: z.strictObject({ rewardId: id.max(1000) }),
+    response,
+  },
+  task_claimweekreward: {
+    title: "领取周常活跃度奖励",
+    payload: z.strictObject({ rewardId: id.max(1000) }),
+    response,
+  },
   lordweapon_changedefaultweapon: {
     title: "切换玩具",
     payload: z.strictObject({ weaponId: z.int().nonnegative() }),
@@ -456,6 +471,20 @@ export const commands = {
   fight_startdungeon: {
     title: "挑战咸王梦境",
     payload: z.strictObject({ heroId: id.min(101).max(599) }),
+    response,
+  },
+  dungeon_selecthero: {
+    title: "咸王梦境开局选将",
+    payload: z.strictObject({
+      battleTeam: z
+        .record(z.string().regex(/^[0-4]$/), id.min(101).max(599))
+        .refine(
+          (t) =>
+            Object.keys(t).length >= 1 &&
+            Object.keys(t).length <= 5 &&
+            new Set(Object.values(t)).size === Object.keys(t).length,
+        ),
+    }),
     response,
   },
   artifact_exchange: query("钓鱼积分兑换"),

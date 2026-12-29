@@ -211,15 +211,17 @@ test("parseArenaFreeCounters extracts area:arena:last across seconds, ms, Date a
     }),
     { lastAt: sec * 1000, used: 1 },
   );
-  assert.deepEqual(
-    parseArenaFreeCounters({
-      role: {
-        statistics: {},
-        statisticsTime: { "area:arena:last": sec * 1000 },
-      },
-    }),
-    { lastAt: sec * 1000, used: 0 },
-  );
+  for (const maps of [
+    { statistics: {} },
+    { statistics: { "area:arena:last": null }, stat: { "area:arena:last": 0 } },
+    { statistics: { "area:arena:last": 1 }, stat: { "area:arena:last": 3 } },
+  ])
+    assert.equal(
+      parseArenaFreeCounters({
+        role: { ...maps, statisticsTime: { "area:arena:last": sec * 1000 } },
+      }),
+      null,
+    );
   assert.equal(parseArenaFreeCounters({ role: {} }), null);
   assert.equal(
     parseArenaFreeCounters({

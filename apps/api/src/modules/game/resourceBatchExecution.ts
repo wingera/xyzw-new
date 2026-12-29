@@ -16,6 +16,7 @@ import { hasArenaOptions, type ArenaSelection } from "./arena/targeting.js";
 import { formation, FormationUnconfirmed } from "./formation.js";
 import {
   ARENA_HELPER_PACE_MS,
+  ARENA_MAX_FREE_PER_DAY,
   arenaLevelAllowed,
   arenaSession,
   checkArenaBalance,
@@ -32,6 +33,13 @@ import { shanghaiDay } from "./reports.js";
 import { readBatchBalances } from "./resources.js";
 
 type Line = ResourceBatch["lines"][number];
+export function appendBatchLog(batch: ResourceBatch, message: string) {
+  const time = new Date().toLocaleTimeString("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hour12: false,
+  });
+  batch.logs = [...(batch.logs ?? []), (time + " " + message).slice(0, 240)].slice(-120);
+}
 function lines(
   action: ResourceBatch["action"],
   initial: ResourceBatch["initial"],
@@ -152,15 +160,7 @@ export async function executeResourceBatch(
       arenaLevelOk: arenaLevelAllowed(role, !!selection),
     };
   }
-  const logTime = () =>
-    new Date().toLocaleTimeString("zh-CN", {
-      timeZone: "Asia/Shanghai",
-      hour12: false,
-    });
-  const appendLog = (message: string) => {
-    const line = `${logTime()} ${message}`.slice(0, 240);
-    batch.logs = [...(batch.logs ?? []), line].slice(-120);
-  };
+  const appendLog = (message: string) => appendBatchLog(batch, message);
   const prepareArena = arenaSession(
     send,
     () => check(true),
@@ -248,6 +248,7 @@ export async function executeResourceBatch(
           : undefined;
       samePeriod();
       if (after !== null) line.balance = after.value;
+      if (line.arena) line.arena.freeRemaining = after?.free ?? null;
       if (progress) batch.progress = progress;
       const lastFish = fish?.progress;
       if (fish) {
@@ -277,6 +278,19 @@ export async function executeResourceBatch(
           n,
         );
         if (reason) throw new Halt(reason);
+        // With no previous counter, the only confirmed free first fight
+        // has unchanged tickets and two free entries left after readback.
+        if (freeBefore === null && after.value === before) {
+          if (line.completed) throw new Halt("progress_mismatch");
+          line.arena = {
+            date,
+            freeBefore: ARENA_MAX_FREE_PER_DAY,
+            freeRemaining: after.free,
+            freeCompleted: 0,
+            ticketsUsed: 0,
+          };
+        }
+        if (line.arena && after.free === null) throw new Halt("progress_mismatch");
         arenaFree = after.free;
       } else if (before - after.value !== n) throw new Halt("balance_mismatch");
       if (
@@ -289,6 +303,10 @@ export async function executeResourceBatch(
       if (fish) {
         if (free) fish.freeCompleted++;
         else fish.rodsUsed += n;
+      }
+      if (line.arena) {
+        if (after.value === before) line.arena.freeCompleted++;
+        else line.arena.ticketsUsed++;
       }
       line.completed += n;
       line.unconfirmed = 0;
@@ -326,6 +344,15 @@ export async function executeResourceBatch(
       const initial = await balance(line);
       check(arena);
       line.before = line.balance = initial.value;
+      if (arena && initial.free && initial.free > 0) {
+        line.arena = {
+          date,
+          freeBefore: initial.free,
+          freeRemaining: initial.free,
+          freeCompleted: 0,
+          ticketsUsed: 0,
+        };
+      }
       if (line.key === "normal-fishing-rod" && initial.free && initial.free > 0) {
         const progress =
           batch.progress?.fish ?? (await readFishingProgress(send));

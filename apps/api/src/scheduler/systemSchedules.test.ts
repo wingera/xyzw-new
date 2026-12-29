@@ -167,7 +167,11 @@ test("an 08:05 hangup timer never runs the market, other daily settings or a dis
     ],
   );
   await f.trigger(hangup);
-  assert.deepEqual(f.calls, ["role_getroleinfo", "system_claimhangupreward"]);
+  assert.deepEqual(f.calls, [
+    "role_getroleinfo",
+    "system_claimhangupreward",
+    "role_getroleinfo",
+  ]);
   assert.deepEqual(f.attempts(), []);
   assert.equal(f.history()[0]?.status, "succeeded");
 });
@@ -365,7 +369,11 @@ test("the role cron covers unconfigured actions and leaves managed tasks alone, 
     ],
   );
   await f.trigger(morning);
-  assert.deepEqual(f.calls, ["role_getroleinfo", "friend_batch"]);
+  assert.deepEqual(f.calls, [
+    "role_getroleinfo",
+    "friend_batch",
+    "role_getroleinfo",
+  ]);
   await f.a.call("/tasks/" + f.id + "/run", 200, { modules: ["daily-tasks"] });
   await next();
   assert.equal(f.history().length, 2);
@@ -651,4 +659,172 @@ test("dispatch failure logs include roleId and safe error summary instead of bar
   assert.match(joined, /调度失败/);
   assert.match(joined, /roleId/);
   assert.match(joined, /ZodError|invalid_value|daily\.openBoxType/);
+});
+
+test("scheduled daily wrap-up claims completed points and chests, records receipts, and updates daily snapshot", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-28T08:00:00+08:00"),
+  });
+  const db = openDatabase(":memory:");
+  db.insert(systemTaskSchedules)
+    .values([
+      {
+        taskKey: "daily.openBoxes3",
+        cronExpression: morning,
+        enabled: true,
+        updatedAt: new Date().toISOString(),
+      },
+      {
+        taskKey: "daily.friendGold",
+        cronExpression: morning,
+        enabled: true,
+        updatedAt: new Date().toISOString(),
+      },
+    ])
+    .run();
+  const dailyTime = Date.parse("2026-12-28T00:00:00+08:00") / 1000;
+  const player = {
+    ...sampleRole(),
+    gold: 1000,
+    items: { ...sampleRole().items, 2001: 20 },
+    dailyTask: {
+      dailyTime,
+      weekTime: dailyTime,
+      dailyPoint: 0,
+      weekPoint: 80,
+      complete: { "1": 1 } as Record<string, number>,
+      dailyReward: {} as Record<string, boolean>,
+      weekReward: {} as Record<string, boolean>,
+    },
+  };
+  const configBody = Buffer.from(
+    JSON.stringify({
+      COMMIT_ID: "v-e2e-1",
+      DailyTaskConf: {
+        "1": { id: 1, completeCondition: 1, completeValue: 1 },
+        "3": { id: 3, completeCondition: 3, completeValue: 3 },
+        "7": { id: 7, completeCondition: 7, completeValue: 3 },
+      },
+      DayLimitConf: {
+        "1": { id: 1, limit: 20 },
+        "2": { id: 2, limit: 40 },
+      },
+      WeekLimitConf: {
+        "1": { id: 1, limit: 100 },
+      },
+    }),
+  );
+  const condByTaskId = new Map([
+    [1, "1"],
+    [3, "3"],
+    [7, "7"],
+  ]);
+  const a = await fixture(t, undefined, {
+    db,
+    dailyConfigTransport: async () => ({
+      status: 200,
+      headers: {},
+      body: configBody,
+    }),
+    adapter: {
+      ...createStubProtocolAdapter(),
+      getStatus: () => "disconnected",
+      async connect() {},
+      async sendCommand(_id, { command, payload }) {
+        if (command === "role_getroleinfo")
+          return { command, ok: true, data: { role: structuredClone(player) } };
+        if (command === "system_getdatabundlever")
+          return { command, ok: true, data: { dataBundleVer: "v-e2e-1" } };
+        if (command === "item_openbox") {
+          const n = Number(payload?.number);
+          player.items[2001]! -= n;
+          player.dailyTask.complete["7"] =
+            (player.dailyTask.complete["7"] ?? 0) + n;
+          return { command, ok: true, data: {} };
+        }
+        if (command === "friend_batch") {
+          player.dailyTask.complete["3"] = 3;
+          return { command, ok: true, data: {} };
+        }
+        if (command === "task_claimdailypoint") {
+          const cond = condByTaskId.get(Number(payload?.taskId))!;
+          player.dailyTask.complete[cond] = -1;
+          player.dailyTask.dailyPoint += 10;
+          player.dailyTask.weekPoint += 10;
+          return { command, ok: true, data: {} };
+        }
+        if (command === "task_claimdailyreward") {
+          player.dailyTask.dailyReward[String(payload?.rewardId)] = true;
+          return {
+            command,
+            ok: true,
+            data: { reward: [{ type: 2, value: 20 }] },
+          };
+        }
+        if (command === "task_claimweekreward") {
+          player.dailyTask.weekReward[String(payload?.rewardId)] = true;
+          return {
+            command,
+            ok: true,
+            data: { reward: [{ type: 3, itemId: 1001, value: 1 }] },
+          };
+        }
+        return { command, ok: true, data: {} };
+      },
+    },
+  })();
+  await a.call("register", 200, account());
+  const { id } = RoleSummarySchema.parse(
+    await a.call("/roles", 200, {
+      name: "WrapUp",
+      server: "1",
+      rawToken: key(),
+      autoTaskEnabled: true,
+    }),
+  );
+  await a.saveSettings("/roles/" + id + "/settings", {
+    values: {
+      "daily.openBoxes3": true,
+      "daily.openBoxType": "wood",
+      "daily.friendGold": true,
+    },
+  });
+  const timer = [...cron.getTasks().values()].find(
+    (entry) => entry.getPattern() === morning,
+  );
+  assert.ok(timer);
+  await timer.execute();
+  await next();
+
+  const history = db.select().from(runs).all();
+  assert.equal(history[0]?.status, "succeeded", history[0]?.summary ?? "");
+  const receipts = db.select().from(operations).all();
+  assert.deepEqual(
+    receipts.map((r) => r.receipt.command),
+    [
+      "item_openbox",
+      "task_claimdailypoint",
+      "task_claimdailypoint",
+      "task_claimdailypoint",
+      "task_claimdailyreward",
+      "task_claimweekreward",
+    ],
+  );
+  const status = (await a.call(
+    "/tasks/roles/" + id + "/daily-status",
+    200,
+    undefined,
+    "GET",
+  )) as { items: Array<{ key: string; claimState: string }> };
+  for (const keyName of [
+    "daily.loginOnce",
+    "daily.friendGold",
+    "daily.openBoxes3",
+  ]) {
+    assert.equal(
+      status.items.find((item) => item.key === keyName)?.claimState,
+      "claimed",
+    );
+  }
 });

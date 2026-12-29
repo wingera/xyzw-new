@@ -747,7 +747,7 @@ test("daily arena skips cleanly on null target list, 4100020 or null areaArena",
       if (cmd in overrides) return overrides[cmd]!();
       if (cmd === "presetteam_getinfo") return { presetTeamInfo: { useTeamId: 1 } };
       if (cmd === "role_getroleinfo")
-        return { role: { diamond: 0, gold: 0, levelId: 500, items: { 1007: 5 } } };
+        return { role: { diamond: 0, gold: 0, levelId: 500, items: { 1007: 5 }, statistics: {}, statisticsTime: {} } };
       if (cmd === "fight_startlevel") return { version: 7 };
       if (cmd === "arena_startarea") return { areaArena: { phase: 1 } };
       if (cmd === "arena_getareatarget") return { list: null };
@@ -781,7 +781,8 @@ test("daily arena skips cleanly on null target list, 4100020 or null areaArena",
     ),
     "skipped",
   );
-  // Real live Arena_StartAreaResp with phaseInfo and weekRank=0 authorizes the fight.
+  // Real live Arena_StartAreaResp with phaseInfo and weekRank=0 authorizes the free fights.
+  const nowSec = Math.floor(Date.parse("2026-12-28T11:00:00+08:00") / 1000);
   let fought = 0;
   let tickets = 5;
   assert.equal(
@@ -791,7 +792,14 @@ test("daily arena skips cleanly on null target list, 4100020 or null areaArena",
           return { presetTeamInfo: { useTeamId: 1 } };
         if (cmd === "role_getroleinfo")
           return {
-            role: { diamond: 0, gold: 0, levelId: 500, items: { 1007: tickets } },
+            role: {
+              diamond: 0,
+              gold: 0,
+              levelId: 500,
+              items: { 1007: tickets },
+              statistics: fought > 0 ? { "area:arena:last": fought } : {},
+              statisticsTime: fought > 0 ? { "area:arena:last": nowSec } : {},
+            },
           };
         if (cmd === "fight_startlevel") return { version: 7 };
         if (cmd === "arena_startarea")
@@ -816,8 +824,7 @@ test("daily arena skips cleanly on null target list, 4100020 or null areaArena",
         if (cmd === "arena_getareatarget") return { roleList: [{ roleId: 88 }] };
         if (cmd === "fight_startareaarena") {
           fought++;
-          tickets--;
-          return { battleId: 901, targetId: 88 };
+          return { battleId: 900 + fought, targetId: 88 };
         }
         assert.fail(cmd);
       }),
@@ -829,7 +836,8 @@ test("daily arena skips cleanly on null target list, 4100020 or null areaArena",
     ),
     "done",
   );
-  assert.equal(fought, 1);
+  assert.equal(fought, 3);
+  assert.equal(tickets, 5);
 });
 
 test("fishPointExchange tolerates unrelated non-int stats and free gacha tolerates slight server clock skew", async (t) => {
@@ -983,23 +991,34 @@ test("daily arena confirms free battles via area:arena:last without deducting ar
     { "area:arena:last": 3 },
     { "area:arena:last": yesterdaySec },
   );
+  const prevWaits: number[] = [];
   assert.equal(
-    await runDailyArena(prevDay.send, () => v, "1", "2026/12/28", () => {}, async () => {}),
+    await runDailyArena(
+      prevDay.send,
+      () => v,
+      "1",
+      "2026/12/28",
+      () => {},
+      async (ms) => {
+        prevWaits.push(ms);
+      },
+    ),
     "done",
   );
-  assert.equal(prevDay.getFought(), 1);
+  assert.equal(prevDay.getFought(), 3);
   assert.equal(prevDay.getTickets(), 5);
+  assert.equal(prevWaits.length, 2);
 
-  // Case B: First-ever arena battle (area:arena:last absent before fight, appears as 1 after fight)
+  // Case B: First-ever arena battle (area:arena:last absent before fight, appears as 1 -> 2 -> 3)
   const firstEver = makeSend(5, {}, {});
   assert.equal(
     await runDailyArena(firstEver.send, () => v, "1", "2026/12/28", () => {}, async () => {}),
     "done",
   );
-  assert.equal(firstEver.getFought(), 1);
+  assert.equal(firstEver.getFought(), 3);
   assert.equal(firstEver.getTickets(), 5);
 
-  // Case C: 0 tickets in bag, 2 free battles left today -> still fights for free
+  // Case C: 0 tickets in bag, 2 free battles left today -> fights remaining 2 for free
   const zeroTickets = makeSend(
     0,
     { "area:arena:last": 1 },
@@ -1009,6 +1028,19 @@ test("daily arena confirms free battles via area:arena:last without deducting ar
     await runDailyArena(zeroTickets.send, () => v, "1", "2026/12/28", () => {}, async () => {}),
     "done",
   );
-  assert.equal(zeroTickets.getFought(), 1);
+  assert.equal(zeroTickets.getFought(), 2);
   assert.equal(zeroTickets.getTickets(), 0);
+
+  // Case D: 3 free battles already used today -> skips without fighting or spending tickets
+  const exhausted = makeSend(
+    5,
+    { "area:arena:last": 3 },
+    { "area:arena:last": nowSec - 60 },
+  );
+  assert.equal(
+    await runDailyArena(exhausted.send, () => v, "1", "2026/12/28", () => {}, async () => {}),
+    "skipped",
+  );
+  assert.equal(exhausted.getFought(), 0);
+  assert.equal(exhausted.getTickets(), 5);
 });

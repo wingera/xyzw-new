@@ -105,6 +105,13 @@ export const FishingEvidenceSchema = fishingCheck.extend({
   rodsUsed: amount,
   progressBefore: amount,
 });
+export const ArenaEvidenceSchema = z.strictObject({
+  date: z.iso.date(),
+  freeBefore: freeCount.positive(),
+  freeCompleted: freeCount,
+  freeRemaining: freeCount.nullable(),
+  ticketsUsed: amount,
+});
 const lineSchema = z.strictObject({
   key: keySchema,
   planned: amount.nullable(),
@@ -114,6 +121,7 @@ const lineSchema = z.strictObject({
   before: amount.nullable(),
   balance: amount.nullable(),
   fishing: FishingEvidenceSchema.optional(),
+  arena: ArenaEvidenceSchema.optional(),
 });
 const reason = z.enum([
   "user_stop",
@@ -174,6 +182,19 @@ export const ResourceBatchSchema = ResourceBatchStartSchema.extend({
     )
       return false;
     const fish = l.fishing;
+    const arena = l.arena;
+    if (
+      arena &&
+      (l.key !== "arena-ticket" ||
+        !l.planned ||
+        l.before === null ||
+        !onShanghaiDate(b.startedAt, arena.date) ||
+        arena.freeCompleted !== Math.min(arena.freeBefore, l.completed) ||
+        arena.ticketsUsed !== l.completed - arena.freeCompleted ||
+        (!l.unconfirmed &&
+          arena.freeBefore - arena.freeCompleted !== arena.freeRemaining))
+    )
+      return false;
     if (
       fish &&
       (l.key !== "normal-fishing-rod" ||
@@ -210,7 +231,8 @@ export const ResourceBatchSchema = ResourceBatchStartSchema.extend({
     if (
       (l.completed || l.unconfirmed) &&
       (l.before === null ||
-        l.completed + l.unconfirmed - (fish?.freeBefore ?? 0) > l.before)
+        l.completed + l.unconfirmed -
+          (fish?.freeBefore ?? arena?.freeBefore ?? 0) > l.before)
     )
       return false;
     if (b.status === "completed" && (l.remaining || l.unconfirmed))
@@ -219,7 +241,7 @@ export const ResourceBatchSchema = ResourceBatchStartSchema.extend({
     if (
       !l.unconfirmed &&
       l.before !== null &&
-      l.before - (fish?.rodsUsed ?? l.completed) !== l.balance
+      l.before - (fish?.rodsUsed ?? arena?.ticketsUsed ?? l.completed) !== l.balance
     )
       return false;
     const field = l.key === "arena-ticket" ? "arena" : "fish";

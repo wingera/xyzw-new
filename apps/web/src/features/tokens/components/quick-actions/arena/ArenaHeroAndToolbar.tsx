@@ -30,6 +30,8 @@ export interface ArenaHeroAndToolbarProps {
   recordSyncing: boolean;
   resourceRefreshing: boolean;
   batchRunning: boolean;
+  stopping: boolean;
+  cooling: boolean;
   batchStartLocked: boolean;
   onSetCustomCountMode: (enabled: boolean) => void;
   onSetCustomCountInput: (value: string) => void;
@@ -56,6 +58,8 @@ export function ArenaHeroAndToolbar({
   recordSyncing,
   resourceRefreshing,
   batchRunning,
+  stopping,
+  cooling,
   batchStartLocked,
   onSetCustomCountMode,
   onSetCustomCountInput,
@@ -63,7 +67,9 @@ export function ArenaHeroAndToolbar({
   onRefresh,
   onStartBattles,
 }: ArenaHeroAndToolbarProps) {
-  const statusMeta = batchRunning
+  const statusMeta = stopping || cooling
+    ? { label: stopping ? "正在停止" : "防顶号冷却中", dotClass: "bg-[var(--status-warn)]" }
+    : batchRunning
     ? { label: "执行中", dotClass: "bg-[var(--status-warn)] animate-pulse" }
     : loading || recordSyncing || resourceRefreshing
       ? { label: "同步中", dotClass: "bg-[var(--status-warn)] animate-pulse" }
@@ -257,7 +263,7 @@ export function ArenaHeroAndToolbar({
           <Button
             size="sm"
             variant="secondary"
-            disabled={loading || batchRunning}
+            disabled={loading || batchStartLocked}
             onClick={onRefresh}
             className="h-9"
           >

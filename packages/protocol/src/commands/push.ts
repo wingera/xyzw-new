@@ -89,6 +89,7 @@ function readSlots(data: unknown, automatic: boolean) {
   const limits = [info.unlockTeamCnt, info.unlockedTeamCnt].filter(
     (x) => x !== undefined,
   );
+  let activePositionBase: 0 | 1 | undefined;
   const slots = Array.from({ length: 6 }, (_, i) => {
     const teamId = i + 1,
       raw = info.presetTeamInfo[teamId];
@@ -126,6 +127,13 @@ function readSlots(data: unknown, automatic: boolean) {
       if (!automatic) throw new Error("Missing preset team");
       return unknown;
     }
+    // Empty positions are evidence too. A sparse 1–4 roster alone cannot
+    // distinguish zero-based slots from a one-based preset.
+    if (teamId === active) {
+      const zero = Object.hasOwn(entry.teamInfo, "0");
+      const five = Object.hasOwn(entry.teamInfo, "5");
+      if (zero !== five) activePositionBase = zero ? 0 : 1;
+    }
     const heroes = Object.entries(entry.teamInfo)
       .filter(([, id]) => id > 0)
       .map(([pos, heroId]) => ({ position: Number(pos), heroId }));
@@ -154,7 +162,7 @@ function readSlots(data: unknown, automatic: boolean) {
       heroes,
     };
   });
-  return { active, slots };
+  return { active, slots, activePositionBase };
 }
 
 export function parsePushSlots(data: unknown) {

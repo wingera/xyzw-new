@@ -10,6 +10,7 @@ import { commands, type CommandName } from "@xyzw/protocol";
 import * as c from "@xyzw/contracts";
 import { openDatabase } from "../db/client.js";
 import { account, fixture, key } from "./client.js";
+import type { PaceWait } from "../modules/game/battles.js";
 
 export const arenaNow = Date.parse("2026-12-24T12:00:00+08:00");
 export function deferred() {
@@ -20,7 +21,7 @@ export function deferred() {
   return { wait, release };
 }
 
-export async function arenaFixture(t: TestContext) {
+export async function arenaFixture(t: TestContext, wait?: PaceWait) {
   t.mock.timers.enable({ apis: ["Date"], now: arenaNow });
   const db = openDatabase(":memory:");
   const calls: string[] = [];
@@ -45,10 +46,17 @@ export async function arenaFixture(t: TestContext) {
       >
     >,
   };
+  let conflict: ((roleId: string) => void) | undefined;
   const adapter: GameProtocolAdapter = {
     ...createStubProtocolAdapter(),
     getStatus: () => "disconnected",
     async connect() {},
+    onLoginConflict(fn) {
+      conflict = fn;
+      return () => {
+        conflict = undefined;
+      };
+    },
     async sendCommand(_, { command, payload }) {
       const name = command as CommandName;
       const params = payload ?? {};
@@ -124,7 +132,7 @@ export async function arenaFixture(t: TestContext) {
       return { command, data, ok: true };
     },
   };
-  const client = fixture(t, undefined, { db, adapter });
+  const client = fixture(t, undefined, { db, adapter, ...(wait && { wait }) });
   const a = await client();
   await a.call("register", 200, account());
   const add = async (name: string) =>
@@ -171,6 +179,7 @@ export async function arenaFixture(t: TestContext) {
     throw new Error("Arena batch did not finish");
   };
   return {
+    kick: () => conflict?.(id),
     a,
     client,
     db,

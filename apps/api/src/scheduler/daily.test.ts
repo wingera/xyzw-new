@@ -216,7 +216,9 @@ test("only verified black market goods are eligible for one fallback purchase", 
         send,
         () => {},
         undefined,
-        undefined,
+        async () => {
+          throw new Error("offline");
+        },
         () =>
           extra
             ? {
@@ -475,6 +477,10 @@ test("daily progress and per-day reservations bound consumption", async (t) => {
       () => settings,
       send,
       () => {},
+      undefined,
+      async () => {
+        throw new Error("offline");
+      },
     );
   assert.deepEqual(calls, [
     "role_getroleinfo",
@@ -494,6 +500,9 @@ test("daily progress and per-day reservations bound consumption", async (t) => {
     "genie_sweep",
     "genie_sweep",
     "role_getroleinfo",
+    "system_getdatabundlever",
+    "role_getroleinfo",
+    "system_getdatabundlever",
   ]);
 });
 
@@ -606,6 +615,8 @@ test("black market checks Friday noon, in-game selections and confirmed daily pr
       case "store_purchase":
         purchases++;
         if (purchases === 2) done = 1;
+        return {};
+      case "system_getdatabundlever":
         return {};
       default:
         throw new Error("Unexpected command");
@@ -1258,6 +1269,7 @@ test("ten-chest batch is the default for wood and bronze boxes, skips under 10, 
           dailyTask: { dailyTime, complete: { 7: done } },
         },
       };
+    if (cmd === "system_getdatabundlever") return {};
     assert.equal(cmd, "item_openbox");
     assert.equal(body?.number, 10);
     writes.push(Number(body.number));
@@ -1306,6 +1318,7 @@ test("ten-chest batch is the default for wood and bronze boxes, skips under 10, 
             dailyTask: { dailyTime, complete: { 7: bronzeDone } },
           },
         };
+      if (cmd === "system_getdatabundlever") return {};
       assert.equal(cmd, "item_openbox");
       bronzeWrites.push({
         itemId: Number(body?.itemId),
@@ -1345,6 +1358,7 @@ test("changing the batch option during preflight aborts, and explicit opt-out 3 
         },
       };
     }
+    if (cmd === "system_getdatabundlever") return {};
     assert.equal(cmd, "item_openbox");
     writes.push(Number(payload?.number));
     stock -= Number(payload?.number);

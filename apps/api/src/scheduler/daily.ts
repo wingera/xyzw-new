@@ -1,44 +1,26 @@
-import {
-  automationDefinitions,
-  type Definitions,
-} from "./automation/definitions.js";
+import { automationDefinitions, type Definitions } from "./automation/definitions.js";
 import { z } from "zod";
 import { signIn, state } from "./dailyState.js";
 import { attempted, reserveOnce } from "./automation/reservation.js";
 import { AutomationKeySchema, type RoleSettingValues } from "@xyzw/contracts";
 import { formation } from "../modules/game/formation.js";
 import { fillMonthly, monthlyPeriod } from "../modules/game/monthly.js";
-import type { PaceWait } from "../modules/game/battles.js";
+import { freeArenaRemaining, type PaceWait } from "../modules/game/battles.js";
 import { ChestDenied, openDailyChests } from "./dailyChests.js";
 import type { Db } from "../db/client.js";
-import {
-  gameDate,
-  runScheduledResource,
-  type Send,
-} from "../modules/game/actions.js";
+import { gameDate, runScheduledResource, type Send } from "../modules/game/actions.js";
 import { dream, jar } from "../modules/game/helpers.js";
 import { shanghaiDay } from "../modules/game/reports.js";
 import {
-  buyDreamItems,
-  currentDreamSession,
-  dreamOptions,
-  weirdTower,
-  weirdTowerSteps,
-  claimTowerPass,
-  type TowerStep,
-  type TowerStepRunner,
+  buyDreamItems, dreamRequested, dreamOptions, openDreamSession,
+  weirdTower, weirdTowerSteps, claimTowerPass, type TowerStep, type TowerStepRunner,
 } from "./dungeon.js";
 import { signup } from "./signup.js";
 import { mergeBox } from "./mergeBox.js";
 import { fallbackBuy, shopClub, shopKeys, type ReadOptions } from "./shops.js";
 import {
-  runDailyArena,
-  runFishPointExchange,
-  runFreeGacha,
-  runLegacy,
-  runMatch,
-  runProgress,
-  towerClub,
+  runDailyArena, runFishPointExchange, runFreeFishing, runFreeGacha, runLegacy,
+  runMatch, runProgress, towerClub,
 } from "./progress.js";
 import { genieKeys, runGenie } from "./genie.js";
 import { runSkin } from "./skin.js";
@@ -47,6 +29,7 @@ import { GameFailure, unavailableReward } from "./gameFailure.js";
 import { readAssets } from "../modules/game/resources.js";
 import { recordDailyOutcome } from "../modules/task-control/dailyStatus.js";
 import { claimAchievements } from "./achievements.js";
+import { claimDailyTaskRewards, hasDailyProgressSwitch, isDailyProgressKey } from "./dailyRewards.js";
 import { weeklyQuiz } from "./study.js";
 
 const counter = z.int().nonnegative();
@@ -114,14 +97,16 @@ export async function daily(
     const value = current.complete[condition] ?? 0;
     return value === -1 ? 0 : Math.max(0, target - value);
   }
-  function reserve(key: Switch | "event.reserveMatchGold.reward") {
+  function reserve(
+    key: Switch | "event.reserveMatchGold.reward" | "dungeon.dreamSelectHero",
+  ) {
     if (gameDate() !== day) throw new Error("Task day changed");
     // A failed reply cannot prove that the game did not apply the action.
     const claimed = reserveOnce(db, id, key, day);
     if (!claimed) log("当日已尝试，跳过 " + key);
     return claimed;
   }
-  let partialFailure: string | undefined;
+  let partialFailure: string | undefined, dailyProgressed = false;
   const SKIPPED = Symbol("skipped");
   const ALREADY = Symbol("already");
   async function run(
@@ -150,6 +135,8 @@ export async function daily(
     if (once && !reserve(key)) return;
     try {
       const result = await work(v);
+      if (result !== ALREADY && result !== SKIPPED && isDailyProgressKey(key))
+        dailyProgressed = true;
       if (current && result !== ALREADY)
         recordDailyOutcome(
           db,
@@ -279,40 +266,45 @@ export async function daily(
     },
     remaining(4, Number(v["daily.recruitTimes"])) > 0,
   );
+  const arenaFree = freeArenaRemaining(initial);
   await run(
     "daily.arena",
-    async (s) =>
-      (await runDailyArena(
+    async (s) => {
+      if (attempted(db, id, "daily.arena", day)) return ALREADY;
+      const res = await runDailyArena(
         send,
         settings,
         s["daily.arenaFormation"],
         day,
         log,
         wait,
-      )) === "skipped"
-        ? SKIPPED
-        : undefined,
-    remaining(13, 1) > 0 && monthlyPeriod().arenaOpen,
+        () => reserve("daily.arena"),
+        initial,
+      );
+      return res === "skipped" ? SKIPPED : res === "attempted" ? ALREADY : undefined;
+    },
+    !!current &&
+      monthlyPeriod().arenaOpen &&
+      (arenaFree !== null ? arenaFree > 0 : remaining(13, 1) > 0),
+    false,
   );
   await run(
     "living.normalFish",
-    () =>
-      runScheduledResource(
-        (cmd, payload) => {
-          const latest = settings();
-          if (
-            cmd === "artifact_lottery" &&
-            (gameDate() !== day ||
-              !latest["living.normalFish"] ||
-              latest["living.normalFishMonthly"])
-          )
-            throw new Error("Fishing plan changed");
-          return send(cmd, payload);
-        },
-        { actionId: "fish", type: 1, count: 1 },
+    async () => {
+      if (attempted(db, id, "living.normalFish", day)) return ALREADY;
+      const res = await runFreeFishing(
+        send,
+        settings,
+        day,
+        () => reserve("living.normalFish"),
+        log,
         wait,
-      ),
+        initial,
+      );
+      return res === "skipped" ? SKIPPED : res === "attempted" ? ALREADY : undefined;
+    },
     !!current && !v["living.normalFishMonthly"],
+    false,
   );
   await run(
     "living.normalFishMonthly",
@@ -643,12 +635,13 @@ export async function daily(
   );
   supported.add("dungeon.dreamAutoClear");
   supported.add("dungeon.dreamEnable");
-  if (v["dungeon.dreamEnable"]) {
-    const shop = [...dreamOptions].some((key) => v[key]);
-    const dreamSend = currentDreamSession(send, initial);
+  const shop = [...dreamOptions].some((key) => v[key]);
+  if (dreamRequested(v) && (current || shop)) {
+    const dreamSend = await openDreamSession(
+      send, initial, settings, () => reserve("dungeon.dreamSelectHero"), log,
+    );
     if (!dreamSend) {
-      if (v["dungeon.dreamAutoClear"] || shop)
-        log("未核实本期梦境已开启，跳过挑战和商人购买");
+      log("未核实本期梦境已开启，跳过挑战和商人购买");
     } else {
       await run(
         "dungeon.dreamAutoClear",
@@ -776,6 +769,13 @@ export async function daily(
     true,
     false,
   );
+  if (current && gameDate() === day && hasDailyProgressSwitch(settings()))
+    await claimDailyTaskRewards({
+      db, roleId: id, day, stamp: current.dailyTime, initialRaw: initial,
+      hasDailyProgressWrite: dailyProgressed,
+      active: () => hasDailyProgressSwitch(settings()),
+      send, definitions, log, wait,
+    });
   const skipped = Object.entries(settings()).filter(
     ([key, value]) =>
       value === true && !key.startsWith("login.") && !supported.has(key),

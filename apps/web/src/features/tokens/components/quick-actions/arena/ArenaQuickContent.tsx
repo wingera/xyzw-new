@@ -34,6 +34,8 @@ export function ArenaQuickContent({ role, onClose }: QuickActionProps) {
         recordSyncing={ctrl.recordSyncing}
         resourceRefreshing={ctrl.resourceRefreshing}
         batchRunning={ctrl.batchRunning}
+        stopping={ctrl.batchStatus.stopping}
+        cooling={!!ctrl.cooldown}
         batchStartLocked={ctrl.batchStartLocked}
         onSetCustomCountMode={ctrl.setCustomCountMode}
         onSetCustomCountInput={ctrl.setCustomCountInput}
@@ -42,7 +44,46 @@ export function ArenaQuickContent({ role, onClose }: QuickActionProps) {
         onStartBattles={ctrl.handleStartBattles}
       />
 
-      {ctrl.notice && (
+      {ctrl.cooldown && (
+        <Alert tone="warn">
+          检测到其他设备登录，防顶号冷却还剩 <strong className="font-mono tabular-nums">{ctrl.cooldown}</strong>。结束后可手动开始，不会自动续打。
+        </Alert>
+      )}
+      {ctrl.batchState.error && !ctrl.batchState.pendingStart && (
+        <Alert tone="danger">
+          {ctrl.batchState.error}
+          <Button size="sm" variant="secondary" className="ml-2"
+            disabled={ctrl.batchState.loading || ctrl.batchState.stopping || ctrl.batchState.starting}
+            onClick={() => void ctrl.batchControllerRef.current?.loadLatest()}>
+            重新查询状态
+          </Button>
+        </Alert>
+      )}
+      {ctrl.batchState.pendingStart && (
+        <Alert tone="warn">
+          启动结果尚未确认，请按原请求查询，避免重复挑战。
+          <Button size="sm" variant="secondary" className="ml-2"
+            disabled={ctrl.batchState.recovering}
+            onClick={() => void ctrl.batchControllerRef.current?.recoverPendingStart()}>
+            {ctrl.batchState.recovering ? "正在查询…" : "查询原请求"}
+          </Button>
+          {ctrl.batchState.pendingStart.notFoundOnce && !ctrl.batchState.pendingStart.serverAcknowledged && (
+            <Button size="sm" variant="ghost" disabled={ctrl.batchState.recovering}
+              onClick={() => ctrl.batchControllerRef.current?.dismissPendingStart()}>
+              确认未受理，解除锁定
+            </Button>
+          )}
+        </Alert>
+      )}
+      {ctrl.batchStatus.otherActive && (
+        <Alert tone="info">该角色正在执行其他资源批次，结束后可开始竞技场挑战。</Alert>
+      )}
+      {ctrl.batchStatus.result && !ctrl.batchState.starting && !ctrl.batchState.pendingStart && (
+        <Alert tone={ctrl.batchState.batch?.status === "failed" ? "warn" : "info"}>
+          {ctrl.batchStatus.result}
+        </Alert>
+      )}
+      {ctrl.notice && !ctrl.cooldown && (
         <Alert tone={ctrl.notice.tone}>{ctrl.notice.message}</Alert>
       )}
 
@@ -86,7 +127,7 @@ export function ArenaQuickContent({ role, onClose }: QuickActionProps) {
                 )}
               {ctrl.batchRunning && (
                 <span className="rounded-full bg-[var(--status-warn-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-warn)]">
-                  执行中
+                  {ctrl.batchStatus.stopping ? "正在停止" : "执行中"}
                 </span>
               )}
             </div>
@@ -94,14 +135,18 @@ export function ArenaQuickContent({ role, onClose }: QuickActionProps) {
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() =>
-                  void ctrl.batchControllerRef.current?.stopCurrentBatch()
-                }
+                onClick={ctrl.handleStopBattles}
+                disabled={ctrl.batchStatus.stopping}
               >
-                停止
+                {ctrl.batchStatus.stopping ? "正在停止…" : "停止"}
               </Button>
             )}
           </div>
+          {ctrl.batchStatus.stopping && (
+            <p role="status" className="text-[12px] text-[var(--ink-secondary)]">
+              {ctrl.batchState.stopping ? "正在提交停止请求…" : "已停止发起新挑战，正在核对本场结果和阵容。"}
+            </p>
+          )}
           {ctrl.battleLogs.length > 0 ? (
             <div className="max-h-40 space-y-1 overflow-y-auto font-mono text-[11px]">
               {ctrl.battleLogs.map((log) => (
@@ -177,7 +222,7 @@ export function ArenaQuickContent({ role, onClose }: QuickActionProps) {
             opponentWinRates={ctrl.opponentWinRates}
             manualLookup={ctrl.manualLookup}
             syncing={ctrl.recordSyncing}
-            disabled={ctrl.loading || ctrl.batchRunning}
+            disabled={ctrl.loading || ctrl.batchStartLocked}
             onPullRecords={() => void ctrl.handlePullRecords()}
             onExportPng={ctrl.handleExportPng}
             onClearLocalRecords={ctrl.handleClearLocalRecords}

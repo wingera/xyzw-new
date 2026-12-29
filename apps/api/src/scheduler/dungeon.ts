@@ -1,9 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { parseBattleId } from "@xyzw/protocol";
+import { commands, parseBattleId, parsePushSlots } from "@xyzw/protocol";
 import type { RoleSettingValues } from "@xyzw/contracts";
 import type { Send } from "../modules/game/actions.js";
 import { shanghaiDay } from "../modules/game/reports.js";
+import { GameFailure } from "./gameFailure.js";
 
 // A role may retain the previous dungeon and all its shop rows for months.
 // Sunday/Monday and Wednesday/Thursday are separate two-day sessions.
@@ -28,6 +29,7 @@ export function currentDreamSession(
   return async (command, payload) => {
     if (shanghaiDay() !== today) throw new Error("Dream day changed");
     const result = await send(command, payload);
+    if (shanghaiDay() !== today) throw new Error("Dream day changed");
     if (
       command === "role_getroleinfo" &&
       dreamStamp.parse(result).role.dungeon.beginTime !== begin
@@ -35,6 +37,138 @@ export function currentDreamSession(
       throw new Error("Dream session changed");
     return result;
   };
+}
+
+const dreamProfile = z.object({
+  role: z.object({
+    levelId: z.int().min(4000),
+    dungeon: z
+      .object({ beginTime: z.int().nonnegative().max(253402300799) })
+      .optional(),
+  }),
+});
+const heroId = z.int().nonnegative();
+const selectedRoster = z.object({
+  role: z.object({
+    dungeon: z.object({
+      battleTeam: z
+        .record(
+          z.string().regex(/^[0-4]$/),
+          z.union([
+            heroId,
+            z.object({ heroId }).transform((hero) => hero.heroId),
+          ]),
+        )
+        .optional(),
+    }),
+  }),
+});
+function matchesSelection(data: unknown, team: Record<string, number>) {
+  const result = selectedRoster.safeParse(data);
+  if (!result.success) return false;
+  const observed = result.data.role.dungeon.battleTeam;
+  // Some role snapshots carry only the session stamp. An explicit roster,
+  // including empty positions, must agree with every submitted position.
+  if (observed === undefined) return true;
+  return ["0", "1", "2", "3", "4"].every(
+    (position) => (observed[position] ?? 0) === (team[position] ?? 0),
+  );
+}
+const closedDream = new Set([
+  "游戏服务拒绝请求（尚未到咸王梦境的开启时间）",
+  "游戏服务拒绝请求（模块未开启）",
+]);
+export function dreamRequested(values: RoleSettingValues) {
+  return (
+    values["dungeon.dreamEnable"] &&
+    (values["dungeon.dreamAutoClear"] ||
+      [...dreamOptions].some((key) => values[key]))
+  );
+}
+export async function openDreamSession(
+  send: Send,
+  initial: unknown,
+  settings: Settings,
+  reserve: () => boolean,
+  log: (message: string, level?: "warn") => void,
+  now = Date.now(),
+): Promise<Send | undefined> {
+  const existing = currentDreamSession(send, initial, now);
+  if (existing) return existing;
+  const today = shanghaiDay(now);
+  if (![0, 1, 3, 4].includes(new Date(today).getUTCDay())) return undefined;
+  const active = () => dreamRequested(settings()) && shanghaiDay() === today;
+  const first = dreamProfile.safeParse(initial).data?.role;
+  if (!first || (first.dungeon?.beginTime ?? 0) * 1000 > now || !active())
+    return undefined;
+  let battleTeam: Record<string, number>;
+  try {
+    const parsed = parsePushSlots(await send("presetteam_getinfo"));
+    const slot = parsed.slots[parsed.active - 1];
+    const base = parsed.activePositionBase;
+    if (
+      slot?.status !== "usable" ||
+      !slot.heroes?.length ||
+      base === undefined
+    ) {
+      log("未能确认当前阵容武将及站位，跳过梦境选将", "warn");
+      return undefined;
+    }
+    // Validate the normalized wire payload before consuming the daily slot.
+    battleTeam = commands.dungeon_selecthero.payload.parse({
+      battleTeam: Object.fromEntries(
+        slot.heroes.map((hero) => [hero.position - base, hero.heroId]),
+      ),
+    }).battleTeam;
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
+    log("当前阵容武将站位或编号异常，跳过梦境选将", "warn");
+    return undefined;
+  }
+  if (!active()) return undefined;
+  const latest = await send("role_getroleinfo");
+  if (!active()) return undefined;
+  const begin = dreamProfile.safeParse(latest).data?.role.dungeon?.beginTime;
+  if (begin === undefined || begin * 1000 > Date.now()) {
+    log("无法核实梦境开启时间，跳过选将", "warn");
+    return undefined;
+  }
+  // A player may have opened the session while this job was reading presets.
+  const resumed = currentDreamSession(send, latest);
+  if (resumed) return resumed;
+  if (first.dungeon && first.dungeon.beginTime !== begin) return undefined;
+  if (!reserve()) {
+    log("当日已尝试开启本期梦境，跳过重复选将");
+    return undefined;
+  }
+  try {
+    const reply = await send("dungeon_selecthero", { battleTeam });
+    z.object({ success: z.literal(true).optional() }).parse(reply);
+  } catch (error) {
+    if (
+      error instanceof GameFailure &&
+      error.rejected &&
+      closedDream.has(error.message)
+    ) {
+      log("咸王梦境当前不可开启（" + error.message + "），已跳过", "warn");
+      return undefined;
+    }
+    throw error;
+  }
+  const after = await send("role_getroleinfo");
+  const opened = currentDreamSession(send, after, Date.now());
+  if (
+    !opened ||
+    shanghaiDay() !== today ||
+    !matchesSelection(after, battleTeam)
+  )
+    throw new Error("Dream open not confirmed");
+  log(
+    "咸王梦境开局选将已回读确认（上阵 " +
+      Object.keys(battleTeam).length +
+      " 将）",
+  );
+  return opened;
 }
 
 const gold = "dungeon.dreamBuyGoldItems";

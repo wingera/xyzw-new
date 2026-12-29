@@ -13,10 +13,8 @@ import {
 import { ApiClientError } from "@/lib/api-client";
 import { useAutoFetch } from "@/lib/useAutoFetch";
 import { useResourceBatchController } from "@/features/game/components/ResourceBatchCard";
-import {
-  isActiveResourceBatchStatus,
-  isResourceBatchStartLocked,
-} from "@/features/game/resourceBatches";
+import { arenaBatchStatus, stopArenaBatch } from "./arenaBatchStatus";
+import { useArenaCooldown } from "./useArenaCooldown";
 import { useRoleResourceRefresh } from "@/features/game/useRoleResourceRefresh";
 import { parseQuickStrictInt } from "@/features/tokens/components/quick-actions/quickActionShared";
 import type { ManualTargetOption } from "@/features/tokens/components/quick-actions/arena/ArenaPreferencesSection";
@@ -77,6 +75,7 @@ export function useArenaQuickController(role: RoleSummary) {
   const [manualLineup, setManualLineup] = useState("吕赵");
 
   const batchCardRef = useRef<HTMLDivElement | null>(null);
+  const { cooldown, settingsReady, refreshCooldown } = useArenaCooldown(role.id);
   const { effectiveResources, isRefreshing: resourceRefreshing } =
     useRoleResourceRefresh({ role });
 
@@ -116,22 +115,41 @@ export function useArenaQuickController(role: RoleSummary) {
       const completed = line?.completed ?? 0;
       const remaining = line?.remaining ?? 0;
       const unconfirmed = line?.unconfirmed ?? 0;
-      pushLog(
-        `批次结束（${batch.status}${batch.reason ? ` / ${batch.reason}` : ""}）：完成 ${completed} 场，剩余 ${remaining} 场，待确认 ${unconfirmed} 场。`
-      );
+      pushLog(`本轮结束，已确认 ${completed} 场，待核对 ${unconfirmed} 场，未发送 ${remaining} 场。`);
+      // A records sync opens a new game session. Never reconnect after a
+      // kick, uncertain response or manual stop.
+      if (batch.status !== "completed" || cooldown) {
+        if (batch.status === "failed") void refreshCooldown();
+        return;
+      }
+      setRecordSyncing(true);
       void syncArenaRecords(role.id)
         .then((res) => {
           setRecords(res.items);
           setApiMode((curr) => (res.mode === "native" ? "native" : curr));
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setRecordSyncing(false));
     },
   });
 
-  const batchStartLocked = isResourceBatchStartLocked(batchState);
-  const batchRunning =
-    batchState.batch !== null &&
-    isActiveResourceBatchStatus(batchState.batch.status);
+  const batchStatus = arenaBatchStatus(batchState, role.id);
+  const batchRunning = batchStatus.running;
+  const batchStartLocked = batchStatus.locked || !!cooldown || recordSyncing;
+  const handleStopBattles = () => {
+    const controller = batchControllerRef.current;
+    if (!controller) return;
+    setNotice(null);
+    void stopArenaBatch(controller, role.id).then(() => {
+      if (controller !== batchControllerRef.current) return;
+      const next = controller.getState();
+      if (!next.error && next.batch?.status === "running" && !next.stopping && !next.loading)
+        setNotice({ tone: "warn", message: "尚未确认停止，请核对本轮进度后再次点击停止。" });
+    });
+  };
+  useEffect(() => {
+    if (batchState.errorStatus === 409) void refreshCooldown();
+  }, [batchState.errorStatus, refreshCooldown]);
 
   useEffect(() => {
     let active = true;
@@ -453,8 +471,10 @@ export function useArenaQuickController(role: RoleSummary) {
   };
 
   useAutoFetch(
-    prefsLoadedRoleId === role.id ? role.id : null,
-    () => handleRefreshOverview(true)
+    prefsLoadedRoleId === role.id && settingsReady && !batchState.loading ? role.id : null,
+    () => {
+      if (batchStatus.canAutoRefresh && !cooldown) return handleRefreshOverview(true);
+    }
   );
 
   const handlePullRecords = async () => {
@@ -496,6 +516,7 @@ export function useArenaQuickController(role: RoleSummary) {
   };
 
   const handleStartBattles = () => {
+    if (batchStartLocked || loading) return;
     setNotice(null);
     if (!activityOpen) {
       setNotice({
@@ -573,8 +594,10 @@ export function useArenaQuickController(role: RoleSummary) {
     batchCardRef,
     batchControllerRef,
     batchRunning,
+    batchStatus,
     batchStartLocked,
     batchState,
+    cooldown,
     battleLogs: operationLogs,
     bindReceipts,
     classificationOpen,
@@ -592,6 +615,7 @@ export function useArenaQuickController(role: RoleSummary) {
     handleRemoveManualLineup,
     handleSaveManualLineup,
     handleStartBattles,
+    handleStopBattles,
     handleUpdatePreferences,
     latestRunView,
     loading,

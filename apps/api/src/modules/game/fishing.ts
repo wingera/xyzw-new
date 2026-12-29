@@ -1,14 +1,9 @@
 import { parseFishingCounters } from "@xyzw/protocol";
-import { shanghaiDay } from "./reports.js";
+import { remainingFreeAttempts } from "./resources/freeAttempts.js";
 import { readBatchBalances } from "./resources.js";
 
 export function freeFishingRemaining(data: unknown, now = Date.now()) {
-  const counters = parseFishingCounters(data);
-  if (!counters || counters.lastAt > now || (!counters.lastAt && counters.used))
-    return null;
-  return shanghaiDay(counters.lastAt) === shanghaiDay(now)
-    ? Math.max(0, 3 - counters.used)
-    : 3;
+  return remainingFreeAttempts(parseFishingCounters(data), 3, now);
 }
 
 export function fishingBalance(data: unknown) {

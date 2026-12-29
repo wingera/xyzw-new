@@ -149,11 +149,12 @@ const arenaFreeTimestamp = z
   ])
   .pipe(z.int().nonnegative());
 const arenaFreeKey = "area:arena:last";
+const arenaCount = z.object({ [arenaFreeKey]: arenaFreeUint.optional() });
 const arenaFreeState = z.object({
   role: z.object({
-    statistics: z.record(z.string(), z.unknown()).optional(),
-    stat: z.record(z.string(), z.unknown()).optional(),
-    statisticsTime: z.record(z.string(), z.unknown()).optional(),
+    statistics: arenaCount.optional(),
+    stat: arenaCount.optional(),
+    statisticsTime: z.object({ [arenaFreeKey]: arenaFreeTimestamp }),
   }),
 });
 
@@ -161,15 +162,11 @@ const arenaFreeState = z.object({
 export function parseArenaFreeCounters(data: unknown) {
   const role = arenaFreeState.safeParse(data).data?.role;
   if (!role) return null;
-  const rawTime = role.statisticsTime?.[arenaFreeKey];
-  const rawCount = role.statistics?.[arenaFreeKey] ?? role.stat?.[arenaFreeKey];
-  if (rawTime === undefined && rawCount === undefined) return null;
-  const parsedTime = arenaFreeTimestamp.safeParse(rawTime);
-  if (!parsedTime.success) return null;
-  const parsedCount =
-    rawCount === undefined
-      ? { success: true as const, data: 0 }
-      : arenaFreeUint.safeParse(rawCount);
-  if (!parsedCount.success) return null;
-  return { lastAt: parsedTime.data, used: parsedCount.data };
+  const counts = new Set(
+    [role.statistics?.[arenaFreeKey], role.stat?.[arenaFreeKey]].filter(
+      (value) => value !== undefined,
+    ),
+  );
+  if (counts.size !== 1) return null;
+  return { lastAt: role.statisticsTime[arenaFreeKey], used: [...counts][0]! };
 }

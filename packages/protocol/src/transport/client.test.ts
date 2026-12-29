@@ -600,3 +600,217 @@ test("role operation aliases never consume unrelated pushes or another operation
   assert.deepEqual((await upgrade).data, { success: true });
   await client.disconnect("r");
 });
+
+test("daily and weekly task claim commands validate positive IDs and match numbered sync or named replies", async () => {
+  const socket = new FakeSocket();
+  const client = createClient(options, () => socket);
+  const opening = client.connect("r", randomUUID());
+  socket.emit("open");
+  await opening;
+  for (const invalid of [
+    { command: "task_claimdailypoint", payload: { taskId: 0 } },
+    { command: "task_claimdailypoint", payload: { taskId: 1001 } },
+    { command: "task_claimdailyreward", payload: { rewardId: 0 } },
+    { command: "task_claimweekreward", payload: {} },
+  ])
+    await assert.rejects(client.sendCommand("r", invalid));
+  const point = client.sendCommand("r", {
+    command: "task_claimdailypoint",
+    payload: { taskId: 8 },
+  });
+  // Unnumbered SyncResp pushes must never resolve a pending write.
+  socket.emit(
+    "message",
+    encodeFrame({ cmd: "SyncResp", body: bon.encode({ ignored: true }) }),
+    true,
+  );
+  assert.equal(client.connectionStats?.().pendingCommands, 1);
+  socket.emit(
+    "message",
+    encodeFrame({
+      cmd: "SyncResp",
+      resp: decodeFrame(socket.frames[0]!, 4096).seq,
+      body: bon.encode({ ok: true }),
+    }),
+    true,
+  );
+  assert.deepEqual(await point, {
+    command: "task_claimdailypoint",
+    ok: true,
+    data: { ok: true },
+  });
+  const daily = client.sendCommand("r", {
+    command: "task_claimdailyreward",
+    payload: { rewardId: 1 },
+  });
+  socket.emit(
+    "message",
+    encodeFrame({
+      cmd: "TaskClaimDailyRewardResp",
+      body: bon.encode({ reward: [{ type: 2, value: 20 }] }),
+    }),
+    true,
+  );
+  assert.equal((await daily).ok, true);
+  const weekly = client.sendCommand("r", {
+    command: "task_claimweekreward",
+    payload: { rewardId: 2 },
+  });
+  socket.emit(
+    "message",
+    encodeFrame({
+      cmd: "Task_ClaimWeekRewardResp",
+      resp: decodeFrame(socket.frames[2]!, 4096).seq,
+      body: bon.encode({ reward: [{ type: 3, itemId: 1001, value: 1 }] }),
+    }),
+    true,
+  );
+  assert.equal((await weekly).ok, true);
+  await client.disconnect("r");
+});
+
+test("dungeon_selecthero validates 1 to 5 unique hero IDs on slots 0-4 and accepts numbered sync or named replies", async () => {
+  const socket = new FakeSocket();
+  const client = createClient(options, () => socket);
+  const opening = client.connect("r", randomUUID());
+  socket.emit("open");
+  await opening;
+  for (const invalid of [
+    { command: "dungeon_selecthero", payload: { battleTeam: {} } },
+    {
+      command: "dungeon_selecthero",
+      payload: { battleTeam: { 0: 107, 1: 107 } },
+    },
+    { command: "dungeon_selecthero", payload: { battleTeam: { 5: 107 } } },
+    { command: "dungeon_selecthero", payload: { battleTeam: { 0: 99 } } },
+  ])
+    await assert.rejects(client.sendCommand("r", invalid));
+  const select = client.sendCommand("r", {
+    command: "dungeon_selecthero",
+    payload: {
+      battleTeam: { 0: 107, 1: 104, 2: 105, 3: 106, 4: 108 },
+    },
+  });
+  socket.emit(
+    "message",
+    encodeFrame({ cmd: "SyncRewardResp", body: bon.encode({ ignored: true }) }),
+    true,
+  );
+  assert.equal(client.connectionStats?.().pendingCommands, 1);
+  socket.emit(
+    "message",
+    encodeFrame({
+      cmd: "SyncRewardResp",
+      resp: decodeFrame(socket.frames[0]!, 4096).seq,
+      body: bon.encode({ success: true }),
+    }),
+    true,
+  );
+  assert.deepEqual(await select, {
+    command: "dungeon_selecthero",
+    ok: true,
+    data: { success: true },
+  });
+  await client.disconnect("r");
+});
+
+test("daily writes ignore unrelated replies, zero echoes, late aliases and unnumbered sync pushes", async () => {
+  const socket = new FakeSocket();
+  const client = createClient(options, () => socket);
+  const opening = client.connect("r", randomUUID());
+  socket.emit("open");
+  await opening;
+  const answer = (cmd: string, resp?: number) =>
+    socket.emit(
+      "message",
+      encodeFrame({
+        cmd,
+        ...(resp !== undefined && { resp }),
+        body: bon.encode({ received: cmd }),
+      }),
+      true,
+    );
+  const cases = [
+    ["task_claimdailypoint", { taskId: 1000 }, "TaskClaimDailyPointResp"],
+    ["task_claimdailyreward", { rewardId: 1 }, "TaskClaimDailyRewardResp"],
+    ["task_claimweekreward", { rewardId: 1000 }, "TaskClaimWeekRewardResp"],
+    [
+      "dungeon_selecthero",
+      { battleTeam: { 0: 101, 4: 599 } },
+      "DungeonSelectHeroResp",
+    ],
+  ] as const;
+  try {
+    for (const [command, payload, alias] of cases) {
+      const pending = client.sendCommand("r", { command, payload });
+      const seq = decodeFrame(socket.frames.at(-1)!, 4096).seq!;
+      answer("SyncResp");
+      answer("SyncRewardResp", 0);
+      answer("Role_GetRoleInfoResp", seq);
+      answer("OtherNotification", seq);
+      answer(alias, 0);
+      if (command !== "dungeon_selecthero") {
+        for (const resp of [undefined, seq]) {
+          socket.emit(
+            "message",
+            encodeFrame({
+              cmd: alias,
+              ...(resp !== undefined && { resp }),
+              body: bon.encode({ taskId: 27, rewardId: 27 }),
+            }),
+            true,
+          );
+        }
+      }
+      assert.equal(client.connectionStats?.().pendingCommands, 1);
+      answer(alias);
+      assert.deepEqual((await pending).data, { received: alias });
+      const next = client.sendCommand("r", { command, payload });
+      answer(alias);
+      answer(alias, seq);
+      assert.equal(client.connectionStats?.().pendingCommands, 1);
+      answer(command + "Resp", seq + 1);
+      assert.equal((await next).ok, true);
+    }
+  } finally {
+    await client.disconnect("r");
+  }
+});
+
+test("daily writes reject coercions, extra fields and noncanonical slots before sending", async () => {
+  const socket = new FakeSocket();
+  const client = createClient(options, () => socket);
+  const opening = client.connect("r", randomUUID());
+  socket.emit("open");
+  await opening;
+  for (const command of [
+    "task_claimdailypoint",
+    "task_claimdailyreward",
+    "task_claimweekreward",
+  ]) {
+    const key = command === "task_claimdailypoint" ? "taskId" : "rewardId";
+    for (const value of [-1, 0, 1.5, 1001, NaN, "1", true, null, undefined])
+      await assert.rejects(
+        client.sendCommand("r", { command, payload: { [key]: value } }),
+      );
+    await assert.rejects(
+      client.sendCommand("r", { command, payload: { [key]: 1, count: 1 } }),
+    );
+  }
+  for (const battleTeam of [
+    { "01": 101 },
+    { 1: 100 },
+    { 2: 600 },
+    { 0: "101" },
+    { 0: 101.5 },
+    [101],
+  ])
+    await assert.rejects(
+      client.sendCommand("r", {
+        command: "dungeon_selecthero",
+        payload: { battleTeam },
+      }),
+    );
+  assert.equal(socket.frames.length, 0);
+  await client.disconnect("r");
+});

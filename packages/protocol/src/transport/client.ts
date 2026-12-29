@@ -134,6 +134,19 @@ const isRoleRead = (cmd: CommandName) =>
 responseCommands.set("evotowerinforesp", "evotower_getinfo");
 responseCommands.set("mergeboxinforesp", "mergebox_getinfo");
 responseCommands.set("studyresp", "study_startgame");
+const dailyWrites = new Set<CommandName>([
+  "task_claimdailypoint",
+  "task_claimdailyreward",
+  "task_claimweekreward",
+  "dungeon_selecthero",
+]);
+for (const command of dailyWrites)
+  responseCommands.set(command.replaceAll("_", "") + "resp", command);
+const syncReplies = new Set(["syncresp", "syncrewardresp", "sync_reward_resp"]);
+const claimEcho = z.object({
+  taskId: z.int().positive().optional(),
+  rewardId: z.int().positive().optional(),
+});
 const dial: Dial = (url, headers) =>
   new WebSocket(url, {
     headers,
@@ -143,6 +156,7 @@ const dial: Dial = (url, headers) =>
   });
 type Pending = {
   name: CommandName;
+  claimId?: number;
   finish: (data?: unknown, error?: string) => void;
 };
 type Channel = {
@@ -332,7 +346,8 @@ export function createClient(
               return;
             }
             if (msg.seq !== undefined) channel.ack = msg.seq;
-            const named = responseCommands.get(msg.cmd?.toLowerCase() ?? "");
+            const reply = msg.cmd?.toLowerCase();
+            const named = responseCommands.get(reply ?? "");
             const matches = (name: CommandName) =>
               name === named || (named === "store_buy" && isStoreBuy(name));
             const waiter = msg.resp
@@ -342,6 +357,28 @@ export function createClient(
                     !channel.numberedOnly.has(item.name) && matches(item.name),
                 );
             if (!waiter) return;
+            if (dailyWrites.has(waiter.name)) {
+              // A push's own seq is not an echo of our request. Only an
+              // exact, dedicated response can be matched by name alone.
+              if (msg.resp === 0) return;
+              if (
+                named !== waiter.name &&
+                !(msg.resp && (reply === undefined || syncReplies.has(reply)))
+              )
+                return;
+              if (waiter.claimId !== undefined) {
+                const echo = claimEcho.safeParse(msg.body);
+                if (!echo.success) return;
+                const id =
+                  waiter.name === "task_claimdailypoint"
+                    ? echo.data.taskId
+                    : echo.data.rewardId;
+                if (id !== undefined && id !== waiter.claimId) return;
+              }
+              // A duplicate named acknowledgement must not complete the
+              // next tier of the same claim on this connection.
+              channel.numberedOnly.add(waiter.name);
+            }
             // Both box operations can receive item_openboxresp. Only a
             // matching sequence distinguishes a points claim from an open.
             const pointsReply =
@@ -435,9 +472,15 @@ export function createClient(
       )
         requireSequence();
       const seq = ++channel.seq;
-      const body = bon.encode(
-        commands[command].payload.parse(parsed.payload ?? {}),
-      );
+      const payload = commands[command].payload.parse(parsed.payload ?? {});
+      const body = bon.encode(payload);
+      const claimId = dailyWrites.has(command)
+        ? "taskId" in payload
+          ? payload.taskId
+          : "rewardId" in payload
+            ? payload.rewardId
+            : undefined
+        : undefined;
       const frame = encodeFrame({
         ...(channel.battlefieldId ? { hint: channel.battlefieldId } : {}),
         ack: channel.ack,
@@ -462,7 +505,7 @@ export function createClient(
               : { command, ok: true, data },
           );
         }
-        channel.pending.set(seq, { name: command, finish });
+        channel.pending.set(seq, { name: command, claimId, finish });
         try {
           channel.socket.send(frame);
         } catch {

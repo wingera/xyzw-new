@@ -10,6 +10,7 @@ import { readArenaRecords } from "./arena/store.js";
 import { hasArenaOptions } from "./arena/targeting.js";
 import { defaultPaceWait, type PaceWait } from "./battles.js";
 import {
+  appendBatchLog,
   executeResourceBatch,
   newResourceBatch,
 } from "./resourceBatchExecution.js";
@@ -41,10 +42,21 @@ function finishBatch(
       : "failed";
   saveBatch(db, batch);
 }
+// Never manufacture a successful fight or return an unconfirmed write to
+// the remaining count. Use the last validated, durable snapshot as-is.
+function interruptSnapshot(db: Db, batch: c.ResourceBatch) {
+  if (batch.action.actionId === "arena")
+    appendBatchLog(
+      batch,
+      "批次已中断，已发送但未核实的场次请查战报，未发送场次不会自动续打。",
+    );
+  finishBatch(db, batch, "interrupted");
+  return batch;
+}
 // A previous process may have stopped after sending but before recording the result.
 export function interruptAbandonedBatches(db: Db) {
   for (const row of db.select().from(table).where(eq(table.active, true)).all())
-    finishBatch(db, c.ResourceBatchSchema.parse(row.snapshot), "interrupted");
+    interruptSnapshot(db, c.ResourceBatchSchema.parse(row.snapshot));
 }
 
 export function resourceBatchService(
@@ -55,13 +67,28 @@ export function resourceBatchService(
 ) {
   const running = new Map<
     string,
-    { batch: c.ResourceBatch; controller: AbortController; done: Promise<void> }
+    {
+      batch: c.ResourceBatch;
+      controller: AbortController;
+      wake: AbortController;
+      done: Promise<void>;
+    }
   >();
   const save = (batch: c.ResourceBatch) => saveBatch(db, batch);
-  const finish = (
+  function finish(
     batch: c.ResourceBatch,
     reason: c.ResourceBatchReason | null,
-  ) => finishBatch(db, batch, reason);
+  ) {
+    try {
+      finishBatch(db, batch, reason);
+    } catch {
+      // The executor can fail while applying a readback. Retrying that same
+      // invalid object would leave the last running snapshot locked forever.
+      const saved = read(batch.roleId, batch.batchId);
+      if (active(saved)) interruptSnapshot(db, saved);
+      reportFailure();
+    }
+  }
   interruptAbandonedBatches(db);
 
   function lookup(roleId: string, requestId?: string) {
@@ -99,6 +126,15 @@ export function resourceBatchService(
     const batch = newResourceBatch(role.id, receipts.batchId, input);
     const { batchId } = batch;
     const controller = new AbortController();
+    const wake = new AbortController();
+    const pacing = AbortSignal.any([controller.signal, wake.signal]);
+    const pause: PaceWait = async (ms) => {
+      try {
+        await wait(ms, pacing);
+      } catch (error) {
+        if (!wake.signal.aborted) throw error;
+      }
+    };
     const action = input.action;
     const history = hasArenaOptions(action)
       ? readArenaRecords(db, role.id).items
@@ -130,11 +166,19 @@ export function resourceBatchService(
               batch,
               () => save(batch),
               controller.signal,
-              wait,
+              pause,
               { selfId: role.gameRoleId, history },
             ),
           transport.signal,
           {
+            onCancel: (until) => {
+              if (until && action.actionId === "arena")
+                appendBatchLog(
+                  batch,
+                  "检测到其他设备登录，本轮已中断。请等待防顶号冷却结束后手动开始。",
+                );
+              controller.abort();
+            },
             onReserved: () => {
               const snapshot = c.ResourceBatchSchema.parse(batch);
               db.insert(table)
@@ -173,19 +217,25 @@ export function resourceBatchService(
           clearTimeout(forceClose);
           running.delete(batchId);
         });
-      if (reserved) running.set(batchId, { batch, controller, done });
+      if (reserved) running.set(batchId, { batch, controller, wake, done });
     });
   }
   function stop(roleId: string, batchId: string) {
     const snapshot = read(roleId, batchId);
-    if (snapshot.status !== "running") return snapshot;
+    if (!active(snapshot)) return snapshot;
     const job = running.get(batchId);
-    if (!job) throw conflict();
+    // This service owns every running batch in the single API process.
+    // An orphan can't drain; make stop idempotent even during cooldown.
+    if (!job) return interruptSnapshot(db, snapshot);
+    if (snapshot.status === "stopping") return snapshot;
     snapshot.status = "stopping";
     save(snapshot);
     job.batch.status = "stopping";
     job.batch.version = snapshot.version;
     job.batch.updatedAt = snapshot.updatedAt;
+    // Interrupt only the gap between groups. Never abort a fight readback
+    // or the same-session restoration of a temporary formation.
+    job.wake.abort();
     return snapshot;
   }
   async function settled(roleId: string, batchId: string) {

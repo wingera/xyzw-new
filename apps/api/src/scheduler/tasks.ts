@@ -99,7 +99,8 @@ export function createScheduler(
       throw new GameFailure("游戏 WSS 连接建立失败");
     }
   }
-  const interactive = new Map<string, { owner: string; cancelled: boolean }>();
+  type OnCancel = (reconnectAfter?: string) => void;
+  const interactive = new Map<string, { owner: string; cancelled: boolean; onCancel?: OnCancel }>();
   let closing = false;
   const occupied = (id: string) => jobs.has(id) || interactive.has(id);
   const scanning = new Set<string>();
@@ -616,7 +617,9 @@ export function createScheduler(
   function stop(id: string, reconnectAfter?: string) {
     const operation = interactive.get(id);
     if (operation) {
+      if (operation.cancelled) return true;
       operation.cancelled = true;
+      operation.onCancel?.(reconnectAfter);
       void adapter.disconnect(id).catch(() => app.log.error("工作台断开失败"));
       if (reconnectAfter) connection(operation.owner, id, reconnectAfter);
       return true;
@@ -771,10 +774,10 @@ export function createScheduler(
       connectedRole: () => Role,
     ) => Promise<T>,
     signal: AbortSignal,
-    options: { onReserved?: () => void; skipDailySnapshot?: boolean } = {},
+    options: { onReserved?: () => void; skipDailySnapshot?: boolean; onCancel?: OnCancel } = {},
   ) {
     const { id, userId } = current;
-    const op = { owner: userId, cancelled: false };
+    const op = { owner: userId, cancelled: false, onCancel: options.onCancel };
     function check() {
       if (
         closing ||

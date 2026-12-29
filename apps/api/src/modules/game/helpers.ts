@@ -232,7 +232,14 @@ export async function dream(
   let state = await read();
   let isWin: boolean | undefined;
   let count = 0;
-  const selected = heroId ?? state.activeHeroId;
+  // Only an explicit zero means the opened dungeon has no active hero yet.
+  const selected =
+    heroId ??
+    (enabled && state.activeHeroId === 0
+      ? Object.values(state.battleTeam).find(
+          (h) => h.heroId >= 101 && h.heroId <= 599 && h.hp > 0,
+        )?.heroId
+      : state.activeHeroId);
   while (count < (enabled ? 100 : 1)) {
     if (
       state.id < 0 ||
@@ -247,7 +254,12 @@ export async function dream(
       if (!enabled) throw conflict();
       break;
     }
-    if (enabled && (!enabled() || state.activeHeroId !== selected)) break;
+    if (
+      enabled &&
+      ((state.activeHeroId !== 0 && state.activeHeroId !== selected) ||
+        !enabled())
+    )
+      break;
     const before = state.id;
     isWin = won(await send("fight_startdungeon", { heroId: selected }));
     count++;
