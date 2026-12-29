@@ -1,10 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import type { z } from "zod";
+import { z } from "zod";
 import * as c from "@xyzw/contracts";
 import { identity } from "../../plugins/auth.js";
 import { accountRateLimit } from "../../plugins/security.js";
-import { ApiError } from "../../plugins/errorHandler.js";
+import { ApiError, missing } from "../../plugins/errorHandler.js";
+import type { GameFileCache } from "../game-assets/fileCache.js";
 import type { Scheduler } from "../../scheduler/tasks.js";
 import { H5_TTL_SECONDS } from "./h5Runtime.js";
 
@@ -34,6 +35,7 @@ export function h5AuthRoutes(
   instance: FastifyInstance,
   tasks: Scheduler,
   secure: boolean,
+  cache?: GameFileCache,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   app.get(
@@ -56,8 +58,65 @@ export function h5AuthRoutes(
           secretOf(req.cookies, name),
           req.headers["x-h5-device"],
           req.headers["x-h5-client-build"],
+          () => cache?.runtimeIndex(),
         ),
       };
+    },
+  );
+  app.get(
+    "/api/h5/file-cache/:name",
+    {
+      exposeHeadRoute: false,
+      config: h5RequestConfig(60),
+      schema: {
+        headers: c.H5RuntimeHeadersSchema,
+        params: c.GameFileCacheParamsSchema,
+        querystring: c.H5CachedFileQuerySchema,
+        response: {
+          200: {
+            description: "已授权的 H5 版本缓存",
+            content: {
+              "application/octet-stream": {
+                schema: c.GameFileCacheBinarySchema,
+              },
+            },
+          },
+          304: z
+            .unknown()
+            .meta({
+              type: "null",
+              description: "已核验浏览器中的同版缓存，无响应正文",
+            }),
+          "4xx": c.ApiErrorBodySchema,
+          "5xx": c.ApiErrorBodySchema,
+        },
+      },
+    },
+    async (req, reply) => {
+      const cookie = req.headers["x-h5-cookie"];
+      tasks.checkH5CachedFile(
+        identity(req).session.family,
+        cookie,
+        secretOf(req.cookies, cookie),
+        req.headers["x-h5-device"],
+        req.params.name,
+        req.query,
+      );
+      const file = cache?.runtimeFile(
+        req.params.name,
+        req.query,
+        req.headers["if-none-match"],
+      );
+      if (!file) throw missing();
+      // Keep only opaque bytes in a private browser cache. Each reuse must
+      // pass the same session, device, version and integrity checks as a 200.
+      reply
+        .header("Cache-Control", "private, no-cache, must-revalidate")
+        .header("ETag", file.etag)
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Disposition", "attachment");
+      if (!file.bytes) return reply.code(304).send(undefined);
+      return reply.type("application/octet-stream").send(file.bytes);
     },
   );
   app.post(

@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { bundledH5, bundledH5ClientBuild, installH5Gestures, localH5, mountH5 } from "./h5Dev.ts";
+import { bundledH5, bundledH5ClientBuild, installH5FileCache, installH5Gestures, localH5, mountH5 } from "./h5Dev.ts";
 
 test("H5 synchronizes only the selected source canvas and releases target pointers on mode change", () => {
   const origin = "https://example.invalid";
@@ -2013,4 +2013,239 @@ test("bundle callbacks are correlated, never replayed on throw, and abandoned on
   await retry;
   assert.equal(fallback, 1);
   assert.deepEqual(calls, ["B", "A", "fallback"]);
+});
+
+const testJsc = new Uint8Array([91, 3, 20, 45, 231, 18, 0]);
+const fileMeta = {
+  name: "main",
+  version: "v2.60.2",
+  hash: "e1798",
+  sha256: createHash("sha256").update(testJsc).digest("hex"),
+  bytes: testJsc.byteLength,
+};
+const officialJsc = "https://xxz-xyzw-res.hortorgames.com/remote/launcher/index.e1798.jsc";
+const syntheticBody = (body = testJsc) =>
+  new Response(body, { headers: { "Content-Type": "application/octet-stream" } });
+
+function fileCachePage(
+  options: {
+    files?: unknown[];
+    response?: () => Promise<Response> | Response;
+    local?: { open(name: string): Promise<unknown> };
+    failCached?: boolean;
+  } = {},
+) {
+  const controller = new AbortController();
+  const requests: string[] = [];
+  const official: string[] = [];
+  const delivered: number[] = [];
+  const validators: (string | null)[] = [];
+  const metadata = options.files ?? [fileMeta];
+  const versions: Record<string, string> = {
+    codeVersion: fileMeta.version,
+    launcher: fileMeta.hash,
+    game: "52abc",
+    TEST_REMOTE_MODULE: "9caa6",
+  };
+  const page = {
+    _CCSettings: { bundleVers: versions } as { bundleVers: typeof versions } | undefined,
+    async ensureBundleVers() {},
+    async loadJscAndDecode(url: string, done: (code: string) => void, bytes?: ArrayBuffer) {
+      if (!bytes) {
+        official.push(url);
+        done("official");
+        return;
+      }
+      if (options.failCached) throw new Error("invalid local payload");
+      const copy = structuredClone(bytes, { transfer: [bytes] });
+      delivered.push(copy.byteLength);
+      done("cached");
+    },
+    async fetch(url: string, init: RequestInit) {
+      requests.push(url);
+      assert.equal(init.credentials, "same-origin");
+      assert.equal(init.redirect, "error");
+      validators.push(new Headers(init.headers).get("if-none-match"));
+      assert.ok(init.cache === "default" || init.cache === "no-store");
+      assert.ok(init.signal);
+      assert.equal(new Headers(init.headers).get("x-h5-device"), "synthetic-device");
+      return options.response ? await options.response() : syntheticBody();
+    },
+    crypto: globalThis.crypto,
+    URLSearchParams,
+    AbortSignal,
+    setTimeout,
+    clearTimeout,
+    Response,
+    controller,
+    metadata,
+    caches: options.local,
+  };
+  runInNewContext(
+    "globalThis.window = globalThis;(" +
+      installH5FileCache.toString() +
+      ")(metadata, {'X-H5-Device':'synthetic-device'}, controller.signal)",
+    page,
+  );
+  return { page, versions, requests, official, delivered, controller, validators };
+}
+
+test("H5 only uses exact official versions and paths, and coalesces verified bytes before worker transfer", async () => {
+  const run = fileCachePage({
+    files: [
+      fileMeta,
+      { ...fileMeta, name: "game", hash: "52abc" },
+      { ...fileMeta, name: "TEST_REMOTE_MODULE", hash: "9caa6" },
+    ],
+  });
+  const results: string[] = [];
+  const load = (url = officialJsc) => run.page.loadJscAndDecode(url, (code) => results.push(code));
+  await load();
+  assert.deepEqual(run.official, [officialJsc]);
+  await run.page.ensureBundleVers();
+  run.page._CCSettings = undefined;
+  await Promise.all([load(), load()]);
+  assert.deepEqual(run.delivered, [testJsc.length, testJsc.length]);
+  assert.deepEqual(run.requests, [
+    "/api/h5/file-cache/main?version=v2.60.2&hash=e1798&sha256=" + fileMeta.sha256,
+  ]);
+  await load(officialJsc.replace("launcher/index.e1798", "game/index.52abc"));
+  await load(officialJsc.replace("launcher/index.e1798", "TEST_REMOTE_MODULE/index.9caa6"));
+  assert.match(run.requests[1]!, /^\/api\/h5\/file-cache\/game\?/);
+  assert.match(run.requests[2]!, /^\/api\/h5\/file-cache\/TEST_REMOTE_MODULE\?/);
+  for (const url of [
+    officialJsc + "?x=1",
+    officialJsc + "#part",
+    officialJsc.replace("e1798", "fffff"),
+    officialJsc.replace("launcher/", "main/"),
+    officialJsc.replace(".com/", ".com.other/"),
+  ]) {
+    await load(url);
+    assert.equal(run.official.at(-1), url);
+  }
+  run.page._CCSettings = { bundleVers: run.versions };
+  run.versions.codeVersion = "v2.60.3";
+  await run.page.ensureBundleVers();
+  await load();
+  run.versions.codeVersion = fileMeta.version;
+  run.versions.launcher = "12345";
+  await run.page.ensureBundleVers();
+  await load();
+  assert.equal(run.requests.length, 3);
+  assert.equal(run.official.length, 8);
+  assert.deepEqual(results.slice(0, 5), ["official", "cached", "cached", "cached", "cached"]);
+});
+
+test("H5 falls back once on cache errors, corruption and timeout without replaying callbacks", async () => {
+  for (const response of [
+    () => new Response("", { status: 404 }),
+    () => new Response("", { status: 401 }),
+    () => new Response("wrong type"),
+    () => syntheticBody(new Uint8Array(3)),
+    () => syntheticBody(new Uint8Array(testJsc.length)),
+    () => {
+      throw new DOMException("timeout", "TimeoutError");
+    },
+  ]) {
+    const run = fileCachePage({ response });
+    await run.page.ensureBundleVers();
+    let delivered = 0;
+    await run.page.loadJscAndDecode(officialJsc, () => delivered++);
+    assert.equal(delivered, 1);
+    assert.deepEqual(run.official, [officialJsc]);
+    assert.deepEqual(run.delivered, []);
+  }
+  const bad = fileCachePage({ failCached: true });
+  await bad.page.ensureBundleVers();
+  await bad.page.loadJscAndDecode(officialJsc, () => {});
+  assert.deepEqual(bad.official, [officialJsc]);
+  const run = fileCachePage();
+  await run.page.ensureBundleVers();
+  await assert.rejects(
+    run.page.loadJscAndDecode(officialJsc, () => {
+      throw new Error("callback failed");
+    }),
+    /callback failed/,
+  );
+  assert.deepEqual(run.official, []);
+});
+
+test("H5 cache rejects duplicate descriptors and discards a late response after window close", async () => {
+  const malformed = fileCachePage({ files: [fileMeta, fileMeta] });
+  await malformed.page.ensureBundleVers();
+  await malformed.page.loadJscAndDecode(officialJsc, () => {});
+  assert.deepEqual(malformed.requests, []);
+  assert.deepEqual(malformed.official, [officialJsc]);
+  let finish!: (value: Response) => void;
+  const run = fileCachePage({
+    response: () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+  });
+  await run.page.ensureBundleVers();
+  const late = run.page.loadJscAndDecode(officialJsc, () => assert.fail("late callback"));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  run.controller.abort();
+  finish(syntheticBody());
+  await late;
+  assert.equal(run.requests.length, 1);
+  assert.equal(run.official.length, 0);
+  assert.equal(run.delivered.length, 0);
+});
+
+test("a shared H5 browser copy needs an intact body and a fresh authorized 304, and stores no session headers", async () => {
+  const objects = new Map<string, Response>();
+  const local = {
+    async open(name: string) {
+      assert.equal(name, "xyzw-h5-files-v1");
+      return {
+        async match(key: string) {
+          return objects.get(key)?.clone();
+        },
+        async put(key: string, value: Response) {
+          objects.set(key, value);
+        },
+      };
+    },
+  };
+  const etag = '"' + fileMeta.sha256 + '"';
+  const launch = async (response: () => Response) => {
+    const run = fileCachePage({ local, response });
+    await run.page.ensureBundleVers();
+    await run.page.loadJscAndDecode(officialJsc, () => {});
+    return run;
+  };
+  const first = await launch(() => syntheticBody());
+  assert.deepEqual(first.delivered, [testJsc.byteLength]);
+  assert.deepEqual(first.validators, [null]);
+  assert.deepEqual([...objects.keys()], ["/game/.file-cache/main"]);
+  const stored = objects.get("/game/.file-cache/main")!;
+  assert.deepEqual([...stored.headers.keys()].sort(), ["content-type", "x-xyzw-sha256"]);
+  const second = await launch(() => new Response(null, { status: 304, headers: { etag } }));
+  assert.deepEqual(second.validators, [etag]);
+  assert.deepEqual(second.delivered, [testJsc.byteLength]);
+  for (const status of [401, 404, 304]) {
+    const denied = await launch(() => new Response(null, { status }));
+    assert.deepEqual(denied.official, [officialJsc]);
+    assert.deepEqual(denied.delivered, []);
+  }
+  objects.set(
+    "/game/.file-cache/main",
+    new Response(new Uint8Array(testJsc.length), { headers: stored.headers }),
+  );
+  const replaced = await launch(() => syntheticBody());
+  assert.deepEqual(replaced.validators, [null]);
+  assert.deepEqual(replaced.delivered, [testJsc.byteLength]);
+  assert.equal(objects.size, 1);
+  const blocked = fileCachePage({
+    local: {
+      async open() {
+        throw new Error("disabled");
+      },
+    },
+  });
+  await blocked.page.ensureBundleVers();
+  await blocked.page.loadJscAndDecode(officialJsc, () => {});
+  assert.deepEqual(blocked.delivered, [testJsc.byteLength]);
 });

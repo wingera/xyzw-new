@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, gt, isNull } from "drizzle-orm";
-import type { H5AuthContext, H5Context, H5IdentityQuery, H5Lease } from "@xyzw/contracts";
+import type { GameFileCacheName, H5AuthContext, H5CachedFile, H5CachedFileQuery, H5Context, H5IdentityQuery, H5Lease } from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
 import type { gameData } from "../../config/gameData.js";
 import { sessions } from "../../db/schema/auth.js";
@@ -29,6 +29,7 @@ type RuntimeAuth = {
   hash: string;
   device?: string;
   initialized: boolean;
+  fileCache?: H5CachedFile[];
   blocked?: ReadonlySet<string>;
   until: number;
 };
@@ -383,6 +384,7 @@ export function createH5Runtime({
     secret: string,
     device: string,
     clientBuild?: string,
+    cachedFiles?: () => H5CachedFile[] | undefined,
   ) {
     const { entry, auth, current } = authenticate(
       family,
@@ -392,18 +394,35 @@ export function createH5Runtime({
     );
     const published = scripts(entry);
     const plan = featurePlan(published, clientBuild);
+    const fileCache = clientBuild ? cachedFiles?.() : undefined;
     const result = collect(current, entry, (bytes) => ({
       accountBase64: bytes.toString("base64"),
       filename: entry.context.binId + ".bin",
       scripts: published,
+      ...(fileCache ? { fileCache } : {}),
       ...(Object.keys(plan.requires).length || plan.blocked.length
         ? { featurePlan: plan }
         : {}),
       expiresAt: auth.until,
     }));
     auth.blocked = new Set(plan.blocked.map(({ name }) => name));
+    auth.fileCache = fileCache;
     auth.initialized = true;
     return result;
+  }
+  function checkH5CachedFile(
+    family: string,
+    cookieName: string,
+    secret: string,
+    device: string,
+    name: GameFileCacheName,
+    expected: H5CachedFileQuery,
+  ) {
+    const { auth } = authenticate(family, cookieName, secret, device, false);
+    if (!auth.initialized) throw conflict();
+    if (!auth.fileCache?.some((file) => file.name === name &&
+      file.version === expected.version && file.hash === expected.hash &&
+      file.sha256 === expected.sha256)) throw missing();
   }
   function h5Bundle(
     name: string,
@@ -457,6 +476,7 @@ export function createH5Runtime({
       closeH5,
       issueH5Session,
       h5AuthContext,
+      checkH5CachedFile,
       h5Heartbeat,
       h5Bundle,
       publishedBundle: (name: string) => bundles.has(name),

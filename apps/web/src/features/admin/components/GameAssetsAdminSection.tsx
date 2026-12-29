@@ -45,6 +45,7 @@ import {
   GameAssetsJobsPanel,
 } from "./game-assets/GameAssetsJobsAndDialogs";
 import { GameAssetsReleasesTable } from "./game-assets/GameAssetsReleasesTable";
+import { GameFileCachePanel } from "./game-assets/GameFileCachePanel";
 import { GameAssetsRemoteSyncPanel } from "./game-assets/GameAssetsRemoteSyncPanel";
 import {
   JOB_OP_LABELS,
@@ -537,6 +538,12 @@ export function GameAssetsAdminSection({
               </div>
             </Panel>
           )}
+
+          <GameFileCachePanel
+            enabled={enabled}
+            configured={state.configured}
+            remoteSyncEnabled={state.remoteSyncEnabled}
+          />
 
           <GameAssetsRemoteSyncPanel
             state={state}

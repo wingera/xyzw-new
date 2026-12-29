@@ -5,6 +5,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { z } from "zod";
 import {
   GameAssetIdSchema,
   type GameAssetBundle,
@@ -27,6 +28,7 @@ import {
   freeBytes,
   maxBatch,
   maxImage,
+  maxManifest,
   parseJson,
   syncParent,
 } from "./files.js";
@@ -83,13 +85,50 @@ export interface RemoteManifestResult {
   bundleVers: Record<string, string>;
 }
 
+// The CDN also sends gzip without Content-Length. Cap the decoded stream,
+// including chunked responses, before buffering a complete object.
+export async function readRemoteBytes(res: Response, limit: number) {
+  check(res.body, "storage");
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    const length = res.headers.get("content-length");
+    check(length === null || Number(length) <= limit, "capacity");
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      check(total <= limit, "capacity");
+      chunks.push(value);
+    }
+    check(total > 0, "integrity");
+    if (length !== null && !res.headers.has("content-encoding"))
+      check(total === Number(length), "integrity");
+    return Buffer.concat(chunks, total);
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+const upstreamVersions = z
+  .object({
+    launcher: z.string(),
+    game: z.string(),
+    codeVersion: GameAssetIdSchema,
+  })
+  .catchall(z.unknown());
+const unpack = (value: unknown) =>
+  typeof value === "string" ? parseJson(Buffer.from(value)) : value;
+
 /**
  * Fetches the fixed official H5 manifest (no credentials, no redirects).
  */
 export async function fetchUpstreamManifest(
   fetchImpl: typeof fetch = globalThis.fetch,
+  signal?: AbortSignal,
 ): Promise<RemoteManifestResult> {
-  const res = await fetchWithRetry(fetchImpl, UPSTREAM_MANIFEST_URL, {
+  const init: RequestInit = {
     method: "POST",
     headers: {
       Accept: "application/json,text/plain,*/*",
@@ -99,26 +138,19 @@ export async function fetchUpstreamManifest(
     credentials: "omit",
     redirect: "error",
     cache: "no-store",
-  });
-  check(res.ok, "storage");
-  const raw = (await res.json()) as {
-    body?: string | { bundleVers?: string | Record<string, unknown> };
   };
-  const body =
-    typeof raw?.body === "string"
-      ? (JSON.parse(raw.body) as { bundleVers?: unknown })
-      : raw?.body;
-  const bv =
-    typeof body?.bundleVers === "string"
-      ? (JSON.parse(body.bundleVers) as Record<string, unknown>)
-      : (body?.bundleVers as Record<string, unknown> | undefined);
-  check(bv && typeof bv === "object" && !Array.isArray(bv), "invalid");
-  check(
-    typeof bv.launcher === "string" &&
-      typeof bv.game === "string" &&
-      typeof bv.codeVersion === "string",
-    "invalid",
-  );
+  const res = signal
+    ? await fetchImpl(UPSTREAM_MANIFEST_URL, { ...init, signal })
+    : await fetchWithRetry(fetchImpl, UPSTREAM_MANIFEST_URL, init);
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new AssetFailure("storage");
+  }
+  const raw = z
+    .object({ body: z.unknown() })
+    .parse(parseJson(await readRemoteBytes(res, maxManifest)));
+  const body = z.object({ bundleVers: z.unknown() }).parse(unpack(raw.body));
+  const bv = upstreamVersions.parse(unpack(body.bundleVers));
   const bundleVers: Record<string, string> = {};
   for (const [k, v] of Object.entries(bv)) {
     if (

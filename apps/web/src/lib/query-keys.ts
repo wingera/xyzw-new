@@ -103,4 +103,5 @@ export const queryKeys = {
   adminSystemSchedules: ["admin", "system-schedules"] as const,
   adminReleases: ["admin", "changelog"] as const,
   adminGameAssets: ["admin", "game-assets"] as const,
+  adminGameFileCache: ["admin", "game-assets", "file-cache"] as const,
 };

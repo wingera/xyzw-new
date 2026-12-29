@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { H5CachedFilesSchema } from "./gameAssets.js";
 import { ArenaActionSchema, ArenaBatchActionSchema } from "./arena/arenaWorkspace.js";
 import { DuelSummarySchema, TowerProgressSchema } from "./rankings.js";
 import {
@@ -682,12 +683,10 @@ export const H5AuthContextSchema = z.strictObject({
   success: z.literal(true),
   data: z.strictObject({
     accountBase64: h5Base64,
-    filename: z
-      .string()
-      .regex(/^[^/\\]+\.bin$/i)
-      .max(256),
+    filename: z.string().regex(/^[^/\\]+\.bin$/i).max(256),
     scripts: runtimeScripts,
     featurePlan: h5FeaturePlan.optional(),
+    fileCache: H5CachedFilesSchema.optional(),
     expiresAt: z.int().positive(),
   }),
 });

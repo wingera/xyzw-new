@@ -14,6 +14,8 @@ import { fixture, account, env } from "../../test/client.js";
 import { sampleSources, sampleTarget } from "../../test/gameAssets.js";
 import { h5File, h5Login, uploadH5File } from "../../test/h5.js";
 import { readEnv } from "../../config/env.js";
+import { UPSTREAM_MANIFEST_URL, UPSTREAM_REMOTE_BASE } from "./remoteSync.js";
+import { digest } from "./files.js";
 
 const base = "/admin/game-assets";
 const indexUrl =
@@ -21,14 +23,17 @@ const indexUrl =
 async function setup(
   t: TestContext,
   configured: boolean | "unavailable" = true,
+  gameAssetFetch?: typeof fetch,
 ) {
   const root = mkdtempSync(join(tmpdir(), "xyzw-game-assets-api-"));
   const sample = sampleSources(root);
   const db = openDatabase(":memory:");
   const client = fixture(t, undefined, {
     db,
+    gameAssetFetch,
     env: {
       ...env(),
+      GAME_ASSETS_REMOTE_SYNC: gameAssetFetch ? "true" : "false",
       GAME_ASSETS_ROOT:
         configured === "unavailable"
           ? join(root, "state", "approvals.json")
@@ -53,6 +58,7 @@ async function setup(
   await guest.call(base, 401, undefined, "GET");
   await b.call(base, 403, undefined, "GET");
   db.update(users).set({ role: "admin" }).where(eq(users.id, user.id)).run();
+  if (gameAssetFetch) await a.call(base + "/file-cache", 403, undefined, "GET");
   assert.deepEqual(
     ((await a.call(base, 403, undefined, "GET")) as c.ApiErrorBody["error"])
       .code,
@@ -97,13 +103,133 @@ test("resource service defaults to off, does not need asset paths to run H5, and
     200,
   );
   await post("/imports", { sourceId: "sample-a" }, 503);
+  await a.call(base + "/file-cache", 503, undefined, "GET");
   const openapi = await a.app.inject({ url: "/api/v1/openapi.json" });
   assert.equal(openapi.statusCode, 200);
   const paths = openapi.json<{ paths: Record<string, object> }>().paths;
   assert.ok(paths["/api/v1/game-assets/index"]);
   assert.ok(paths["/api/v1/admin/game-assets/cleanup"]);
+  assert.ok(paths["/api/v1/admin/game-assets/file-cache/{name}/download"]);
   for (const path of ["relative", "/", "", "a\0b"])
     assert.throws(() => readEnv({ ...env(), GAME_ASSETS_ROOT: path }));
+});
+
+test("file cache is admin-only, checks CSRF, pins downloads and never publishes JSC", async (t) => {
+  const requests: string[] = [];
+  const bytes = new Uint8Array([0, 8, 31, 224, 255]);
+  const { a, b, guest, db, get, post, status } = await setup(
+    t,
+    true,
+    async (input, init) => {
+      const url = String(input);
+      requests.push(url);
+      assert.equal(init?.credentials, "omit");
+      assert.equal(init?.redirect, "error");
+      assert.equal(new Headers(init?.headers).has("cookie"), false);
+      if (url === UPSTREAM_MANIFEST_URL) {
+        return Response.json({
+          body: {
+            bundleVers: JSON.stringify({
+              codeVersion: "v2.58.1",
+              game: "637cb",
+              launcher: "e1798",
+              TEST_REMOTE_MODULE: "f396c",
+            }),
+          },
+        });
+      }
+      assert.equal(url, UPSTREAM_REMOTE_BASE + "launcher/index.e1798.jsc");
+      return new Response(bytes, {
+        headers: { "Content-Type": "application/octet-stream" },
+      });
+    },
+  );
+  const path = "/file-cache";
+  const refresh = path + "/refresh";
+  const download = path + "/main/download?sha256=" + digest(Buffer.from(bytes));
+  for (const [user, code] of [
+    [guest, 401],
+    [b, 403],
+  ] as const) {
+    for (const endpoint of [path, download])
+      await user.call(base + endpoint, code, undefined, "GET");
+    await user.call(base + refresh, code, { target: "all" });
+  }
+  const noCsrf = await a.app.inject({
+    method: "POST",
+    url: "/api/v1" + base + refresh,
+    cookies: a.cookies,
+    payload: { target: "all" },
+  });
+  assert.equal(noCsrf.statusCode, 403);
+  await a.call(base + path + "?url=external", 400, undefined, "GET");
+  await a.call(
+    base + path + "/other/download?sha256=" + "0".repeat(64),
+    400,
+    undefined,
+    "GET",
+  );
+  await a.call(base + path + "/main/download", 400, undefined, "GET");
+  await a.call(base + download, 404, undefined, "GET");
+  await post(refresh, { target: "main", url: "https://example.invalid" }, 400);
+  await post(refresh, { target: "../game" }, 400);
+  assert.equal(requests.length, 0);
+  const before = c.GameFileCacheStateSchema.parse(await get(path));
+  assert.equal(before.gameVersion, "v2.58.1");
+  assert.equal(
+    before.files.every((f) => f.cached === null),
+    true,
+  );
+  const result = c.GameFileCacheStateSchema.parse(
+    await post(refresh, { target: "main" }),
+  );
+  assert.deepEqual(
+    result.files.filter((f) => !!f.cached).map((f) => f.name),
+    ["main"],
+  );
+  assert.equal(result.files[1]?.cached?.sha256, digest(Buffer.from(bytes)));
+  assert.equal((await status()).objects, 0);
+  assert.equal((await status()).revision, 0);
+  await a.call(
+    base + path + "/main/download?sha256=" + "a".repeat(64),
+    409,
+    undefined,
+    "GET",
+  );
+  const file = await a.app.inject({
+    url: "/api/v1" + base + download,
+    cookies: a.cookies,
+  });
+  assert.equal(file.statusCode, 200);
+  assert.equal(
+    file.headers["content-disposition"],
+    'attachment; filename="main.e1798.jsc"',
+  );
+  assert.equal(file.headers["content-type"], "application/octet-stream");
+  assert.equal(file.headers["cache-control"], "no-store");
+  assert.equal(file.headers["x-content-type-options"], "nosniff");
+  assert.deepEqual(file.rawPayload, Buffer.from(bytes));
+  assert.equal(requests.length, 3);
+  const audits = db
+    .select()
+    .from(auditLogs)
+    .all()
+    .filter((r) => r.action.includes("/file-cache"));
+  assert.ok(
+    audits.some((r) => r.action.endsWith("/refresh") && r.status === 200),
+  );
+  assert.ok(
+    audits.some((r) => r.action.endsWith("/download") && r.status === 200),
+  );
+  assert.ok(audits.every((r) => !r.action.includes("?")));
+});
+
+test("offline file cache remains inspectable and refuses refresh", async (t) => {
+  const { get, post } = await setup(t);
+  const data = c.GameFileCacheStateSchema.parse(await get("/file-cache"));
+  assert.equal(data.gameVersion, null);
+  assert.equal(data.files.length, 3);
+  await post("/file-cache/refresh", { target: "all" }, 409);
 });
 
 test("admin guard, MFA, CSRF, strict local identifiers, rate limits and sanitized audit cover every write", async (t) => {

@@ -59,6 +59,7 @@ export function buildApp(
     exchange?: Exchange;
     wechatTransport?: typeof secureTransport;
     dailyConfigTransport?: typeof secureTransport;
+    gameAssetFetch?: typeof fetch;
     wait?: PaceWait;
   } = {},
 ) {
@@ -160,10 +161,12 @@ export function buildApp(
       },
       async (req) => success(req, { items: assets.features }),
     );
-    h5AuthRoutes(api, tasks, env.NODE_ENV === "production");
-    gameAssetRoutes(api, env.GAME_ASSETS_ROOT, tasks.hasH5Players, {
+    const fileCache = gameAssetRoutes(api, env.GAME_ASSETS_ROOT, tasks.hasH5Players, {
       remoteSyncEnabled: env.GAME_ASSETS_REMOTE_SYNC,
+      h5FileCacheEnabled: env.GAME_ASSETS_H5_FILE_CACHE,
+      remoteFetch: options.gameAssetFetch,
     });
+    h5AuthRoutes(api, tasks, env.NODE_ENV === "production", fileCache);
     accountRoutes(
       api,
       db,

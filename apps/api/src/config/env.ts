@@ -86,6 +86,10 @@ const envSchema = z
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
+    GAME_ASSETS_H5_FILE_CACHE: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
     H5_FEATURE_MANIFEST: z.string().trim().min(1).optional(),
     IMPORT_ALLOWED_HOSTS: z
       .string()

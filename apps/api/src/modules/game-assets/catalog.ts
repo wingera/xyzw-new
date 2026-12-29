@@ -70,6 +70,9 @@ export class AssetCatalog {
       CREATE TABLE IF NOT EXISTS changes (
         seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, action TEXT NOT NULL, target TEXT, requestId TEXT
       );
+      CREATE TABLE IF NOT EXISTS file_cache (
+        name TEXT PRIMARY KEY, metadata TEXT NOT NULL
+      );
     `);
       const cols = this.db
         .prepare<[], { name: string }>("PRAGMA table_info(control)")

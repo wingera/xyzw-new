@@ -279,3 +279,84 @@ export const GameAssetRemoteSyncRequestSchema = z.strictObject({
 export type GameAssetRemoteSyncRequest = z.infer<
   typeof GameAssetRemoteSyncRequestSchema
 >;
+
+// These opaque files are private admin downloads, never public image objects.
+export const GameFileCacheNameSchema = z.enum([
+  "game",
+  "main",
+  "TEST_REMOTE_MODULE",
+]);
+export type GameFileCacheName = z.infer<typeof GameFileCacheNameSchema>;
+export const GAME_FILE_CACHE_BUNDLES = {
+  game: "game",
+  main: "launcher",
+  TEST_REMOTE_MODULE: "TEST_REMOTE_MODULE",
+} as const satisfies Record<GameFileCacheName, string>;
+export const GAME_FILE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+export const GameFileCacheHashSchema = z.string().regex(/^[a-f0-9]{5,64}$/);
+export const GameFileCacheEntrySchema = z.strictObject({
+  version,
+  hash: GameFileCacheHashSchema,
+  sha256: GameAssetDigestSchema,
+  bytes: z.int().positive().max(GAME_FILE_CACHE_MAX_BYTES),
+  updatedAt: z.iso.datetime(),
+});
+export type GameFileCacheEntry = z.infer<typeof GameFileCacheEntrySchema>;
+export const H5CachedFileSchema = GameFileCacheEntrySchema.omit({
+  updatedAt: true,
+}).extend({ name: GameFileCacheNameSchema });
+export type H5CachedFile = z.infer<typeof H5CachedFileSchema>;
+export const H5CachedFilesSchema = z
+  .array(H5CachedFileSchema)
+  .max(3)
+  .refine((files) => new Set(files.map((file) => file.name)).size === files.length);
+export const H5CachedFileQuerySchema = GameFileCacheEntrySchema.pick({
+  version: true,
+  hash: true,
+  sha256: true,
+});
+export type H5CachedFileQuery = z.infer<typeof H5CachedFileQuerySchema>;
+export const GameFileCacheStateSchema = z.strictObject({
+  gameVersion: version.nullable(),
+  runtime: z.strictObject({
+    enabled: z.boolean(),
+    delivered: count,
+    revalidated: count,
+    missed: count,
+  }).optional(),
+  files: z
+    .array(
+      z.strictObject({
+        name: GameFileCacheNameSchema,
+        upstreamHash: GameFileCacheHashSchema.nullable(),
+        cached: GameFileCacheEntrySchema.nullable(),
+        damaged: z.boolean(),
+      }),
+    )
+    .length(3)
+    .refine((files) => new Set(files.map((f) => f.name)).size === 3),
+});
+export type GameFileCacheState = z.infer<typeof GameFileCacheStateSchema>;
+export const GameFileCacheRefreshSchema = z.strictObject({
+  target: GameFileCacheNameSchema.or(z.literal("all")),
+});
+export type GameFileCacheRefresh = z.infer<typeof GameFileCacheRefreshSchema>;
+export const GameFileCacheParamsSchema = z.strictObject({
+  name: GameFileCacheNameSchema,
+});
+export const GameFileCacheDownloadSchema = z.strictObject({
+  sha256: GameAssetDigestSchema,
+});
+export const GameFileCacheBinarySchema = z
+  .unknown()
+  .refine(
+    (value) =>
+      value instanceof Uint8Array &&
+      value.byteLength > 0 &&
+      value.byteLength <= GAME_FILE_CACHE_MAX_BYTES,
+  )
+  .meta({
+    type: "string",
+    format: "binary",
+    description: "JSC 缓存文件原始字节",
+  });

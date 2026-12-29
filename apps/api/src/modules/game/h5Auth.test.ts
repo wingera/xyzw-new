@@ -14,12 +14,16 @@ import { openDatabase } from "../../db/client.js";
 import { auditLogs } from "../../db/schema/auth.js";
 import { presets } from "../../db/schema/game.js";
 import { h5Login, h5File, uploadH5File as upload } from "../../test/h5.js";
+import { AssetCatalog } from "../game-assets/catalog.js";
+import { GameFileCache } from "../game-assets/fileCache.js";
+import { storageRoot } from "../game-assets/files.js";
+import { UPSTREAM_MANIFEST_URL } from "../game-assets/remoteSync.js";
 
 const DEVICE = "device-0123456789abcdef";
 const OTHER_DEVICE = "device-fedcba9876543210";
 const origin = "http://localhost:5173";
 
-async function setup(t: TestContext, manifest?: string) {
+async function setup(t: TestContext, manifest?: string, assets?: string) {
   t.mock.timers.enable({
     apis: ["Date"],
     now: Date.parse("2026-12-14T12:00:00+08:00"),
@@ -27,7 +31,8 @@ async function setup(t: TestContext, manifest?: string) {
   const db = openDatabase(":memory:");
   const client = fixture(t, undefined, {
     db,
-    env: { ...env(), H5_FEATURE_MANIFEST: manifest },
+    env: { ...env(), H5_FEATURE_MANIFEST: manifest, GAME_ASSETS_ROOT: assets,
+      GAME_ASSETS_H5_FILE_CACHE: assets ? "true" : "false" },
     exchange: async () => assert.fail("H5 must be local"),
   });
   const a = await client();
@@ -1086,4 +1091,108 @@ test("bundled deploy/study-answers.json loads cleanly by default outside test en
     STUDY_ANSWERS_PATH: "",
   });
   assert.equal(optOut.STUDY_ANSWERS_PATH, undefined);
+});
+
+test("H5 cache binds authenticated context, exact manifest, ETag and active lease without a second BIN", async (t) => {
+  const root = storageRoot(mkdtempSync(join(tmpdir(), "xyzw-h5-cache-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const catalog = new AssetCatalog(root);
+  const payload = new Uint8Array([17, 2, 43, 77, 88]);
+  const cache = new GameFileCache(catalog, true, async (url) => {
+    if (String(url) === UPSTREAM_MANIFEST_URL)
+      return Response.json({
+        body: {
+          bundleVers: {
+            game: "1aa11",
+            launcher: "52a6c",
+            codeVersion: "v2.8.1",
+          },
+        },
+      });
+    return new Response(payload, {
+      headers: { "Content-Type": "application/octet-stream" },
+    });
+  });
+  const state = await cache.refresh("main", "test");
+  assert.equal(
+    cache.runtimeIndex(),
+    undefined,
+    "runtime delivery defaults off",
+  );
+  const entry = state.files.find((f) => f.name === "main")!.cached!;
+  catalog.db.close();
+  const a = await setup(t, undefined, root);
+  await upload(a, a.id);
+  const { leaseId } = c.H5LaunchSchema.parse(await a.call(a.base + "launch"));
+  const page = await issue(a, leaseId);
+  const { version, hash, sha256, bytes } = entry;
+  const path =
+    "/api/h5/file-cache/main?" + new URLSearchParams({ version, hash, sha256 });
+  const cookies = { ...a.cookies, [page.cookie.name]: page.cookie.value };
+  const headers = {
+    origin,
+    "x-h5-cookie": page.cookie.name,
+    "x-h5-device": DEVICE,
+  };
+  const request = (url = path, etag?: string) =>
+    a.app.inject({
+      url,
+      cookies,
+      headers: { ...headers, ...(etag ? { "if-none-match": etag } : {}) },
+    });
+  assert.equal((await a.app.inject(path)).statusCode, 401);
+  assert.equal(
+    (await a.app.inject({ url: path, headers, cookies: a.cookies })).statusCode,
+    401,
+  );
+  assert.equal((await request()).statusCode, 409);
+  assert.equal(
+    (await a.app.inject({ method: "HEAD", url: path, headers, cookies }))
+      .statusCode,
+    404,
+  );
+  const context = await page.request("GET", DEVICE, "a".repeat(64));
+  assert.equal(context.statusCode, 200);
+  assert.deepEqual(c.H5AuthContextSchema.parse(context.json()).data.fileCache, [
+    { name: "main", version, hash, sha256, bytes },
+  ]);
+  assert.equal((await request(path + "&url=test")).statusCode, 400);
+  assert.equal(
+    (await request(path.replace("/main?", "/other?"))).statusCode,
+    400,
+  );
+  for (const wrong of [
+    path.replace(hash, "33333"),
+    path.replace(version, "v2.8.2"),
+    path.replace(sha256, "1".repeat(64)),
+    path.replace("/main?", "/game?"),
+  ]) {
+    assert.equal((await request(wrong)).statusCode, 404);
+  }
+  const got = await request();
+  assert.equal(got.statusCode, 200);
+  assert.deepEqual(got.rawPayload, Buffer.from(payload));
+  assert.equal(got.headers["content-type"], "application/octet-stream");
+  assert.equal(
+    got.headers["cache-control"],
+    "private, no-cache, must-revalidate",
+  );
+  assert.equal(got.headers.etag, '"' + sha256 + '"');
+  assert.equal(got.cookies.length, 0);
+  const confirmed = await request(path, got.headers.etag as string);
+  assert.equal(confirmed.statusCode, 304);
+  assert.equal(confirmed.rawPayload.length, 0);
+  assert.equal(confirmed.headers.etag, got.headers.etag);
+  assert.equal((await request(path, '"old"')).statusCode, 200);
+  assert.equal((await page.request("POST")).statusCode, 200);
+  assert.equal((await page.request()).statusCode, 409);
+  rmSync(join(root, "state/file-cache/main." + sha256 + ".jsc"));
+  const gone = await request(path, got.headers.etag as string);
+  assert.equal(gone.statusCode, 404);
+  assert.equal(gone.headers["cache-control"], "no-store");
+  await a.call(a.base + "close", 200, { leaseId });
+  assert.equal(
+    (await request(path, got.headers.etag as string)).statusCode,
+    401,
+  );
 });

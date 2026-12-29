@@ -13,6 +13,7 @@ import {
 import type { Connect } from "vite";
 import type { H5CanvasGesture } from "@xyzw/contracts";
 import type {
+  H5CachedFile,
   H5FeatureFailure,
   H5FeatureFailureReason,
   H5FeaturesStatusEvent,
@@ -240,7 +241,201 @@ function isGameBundleUrl(raw: unknown): raw is string {
     !raw.includes("..");
 }
 
-type BundleLoader = (url: string, complete: (code: string) => void) => Promise<void>;
+type BundleLoader = (
+  url: string,
+  complete: (code: string) => void,
+  verifiedBytes?: ArrayBuffer,
+) => Promise<void>;
+
+// Serialized into the packaged bridge. Keep the authorized request in this
+// closure, outside the worker, and never touch the global fetch function.
+export function installH5FileCache(
+  raw: unknown,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+) {
+  const client = window as Window & {
+    _CCSettings?: { bundleVers?: Record<string, string> };
+    ensureBundleVers?: () => Promise<void>;
+    loadJscAndDecode?: BundleLoader;
+  };
+  const ensure = client.ensureBundleVers;
+  const load = client.loadJscAndDecode;
+  if (
+    !Array.isArray(raw) ||
+    !raw.length ||
+    raw.length > 3 ||
+    !ensure ||
+    !load ||
+    signal.aborted ||
+    !globalThis.crypto?.subtle
+  )
+    return;
+  const files = new Map<string, H5CachedFile>();
+  for (const row of raw) {
+    const file = row as H5CachedFile;
+    if (
+      !file ||
+      !["game", "main", "TEST_REMOTE_MODULE"].includes(file.name) ||
+      typeof file.version !== "string" ||
+      !/^v?\d+\.\d+\.\d+$/.test(file.version) ||
+      typeof file.hash !== "string" ||
+      !/^[a-f0-9]{5,64}$/.test(file.hash) ||
+      typeof file.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/.test(file.sha256) ||
+      !Number.isSafeInteger(file.bytes) ||
+      file.bytes <= 0 ||
+      file.bytes > 32 * 1024 * 1024
+    )
+      return;
+    const bundle = file.name === "main" ? "launcher" : file.name;
+    if (files.has(bundle)) return;
+    files.set(bundle, file);
+  }
+  // Cocos clears _CCSettings immediately after initialization. Capture exact
+  // URLs only after this window has its own validated official manifest.
+  const selected = new Map<string, H5CachedFile>();
+  client.ensureBundleVers = async () => {
+    selected.clear();
+    await ensure.call(client);
+    const versions = client._CCSettings?.bundleVers;
+    if (!versions || signal.aborted) return;
+    for (const [bundle, file] of files) {
+      if (file.version !== versions.codeVersion || file.hash !== versions[bundle]) continue;
+      selected.set(
+        "https://xxz-xyzw-res.hortorgames.com/remote/" + bundle + "/index." + file.hash + ".jsc",
+        file,
+      );
+    }
+  };
+  const inFlight = new Map<string, { result: Promise<ArrayBuffer | undefined>; readers: number }>();
+  // Browsers can evict the large game bundle from their HTTP cache even
+  // between two successive launches. Keep one opaque body per bundle, never
+  // the API request, its authorization headers or its response metadata.
+  const localKey = (file: H5CachedFile) => "/game/.file-cache/" + file.name;
+  async function checkedBytes(response: Response, file: H5CachedFile, deadline: AbortSignal) {
+    const length = response.headers.get("content-length");
+    if (
+      response.status !== 200 ||
+      response.redirected ||
+      !response.body ||
+      response.headers.get("content-type")?.split(";")[0] !== "application/octet-stream" ||
+      (length !== null &&
+        !response.headers.has("content-encoding") &&
+        Number(length) !== file.bytes)
+    ) {
+      await response.body?.cancel();
+      return;
+    }
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(file.bytes);
+    let offset = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (deadline.aborted || offset + value.length > bytes.length) return;
+        bytes.set(value, offset);
+        offset += value.length;
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    if (deadline.aborted || offset !== bytes.length) return;
+    const actual = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    if (
+      !deadline.aborted &&
+      Array.from(actual, (v) => v.toString(16).padStart(2, "0")).join("") === file.sha256
+    )
+      return bytes.buffer;
+  }
+  async function localCopy(file: H5CachedFile, deadline: AbortSignal) {
+    const cache = await globalThis.caches?.open("xyzw-h5-files-v1");
+    if (!cache) return;
+    const saved = await cache.match(localKey(file));
+    const bytes =
+      saved?.headers.get("x-xyzw-sha256") === file.sha256
+        ? await checkedBytes(saved, file, deadline)
+        : undefined;
+    return { cache, bytes };
+  }
+  async function read(file: H5CachedFile) {
+    const query = new URLSearchParams({
+      version: file.version,
+      hash: file.hash,
+      sha256: file.sha256,
+    });
+    const deadline = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(file.bytes > 2 * 1024 * 1024 ? 6500 : 2500),
+    ]);
+    let timer: number | undefined;
+    const local = await Promise.race([
+      localCopy(file, deadline).catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = window.setTimeout(() => resolve(undefined), 500);
+      }),
+    ]).finally(() => window.clearTimeout(timer));
+    if (deadline.aborted) return;
+    const etag = '"' + file.sha256 + '"';
+    const response = await fetch("/api/h5/file-cache/" + file.name + "?" + query, {
+      headers: local?.bytes ? { ...headers, "If-None-Match": etag } : headers,
+      credentials: "same-origin",
+      redirect: "error",
+      cache: local ? "no-store" : "default",
+      signal: deadline,
+    });
+    if (response.status === 304 && !deadline.aborted && response.headers.get("etag") === etag)
+      return local?.bytes;
+    const bytes = await checkedBytes(response, file, deadline);
+    if (local && bytes) {
+      const saved = new Response(bytes, {
+        headers: { "Content-Type": "application/octet-stream", "x-xyzw-sha256": file.sha256 },
+      });
+      void local.cache.put(localKey(file), saved).catch(() => {});
+    }
+    return bytes;
+  }
+  client.loadJscAndDecode = async (url, complete) => {
+    if (signal.aborted) return;
+    const file = selected.get(url);
+    if (file) {
+      let pending = inFlight.get(url);
+      if (!pending) {
+        pending = { result: read(file).catch(() => undefined), readers: 0 };
+        inFlight.set(url, pending);
+      }
+      pending.readers++;
+      const bytes = await pending.result;
+      if (--pending.readers === 0) inFlight.delete(url);
+      if (signal.aborted) return;
+      if (bytes && selected.get(url) === file) {
+        let delivered = false;
+        try {
+          // Only the last reader may transfer the original to its worker.
+          const input = pending.readers ? bytes.slice(0) : bytes;
+          await load.call(
+            client,
+            url,
+            (code) => {
+              if (signal.aborted) return;
+              delivered = true;
+              complete(code);
+            },
+            input,
+          );
+          return;
+        } catch (error) {
+          if (delivered) throw error;
+        }
+      }
+    }
+    if (!signal.aborted)
+      return load.call(client, url, (code) => {
+        if (!signal.aborted) complete(code);
+      });
+  };
+}
 
 function bundleWorkerMain(allowed: typeof isGameBundleUrl) {
   const scope = globalThis as unknown as {
@@ -250,9 +445,11 @@ function bundleWorkerMain(allowed: typeof isGameBundleUrl) {
   };
   scope.onmessage = async ({ data }) => {
     if (!Number.isSafeInteger(data?.id) || !allowed(data?.url)) return;
-    const { id, url } = data;
+    const { id, url, bytes } = data;
+    if (bytes !== undefined && (!(bytes instanceof ArrayBuffer) || !bytes.byteLength ||
+        bytes.byteLength > 32 * 1024 * 1024)) return;
     try {
-      await scope.loadJscAndDecode(url, (code) => scope.postMessage({ id, code }));
+      await scope.loadJscAndDecode(url, (code) => scope.postMessage({ id, code }), bytes);
     } catch {
       scope.postMessage({ id, failed: true });
     }
@@ -283,11 +480,11 @@ function installBundleWorker(allowed: typeof isGameBundleUrl) {
     for (const finish of [...pending.values()]) finish();
   }
   signal.addEventListener("abort", fail, { once: true });
-  client.loadJscAndDecode = async (url, complete) => {
+  client.loadJscAndDecode = async (url, complete, bytes) => {
     if (signal.aborted) return;
     const fallback = () => original(url, (text) => {
       if (!signal.aborted) complete(text);
-    });
+    }, bytes);
     if (disabled || !allowed(url)) return fallback();
     clearTimeout(idle);
     const code = await new Promise<string | undefined>((resolve) => {
@@ -308,7 +505,8 @@ function installBundleWorker(allowed: typeof isGameBundleUrl) {
             if (finish) finish(typeof data.code === "string" ? data.code : undefined);
           };
         }
-        worker.postMessage({ id, url });
+        if (bytes) worker.postMessage({ id, url, bytes }, [bytes]);
+        else worker.postMessage({ id, url });
       } catch {
         fail();
       }
@@ -316,6 +514,7 @@ function installBundleWorker(allowed: typeof isGameBundleUrl) {
     if (signal.aborted) return;
     // Never replay a callback if script evaluation on the main thread fails.
     if (code !== undefined) return complete(code);
+    if (bytes) throw new Error("cached bundle unavailable");
     return fallback();
   };
 }
@@ -325,6 +524,7 @@ function shell(layout: (typeof layouts)[number], clientBuild?: string) {
   for (const key of ["platform", "style", "settings", "defines", "main", "engine"] as const)
     html = html.replaceAll("{{" + key + "}}", layout[key]);
   const bridgeArgs = [layout.login, clientBuild ?? null].map((value) => JSON.stringify(value));
+  if (clientBuild) bridgeArgs.push(installH5FileCache.toString());
   const monsterRuntime = existsSync(featureRuntimePath)
     ? readFileSync(featureRuntimePath, "utf8")
     : "";
@@ -463,7 +663,7 @@ export const localH5 = mountH5(root);
 
 // Runs before any game script. In a sandboxed frame the opaque origin offers
 // no storage, so the client's platform calls would otherwise throw.
-function bridge(login: string, clientBuild: string | null = null) {
+function bridge(login: string, clientBuild: string | null = null, installCache?: typeof installH5FileCache) {
   const featureDeadline = Date.now() + 25_000;
   // Keep each launch isolated from other roles and previous launches.
   const opaque = window.origin === "null";
@@ -870,6 +1070,7 @@ function bridge(login: string, clientBuild: string | null = null) {
         filename?: unknown;
         scripts?: unknown;
         featurePlan?: unknown;
+        fileCache?: unknown;
         expiresAt?: unknown;
       };
     } | null = null;
@@ -898,6 +1099,10 @@ function bridge(login: string, clientBuild: string | null = null) {
     )
       return unavailable();
     const binId = data.filename.replace(/\.bin$/i, "");
+    if (clientBuild && data.fileCache) {
+      try { installCache?.(data.fileCache, headers, signal); }
+      catch { /* Optional cache failures leave the official path intact. */ }
+    }
     try {
       seed({
         accountBase64: data.accountBase64,

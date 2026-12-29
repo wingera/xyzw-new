@@ -16,6 +16,10 @@ import {
   GameAssetStateSchema,
   GameAssetUpstreamSchema,
   GameAssetVerifySchema,
+  GameFileCacheEntrySchema,
+  GameFileCacheParamsSchema,
+  GameFileCacheRefreshSchema,
+  GameFileCacheStateSchema,
   ManagedReleaseListSchema,
   ManagedReleaseSchema,
   NotificationConfirmationListSchema,
@@ -40,12 +44,15 @@ import {
   type GameAssetRemoteSyncRequest,
   type GameAssetState,
   type GameAssetUpstream,
+  type GameFileCacheEntry,
+  type GameFileCacheName,
+  type GameFileCacheRefresh,
   type GenerateAccessCodesRequest,
   type MaintenanceConfig,
   type ReplyFeedbackRequest,
   type UpdateAdminUserRequest,
 } from "@xyzw/contracts";
-import { apiFetch } from "@/lib/api-client";
+import { ApiClientError, apiFetch, refreshSessionSingleFlight } from "@/lib/api-client";
 import { queryKeys } from "@/lib/query-keys";
 
 export interface UpdateMaintenancePayload {
@@ -392,6 +399,76 @@ export function useAdminGameAssetsQuery(enabled: boolean) {
     enabled,
     retry: false,
   });
+}
+
+const fileCachePath = "/api/v1/admin/game-assets/file-cache";
+
+export async function fetchAdminGameFileCache(signal?: AbortSignal) {
+  return GameFileCacheStateSchema.parse(
+    await apiFetch(fileCachePath, { cache: "no-store", signal }),
+  );
+}
+
+export async function refreshAdminGameFileCache(
+  target: GameFileCacheRefresh["target"],
+) {
+  const body = GameFileCacheRefreshSchema.parse({ target });
+  return GameFileCacheStateSchema.parse(
+    await apiFetch(fileCachePath + "/refresh", {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function fetchAdminGameCacheFile(
+  name: GameFileCacheName,
+  entry: GameFileCacheEntry,
+) {
+  GameFileCacheParamsSchema.parse({ name });
+  GameFileCacheEntrySchema.parse(entry);
+  const request = () =>
+    fetch(`${fileCachePath}/${name}/download?sha256=${entry.sha256}`, {
+      credentials: "include",
+      cache: "no-store",
+      redirect: "error",
+      headers: { Accept: "application/octet-stream, application/json" },
+    });
+  let res = await request();
+  if (res.status === 401 && (await refreshSessionSingleFlight()))
+    res = await request();
+  if (!res.ok) {
+    const stale = res.status === 409 || res.status === 404;
+    throw new ApiClientError(
+      stale
+        ? "缓存已变更或损坏，请检查状态后重试"
+        : "无法下载缓存文件，请检查管理员会话后重试",
+      { status: res.status, code: stale ? "CONFLICT" : "INTERNAL_ERROR" },
+    );
+  }
+  const invalid = () =>
+    new ApiClientError("缓存文件校验失败，已取消下载", {
+      status: res.status,
+      code: "INVALID_DOWNLOAD",
+    });
+  if (
+    res.status !== 200 ||
+    res.headers.get("content-type")?.split(";")[0] !==
+      "application/octet-stream"
+  )
+    throw invalid();
+  const bytes = await res.arrayBuffer();
+  if (bytes.byteLength !== entry.bytes) throw invalid();
+  if (globalThis.crypto?.subtle) {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    if (
+      Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("") !==
+      entry.sha256
+    )
+      throw invalid();
+  }
+  return new Blob([bytes], { type: "application/octet-stream" });
 }
 
 export async function fetchAdminGameAssetDiff(

@@ -11,6 +11,7 @@ import {
 } from "../../plugins/errorHandler.js";
 import { response } from "../auth/auth.routes.js";
 import { AssetFailure } from "./files.js";
+import { GameFileCache } from "./fileCache.js";
 import { detectKtx2Encoder, type Ktx2Runner, type Ktx2ToolName } from "./ktx2Transcode.js";
 import { GameAssetStore, emptyAssetState } from "./store.js";
 
@@ -37,6 +38,7 @@ export function gameAssetRoutes(
   activeWindows: () => boolean,
   options: {
     remoteSyncEnabled?: boolean;
+    h5FileCacheEnabled?: boolean;
     ktx2Encoder?: Ktx2ToolName | null;
     remoteFetch?: typeof fetch;
     ktx2Runner?: Ktx2Runner;
@@ -81,6 +83,108 @@ export function gameAssetRoutes(
   };
   const headers = c.CsrfHeaderSchema.loose();
   const empty = z.strictObject({});
+  const cache =
+    store &&
+    new GameFileCache(
+      store.catalog,
+      options.remoteSyncEnabled ?? false,
+      options.remoteFetch,
+      options.h5FileCacheEnabled,
+    );
+
+  app.get(
+    admin + "/file-cache",
+    {
+      config: { ...config, ...accountRateLimit(15) },
+      schema: {
+        querystring: empty,
+        response: response(c.GameFileCacheStateSchema),
+      },
+    },
+    async (req) => {
+      if (!cache) throw unavailable();
+      return success(req, await cache.inspect());
+    },
+  );
+  app.post(
+    admin + "/file-cache/refresh",
+    {
+      config: { ...write, ...accountRateLimit(5) },
+      schema: {
+        headers,
+        querystring: empty,
+        body: c.GameFileCacheRefreshSchema,
+        response: response(c.GameFileCacheStateSchema),
+      },
+    },
+    async (req) => {
+      if (!cache) throw unavailable();
+      if (!options.remoteSyncEnabled)
+        throw new ApiError(409, "CONFLICT", "服务器未开启在线资源同步");
+      try {
+        return success(req, await cache.refresh(req.body.target, req.id));
+      } catch (error) {
+        if (error instanceof AssetFailure) {
+          if (error.reason === "conflict")
+            throw new ApiError(
+              409,
+              "CONFLICT",
+              "缓存正在更新或已变更，请稍后重新检查",
+            );
+          if (error.reason === "capacity")
+            throw new ApiError(
+              503,
+              "INTERNAL_ERROR",
+              "文件超过大小限制或磁盘空间不足",
+            );
+          if (error.reason === "invalid")
+            throw new ApiError(409, "CONFLICT", "游戏清单中缺少有效的文件版本");
+        }
+        throw new ApiError(
+          503,
+          "INTERNAL_ERROR",
+          "缓存更新失败，请检查上游连接和存储状态后重试",
+        );
+      }
+    },
+  );
+  app.get(
+    admin + "/file-cache/:name/download",
+    {
+      config: { ...config, ...accountRateLimit(15) },
+      schema: {
+        params: c.GameFileCacheParamsSchema,
+        querystring: c.GameFileCacheDownloadSchema,
+        response: {
+          200: {
+            description: "管理员下载 JSC 缓存文件",
+            content: {
+              "application/octet-stream": {
+                schema: c.GameFileCacheBinarySchema,
+              },
+            },
+          },
+          "4xx": c.ApiErrorBodySchema,
+          "5xx": c.ApiErrorBodySchema,
+        },
+      },
+    },
+    async (req, reply) => {
+      if (!cache) throw unavailable();
+      const file = managed(() =>
+        cache.download(req.params.name, req.query.sha256),
+      );
+      if (!file) throw missing();
+      return reply
+        .header(
+          "Content-Disposition",
+          `attachment; filename="${file.filename}"`,
+        )
+        .header("X-Content-Type-Options", "nosniff")
+        .type("application/octet-stream")
+        .send(file.bytes);
+    },
+  );
 
   app.get(
     "/api/v1/game-assets/index",
@@ -375,4 +479,5 @@ export function gameAssetRoutes(
         managed(() => service().cleanup(req.body.planId, req.id)),
       ),
   );
+  return cache;
 }

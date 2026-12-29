@@ -325,12 +325,15 @@ window.convertAssets = function (url) {
   return newUrl
 }
 
-window.loadJscAndDecode = async function (url, callback) {
-  const jscRes = await fetch(url, { cache: 'force-cache' })
-  if (!jscRes.ok) {
-    throw new Error('download failed: ' + url + ', status: ' + jscRes.status)
+window.loadJscAndDecode = async function (url, callback, verifiedBytes) {
+  let jscData = verifiedBytes
+  if (!(jscData instanceof ArrayBuffer)) {
+    const jscRes = await fetch(url, { cache: 'force-cache' })
+    if (!jscRes.ok) {
+      throw new Error('download failed: ' + url + ', status: ' + jscRes.status)
+    }
+    jscData = await jscRes.arrayBuffer()
   }
-  const jscData = await jscRes.arrayBuffer()
   const uint8Data = new Uint8Array(jscData)
   const jsCodeData = xxtea.decrypt(uint8Data, xxtea.toBytes('0Aed5E79bbEa69f8'))
   const decoder = new TextDecoder();
