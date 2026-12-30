@@ -253,6 +253,14 @@ export const commands = {
     response,
   },
   evotower_getinfo: query("怪异塔"),
+  team_setteam: {
+    title: "设置换皮专属阵容",
+    payload: campFormation.extend({
+      teamType: z.literal(6),
+      cCMonsterId: z.literal(0),
+    }),
+    response,
+  },
   towers_getinfo: { title: "换皮闯关进度", payload: skin, response },
   towers_start: { title: "开启换皮闯关", payload: challenge, response },
   towers_fight: { title: "挑战换皮关卡", payload: challenge, response },
@@ -359,6 +367,7 @@ export const commands = {
     payload: z.strictObject({ category: z.literal(0) }),
     response,
   },
+  discount_getdiscountinfo: query("每日特惠领取状态"),
   discount_claimreward: {
     title: "每日特惠",
     payload: z.strictObject({ discountId: z.literal(1) }),

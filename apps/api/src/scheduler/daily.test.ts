@@ -378,6 +378,8 @@ test("daily helpers honour expired clocks, purchased passes, study progress and 
       case "evotower_claimorderpassdailyreward":
         evoTower.orderPassReward["261214"] = true;
         break;
+      case "bottlehelper_getinfo":
+        return { role: { bottleHelpers: role.bottleHelpers } };
       case "bottlehelper_start":
         role.bottleHelpers.helperStopTime = now + 600;
         break;
@@ -442,6 +444,7 @@ test("daily progress and per-day reservations bound consumption", async (t) => {
   let balance = 10,
     boxes = 10,
     boxDone = 2;
+  let discountState = 2;
   const dailyTime = Math.floor(Date.now() / 1000);
   const send: Send = async (command, payload) => {
     commands[command].payload.parse(payload ?? {});
@@ -460,6 +463,13 @@ test("daily progress and per-day reservations bound consumption", async (t) => {
           statisticsTime: { "genie:daily:free:1": dailyTime },
         },
       };
+    if (command === "discount_getdiscountinfo")
+      return { discountList: [{ discountId: 1, discountState }] };
+    if (command === "discount_claimreward") discountState = 3;
+    if (command === "collection_goodslist")
+      return { storeInfo: { freeRewardTime: 0 } };
+    if (command === "collection_claimfreereward")
+      return { storeInfo: { freeRewardTime: dailyTime } };
     if (command === "item_openbox") {
       assert.equal(payload?.number, 10);
       boxes -= 10;
@@ -484,6 +494,11 @@ test("daily progress and per-day reservations bound consumption", async (t) => {
     );
   assert.deepEqual(calls, [
     "role_getroleinfo",
+    "discount_getdiscountinfo",
+    "discount_claimreward",
+    "discount_getdiscountinfo",
+    "collection_goodslist",
+    "collection_claimfreereward",
     "role_getroleinfo",
     "item_openbox",
     "role_getroleinfo",
@@ -493,9 +508,6 @@ test("daily progress and per-day reservations bound consumption", async (t) => {
     "role_getroleinfo",
     "hero_recruit",
     "role_getroleinfo",
-    "discount_claimreward",
-    "collection_goodslist",
-    "collection_claimfreereward",
     "genie_sweep",
     "genie_sweep",
     "genie_sweep",

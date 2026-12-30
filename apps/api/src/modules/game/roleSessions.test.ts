@@ -7,7 +7,7 @@ import { createStubProtocolAdapter } from "@xyzw/shared";
 import { account, fixture, key } from "../../test/client.js";
 import { operationState, operationTables } from "../../test/gameOperations.js";
 import { openDatabase } from "../../db/client.js";
-import { reports } from "../../db/schema/game.js";
+import { gameOperations, reports, scannedRoles } from "../../db/schema/game.js";
 
 async function until<T>(read: () => Promise<T>, done: (item: T) => boolean) {
   for (let i = 0; i < 100; i++) {
@@ -215,8 +215,17 @@ test("one full lineup confirmation restores a collected legacy slot and is scope
   await b.call(receipt, 404, undefined, "GET");
 });
 
+// A direct level change (rather than a transfer) requires the original
+// equipment instances to be verifiably on the same hero.
+function trackedEquipment() {
+  return Object.fromEntries([1, 2, 3, 4].map(part => [part, {
+    level: 15, curQuenchId: 0, enchantUId: 1000 + part,
+  }]));
+}
+
 test("full restoration verifies live growth, technology, crystals and skill swaps with one confirmation", async (t) => {
   const { role } = operationState();
+  Object.assign(role.heroes[101], { equipment: trackedEquipment() });
   const tables = operationTables();
   const writes: string[] = [];
   const client = fixture(t, undefined, {
@@ -338,10 +347,138 @@ test("full restoration verifies live growth, technology, crystals and skill swap
   ]);
   assert.ok(result.stages.every((s) => s.status === "verified"));
   role.heroes[101].level = 75;
+  const funded = await prepare();
+  assert.match(funded.notes.join(" "), /85 金币、0 进阶石/);
   role.gold = 0;
-  const blocked = await run(await prepare());
-  assert.ok(["interrupted", "rejected"].includes(blocked.status));
+  const blocked = await run(funded);
+  assert.equal(blocked.status, "rejected");
+  assert.equal(blocked.pending, null);
+  assert.match(blocked.message ?? "", /金币库存不足，需要 85，现有 0，还差 85/);
+  const preflight = c.ApiErrorBodySchema.shape.error.parse(
+    await a.call(path + "/preview", 409, { expectedUpdatedAt: saved.updatedAt }),
+  );
+  assert.match(preflight.message, /金币库存不足，需要 85/);
   assert.equal(writes.length, 4);
+});
+
+test("merged-server restoration deploys a benched hero before leveling and verifies each write", async (t) => {
+  const db = openDatabase(":memory:");
+  const tables = operationTables();
+  const writes: string[] = [];
+  let active = 101, level = 80, gold = 5000;
+  let ignorePlacement = false, ignoreLevel = false, inherit = false;
+  let changeHostOnQuote = false, host = 1027;
+  const client = fixture(t, undefined, {
+    db,
+    dailyConfigTransport: async ({ url }) => {
+      const table = url.pathname.split("/").at(-1)?.replace(".json", "");
+      if (table !== "level" && table !== "config") throw new Error("Unknown table");
+      return { status: 200, headers: {}, body: Buffer.from(JSON.stringify(tables[table])) };
+    },
+    adapter: {
+      ...createStubProtocolAdapter(),
+      getStatus: () => "disconnected",
+      async sendCommand(_, { command, payload }) {
+        let data: unknown = { success: true };
+        if (command === "presetteam_getinfo") {
+          // The old preset already matches the target, even after ignoring a write.
+          data = { presetTeamInfo: {
+            useTeamId: 1, presetTeamInfo: { 1: { teamInfo: { 0: 101, 1: 102 } } },
+          } };
+        } else if (command === "role_getroleinfo") {
+          data = { role: {
+            roleId: 542, serverId: host, lord: { level: 120 }, gold,
+            heroes: {
+              101: { heroId: 101, level, order: 0, equipment: trackedEquipment(), battleTeamSlot: active === 101 ? 0 : -1 },
+              102: { heroId: 102, level: 75, order: 0, battleTeamSlot: 1 },
+              103: { heroId: 103, level: 80, order: 0, battleTeamSlot: active === 103 ? 0 : -1 },
+            },
+            battleTeam: { 0: { heroId: active }, 1: 102 },
+          } };
+        } else if (command === "system_getdatabundlever") {
+          if (changeHostOnQuote) host = 1026;
+          data = { dataBundleVer: "test_operations" };
+        } else {
+          writes.push(command);
+          if (command === "hero_gointobattle") {
+            assert.deepEqual(payload, { heroId: 101, slot: 0 });
+            if (!ignorePlacement) active = 101;
+            if (inherit) level = 80;
+          } else if (command === "hero_batchsetlevel") {
+            assert.equal(active, 101);
+            assert.deepEqual(payload, { levelMap: { 101: 80 } });
+            if (!ignoreLevel) { level = 80; gold -= 85; }
+          } else throw new Error("Unexpected write");
+        }
+        return { ok: true, command, data };
+      },
+    },
+  });
+  const a = await client();
+  await a.call("register", 200, account());
+  const { id } = c.RoleSummarySchema.parse(
+    await a.call("/roles", 200, { name: "合服", server: "1", rawToken: key() }),
+  );
+  db.insert(scannedRoles).values({ roleId: id, gameRoleId: "542", serverId: 1_001_028 }).run();
+  const base = "/game/roles/" + id + "/lineups";
+  const saved = c.CloudLineupSchema.parse(
+    await a.call(base, 200, { teamId: 1, name: "调级站位", scenario: "推图" }),
+  );
+  const path = base + "/" + saved.id + "/restore";
+  const run = async () => {
+    const preview = c.FullLineupPreviewSchema.parse(
+      await a.call(path + "/preview", 200, { expectedUpdatedAt: saved.updatedAt }),
+    );
+    const input = { updatedAt: saved.updatedAt, requestId: randomUUID(), previewHash: preview.previewHash };
+    await a.call(path, 200, input);
+    const receipt = await until(async () => c.FullLineupReceiptSchema.parse(
+      await a.call(base + "/restores/" + input.requestId, 200, undefined, "GET"),
+    ), r => r.status !== "running");
+    assert.deepEqual(await a.call(path, 200, input), receipt);
+    return receipt;
+  };
+  active = 103;
+  level = 75;
+  gold = 84;
+  const shortage = c.ApiErrorBodySchema.shape.error.parse(
+    await a.call(path + "/preview", 409, { expectedUpdatedAt: saved.updatedAt }),
+  );
+  assert.match(shortage.message, /金币库存不足，需要 85，现有 84，还差 1/);
+  assert.deepEqual(writes, []);
+  gold = 5000;
+  const first = await run();
+  assert.equal(first.status, "applied", first.message ?? "");
+  assert.deepEqual(writes, ["hero_gointobattle", "hero_batchsetlevel"]);
+  assert.ok(first.stages.every((r) => r.status === "verified"));
+  assert.equal(db.select().from(gameOperations).all().length, 1);
+  assert.equal(gold, 4915);
+
+  active = 103;
+  level = 75;
+  ignorePlacement = true;
+  const stopped = await run();
+  assert.equal(stopped.status, "interrupted");
+  assert.match(stopped.pending ?? "", /站位|上阵/);
+  assert.deepEqual(writes.slice(2), ["hero_gointobattle"]);
+  ignorePlacement = false;
+  inherit = true;
+  assert.equal((await run()).status, "applied");
+  assert.deepEqual(writes.slice(3), ["hero_gointobattle"]);
+  assert.equal(gold, 4915);
+  level = 75;
+  changeHostOnQuote = true;
+  const drift = await run();
+  assert.equal(drift.status, "rejected");
+  assert.equal(drift.pending, null);
+  assert.match(drift.message ?? "", /角色或区服已变化/);
+  assert.equal(writes.length, 4);
+  changeHostOnQuote = false;
+  host = 1027;
+  ignoreLevel = true;
+  const unconfirmed = await run();
+  assert.equal(unconfirmed.status, "interrupted");
+  assert.equal(unconfirmed.pending, "批量调整武将等级");
+  assert.deepEqual(writes.slice(4), ["hero_batchsetlevel"]);
 });
 
 test("peach sparring verifies the stored opponent roster before sending battles", async (t) => {

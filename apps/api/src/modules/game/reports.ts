@@ -132,8 +132,21 @@ export function storeDuel(
   return { count: 1, reportId: report.id };
 }
 export function saveDuelReport(db: Db, roleId: string, selfId: string, targetId: number, data: unknown) {
+  const parsed = parseDuel(data, selfId, targetId, iso());
+  const {
+    selfAvatarUrl: rawSelfAvatar,
+    opponentAvatarUrl: rawOpponentAvatar,
+    ...duelBase
+  } = parsed.duel;
+  const selfAvatarUrl = safeAvatarUrl(rawSelfAvatar);
+  const opponentAvatarUrl = safeAvatarUrl(rawOpponentAvatar);
   const report = c.MatchReportSchema.parse({
-    ...parseDuel(data, selfId, targetId, iso()),
+    ...parsed,
+    duel: {
+      ...duelBase,
+      ...(selfAvatarUrl ? { selfAvatarUrl } : {}),
+      ...(opponentAvatarUrl ? { opponentAvatarUrl } : {}),
+    },
     id: randomUUID(),
     roleId,
     mode: "duel",

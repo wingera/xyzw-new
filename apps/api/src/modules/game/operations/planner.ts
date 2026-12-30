@@ -12,6 +12,7 @@ import { ApiError, conflict } from "../../../plugins/errorHandler.js";
 import { readAutomation } from "../../roles/automationApproval.js";
 import {
   checkLoginServer,
+  checkProfileServer,
   readLoginServer,
   readProfileRoleId,
 } from "../../wechat/direct.js";
@@ -84,15 +85,20 @@ export async function operationProfile(db: Db, role: Role, send: Send) {
     .from(scannedRoles)
     .where(eq(scannedRoles.roleId, role.id))
     .get();
-  const explicit = readLoginServer(actor);
-  if (explicit === null)
-    throw new ApiError(502, "PROTOCOL_ERROR", "当前区服字段冲突");
-  const server = scan?.serverId ?? explicit ?? readLoginServer(data);
-  if (server === null)
-    throw new ApiError(502, "PROTOCOL_ERROR", "当前区服字段冲突");
-  if (server !== undefined) checkLoginServer(data, server);
   const binding = operationBinding(db, role, id);
-  return { actor, server, binding };
+  const explicit = readLoginServer(actor);
+  const reported = explicit === undefined ? readLoginServer(data) : explicit;
+  if (reported === null)
+    throw new ApiError(502, "PROTOCOL_ERROR", "当前区服字段冲突");
+  // This is a live role profile, which may identify a merged host rather
+  // than the original login server. Never relax an explicit slot or role ID.
+  if (scan) {
+    if (scan.gameRoleId !== id) throw conflict();
+    checkProfileServer(data, scan.serverId, true);
+  } else if (reported !== undefined) {
+    checkLoginServer(data, reported);
+  }
+  return { actor, server: scan?.serverId ?? reported, reported, binding };
 }
 export async function inspectOperation(
   db: Db,
@@ -115,7 +121,7 @@ export async function inspectOperation(
   }
   // Read the live profile after loading any public tables. Never use the
   // workbench's profile cache as proof of inventory or asset ownership.
-  const { actor, server, binding } = await operationProfile(db, role, send);
+  const { actor, server, reported, binding } = await operationProfile(db, role, send);
   const id = actor.roleId;
   const context = {
     roleId: role.id,
@@ -133,6 +139,7 @@ export async function inspectOperation(
     throw conflict();
   const ctx = new Inspection(actor, rules, operation, now, previous);
   ctx.pin(version, server ?? null);
+  if (reported !== server) ctx.pin("profileServer", reported ?? null);
   try {
     if (unavailable) throw new RulesUnavailable();
     const request = await select(ctx, send);

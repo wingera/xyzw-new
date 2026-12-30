@@ -15,8 +15,12 @@ import {
 import type { Scheduler } from "../../scheduler/tasks.js";
 import { response } from "../auth/auth.routes.js";
 import type { Send } from "./actions.js";
-import { fullLineupPreview, runFullLineup } from "./fullLineup.js";
-import { readLineupAssets } from "./lineupAssets.js";
+import type { PaceWait } from "./battles.js";
+import { paceLineup } from "./lineups/pace.js";
+import { checkRestoreIdentity, fullLineupPreview, runFullLineup } from "./fullLineup.js";
+import { lineupAssetIdentity, readLineupAssets } from "./lineupAssets.js";
+import { reserveGrowth } from "./lineups/growthBudget.js";
+import { checkExchange, checkExchangeUnload } from "./lineups/exchanges.js";
 import { stale } from "./lineupReview.js";
 import { fingerprint } from "./operations/inspection.js";
 import type { OperationRulesLoader } from "./operations/rules.js";
@@ -29,6 +33,7 @@ export function fullLineupRoutes(
   auth: Sessions,
   operations: ReturnType<typeof createOperationService>,
   load: OperationRulesLoader,
+  wait?: PaceWait,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const root = "/api/v1/game/roles/:roleId/lineups";
@@ -123,8 +128,9 @@ export function fullLineupRoutes(
           role,
           async (send) => {
             const observation = await readLineupAssets(send);
+            const { preview } = await fullLineupPreview(target, observation, send, load);
             actor.recheck();
-            return fullLineupPreview(target, observation);
+            return preview;
           },
           controller.signal,
         );
@@ -195,12 +201,17 @@ export function fullLineupRoutes(
             .withGame(
               role,
               async (raw) => {
-                const send: Send = async (name, body) => {
+                const send = paceLineup(async (name, body) => {
                   actor.recheck();
-                  return raw(name, body);
-                };
+                  const result = await raw(name, body);
+                  // Nested operations and placement have their own reads.
+                  // Keep those bound to the host captured by this snapshot.
+                  if (name === "role_getroleinfo")
+                    checkRestoreIdentity(target, lineupAssetIdentity(result));
+                  return result;
+                }, controller.signal, wait, "restore");
                 const obs = await readLineupAssets(send);
-                const preview = fullLineupPreview(target, obs);
+                const { preview, budget, pairs } = await fullLineupPreview(target, obs, send, load);
                 if (
                   preview.previewHash !== input.previewHash ||
                   prepared.expires <= Date.now()
@@ -217,20 +228,43 @@ export function fullLineupRoutes(
                   send,
                   obs,
                   preview.stages.map((s) => s.stage),
+                  pairs,
                   load,
-                  async (operation) => {
+                  async (operation, markPending, pair) => {
+                    let reserved = false;
                     const connect = <T>(work: (s: Send) => Promise<T>) =>
-                      work(send);
+                      work(async (name, body) => {
+                        const result = await send(name, body);
+                        if (pair && !reserved && name === "role_getroleinfo") {
+                          const preset = pair.basic ? await send("presetteam_getinfo") : undefined;
+                          checkExchange(pair, result, preset);
+                        }
+                        return result;
+                      });
                     const quote = await operations.preview(
                       actor,
                       operation,
                       connect,
                     );
                     if (quote.status !== "ready") throw stale(quote.message);
+                    if (!pairs.length && operation.kind === "artifact.unload") {
+                      // A fresh preview after a partial application can have
+                      // only an unload left. Do not remove a different fish.
+                      const approved = obs.role?.heroes?.[operation.heroId]?.artifactId;
+                      const current = quote.changes.find(c => c.key === "hero.artifact")?.before;
+                      if (!approved || approved < 1 || current !== String(approved))
+                        throw stale("鱼灵与本次预览不一致，已停止卸载，请重新核对");
+                    }
+                    checkExchangeUnload(pairs, quote);
+                    reserveGrowth(budget, quote);
                     const receipt = await operations.execute(
                       actor,
                       c.confirmGameOperation(quote, true),
                       connect,
+                      () => {
+                        markPending();
+                        reserved = true;
+                      },
                     );
                     if (receipt.status !== "confirmed")
                       throw stale("该阶段的游戏回执需要核对");
@@ -248,6 +282,7 @@ export function fullLineupRoutes(
               },
               controller.signal,
               {
+                onCancel: () => controller.abort(),
                 onReserved() {
                   db.insert(table)
                     .values({

@@ -51,7 +51,7 @@ import {
   push,
   type Send,
 } from "../modules/game/actions.js";
-import type { PaceWait } from "../modules/game/battles.js";
+import { defaultPaceWait, type PaceWait } from "../modules/game/battles.js";
 import { daily } from "./daily.js";
 import { operationBatch } from "../modules/task-control/operationLogs.js";
 import type { gameData } from "../config/gameData.js";
@@ -415,28 +415,29 @@ export function createScheduler(
           );
         }
         switch (module) {
-          case "daily-tasks":
+          case "daily-tasks": {
+            const extras = !scope || scope.extras;
+            const runPhase = (phase: "hangup" | "arena" | "all") =>
+              runExtras(db, current, send, definitions,
+                (message, level) => log(job, message, level), phase);
             if (!scope || scope.daily)
               partialFailure = await daily(
-                db,
-                id,
-                settings,
-                send,
+                db, id, settings, send,
                 (message, level) => log(job, message, level),
                 assets.answers,
                 definitions,
                 readOptions,
-                wait,
+                (ms, signal) => (wait ?? defaultPaceWait)(ms, signal ?? job.abort.signal),
+                () => runPhase("hangup"),
               );
-            if (!scope || scope.extras)
-              await runExtras(
-                db,
-                current,
-                send,
-                definitions,
-                (message, level) => log(job, message, level),
+            if (extras)
+              await runPhase(
+                readSettings(db, current).values["daily.claimHangup"]
+                  ? "arena"
+                  : "all",
               );
             break;
+          }
           case "lineup-assistant":
             await send("presetteam_getinfo");
             if (v["lineup.defaultFormation"] !== "none")

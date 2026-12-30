@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { recordSyncedPushLevel } from "@/features/game/push/pushLevelSync";
 import {
   ConfirmLineupApplicationSchema,
   LineupApplicationReceiptSchema,
@@ -812,26 +813,15 @@ export function useRoleActionMutation(roleId: string) {
         method: "POST",
         body: JSON.stringify(payload),
       }),
-    onSuccess: (_data, variables) => {
-      if (
-        variables.actionId === "push.start" ||
-        variables.actionId === "push.stop" ||
-        variables.actionId === "level"
-      ) {
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.gamePushStatus(roleId),
-        });
+    onSuccess: (data, variables) => {
+      if (variables.actionId === "level") {
+        recordSyncedPushLevel(queryClient, roleId, data);
       }
-      if (
-        variables.actionId === "salt" ||
-        variables.actionId === "peach" ||
-        variables.actionId === "camp" ||
-        variables.actionId === "arena.records" ||
-        variables.actionId === "duel"
-      ) {
-        void queryClient.invalidateQueries({
-          queryKey: ["game", "battle-reports"],
-        });
+      if (variables.actionId === "push.start" || variables.actionId === "push.stop" || variables.actionId === "level") {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.gamePushStatus(roleId) });
+      }
+      if (variables.actionId === "salt" || variables.actionId === "peach" || variables.actionId === "camp" || variables.actionId === "arena.records" || variables.actionId === "duel") {
+        void queryClient.invalidateQueries({ queryKey: ["game", "battle-reports"] });
       }
     },
   });

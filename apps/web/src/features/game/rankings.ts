@@ -1,17 +1,7 @@
 import {
-  ActionResponseSchema,
-  DuelImageParamsSchema,
-  DuelImageSchema,
-  DuelSummarySchema,
-  MatchReportSchema,
-  OpponentHeroSchema,
-  RankingRequestSchema,
-  RankingSchema,
-  TowerProgressSchema,
-  type DuelSummary,
-  type Ranking,
-  type RankingRequest,
-  type Report,
+  ActionResponseSchema, DuelImageParamsSchema, DuelImageSchema, DuelSummarySchema,
+  MatchReportSchema, OpponentHeroSchema, RankingRequestSchema, RankingSchema, TowerProgressSchema,
+  type DuelSummary, type Ranking, type RankingRequest, type Report, type SparringSideSummary,
 } from "@xyzw/contracts";
 import type { z } from "zod";
 import { ApiClientError } from "@/lib/api-client";
@@ -32,14 +22,10 @@ export type PlayerRankingRow = PlayerRanking["items"][number];
 export type ClubRankingRow = ClubRanking["items"][number];
 export type TowerRankingRow = TowerRanking["items"][number];
 
-export type { DuelSummary, Ranking, RankingRequest };
+export type { DuelSummary, Ranking, RankingRequest, SparringSideSummary };
 export {
-  DuelImageParamsSchema,
-  DuelImageSchema,
-  DuelSummarySchema,
-  RankingRequestSchema,
-  RankingSchema,
-  TowerProgressSchema,
+  DuelImageParamsSchema, DuelImageSchema, DuelSummarySchema,
+  RankingRequestSchema, RankingSchema, TowerProgressSchema,
 };
 
 export const RANKING_CONNECT_WARNING =
@@ -309,6 +295,8 @@ export interface OpponentLineupData {
   verified: boolean;
   heroes: OpponentHero[];
   selfHeroes?: OpponentHero[];
+  opponentProfile?: SparringSideSummary;
+  selfProfile?: SparringSideSummary;
   executedAt: string;
 }
 
@@ -364,6 +352,8 @@ export function validateOpponentActionResponse(
       targetId: data.opponentTarget.targetId,
       verified: data.opponentTarget.verified,
       ...(data.selfHeroes && { selfHeroes: data.selfHeroes }),
+      ...(data.opponentProfile && { opponentProfile: data.opponentProfile }),
+      ...(data.selfProfile && { selfProfile: data.selfProfile }),
       heroes,
       executedAt: data.executedAt,
     },

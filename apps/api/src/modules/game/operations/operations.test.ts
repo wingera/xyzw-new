@@ -12,7 +12,7 @@ import {
   setupOperations,
 } from "../../../test/gameOperations.js";
 import { auditLogs } from "../../../db/schema/auth.js";
-import { gameOperations, operations } from "../../../db/schema/game.js";
+import { gameOperations, operations, scannedRoles } from "../../../db/schema/game.js";
 import { interruptPendingOperations } from "./service.js";
 
 test("every reviewed mutation is reachable through one typed action and no extra command is exposed", () => {
@@ -523,6 +523,22 @@ test("hero star quotes the verified shard ID and refuses uncertain costs or stal
   assert.equal(state.writes.length, 1);
 });
 
+test("a blocked growth preview identifies the missing resource and exact shortfall", async (t) => {
+  const { preview, game, state } = await setupOperations(t, example("hero.setLevels"));
+  const level = () => preview({ kind: "hero.setLevels", levels: [{ heroId: 101, level: 110 }] });
+  game.role.gold = 80;
+  const coins = await level();
+  assert.equal(coins.status, "blocked");
+  assert.equal(coins.reason, "insufficient_balance");
+  assert.match(coins.message, /金币库存不足，需要 510，现有 80，还差 430/);
+  game.role.gold = 510;
+  game.role.items[1003].quantity = 15;
+  const stones = await level();
+  assert.equal(stones.status, "blocked");
+  assert.match(stones.message, /进阶石库存不足，需要 50，现有 15，还差 35/);
+  assert.deepEqual(state.writes, []);
+});
+
 test("a cross-order batch quotes both currencies before committing one level map", async (t) => {
   const { ready, execute, game, state } = await setupOperations(
     t,
@@ -684,6 +700,33 @@ test("a reward replacement cannot reuse a preview after a different slot or pool
   game.camp.siege.boxId++;
   await a.call(base + "/execute", 409, confirmation(next));
   assert.equal(state.writes.length, 0);
+});
+
+test("a scanned role can use its merged host but cannot change host or explicit slot mid-quote", async (t) => {
+  const { game, ready, a, db, id, state, base, execute } = await setupOperations(
+    t, example("hero.setLevels"),
+  );
+  db.insert(scannedRoles).values({
+    roleId: id, gameRoleId: String(game.role.roleId), serverId: 1_001_028,
+  }).run();
+  const profile = Object.assign(game.role, { serverId: 1027 });
+  const first = await ready();
+  profile.serverId = 1026;
+  await a.call(base + "/execute", 409, confirmation(first));
+  profile.serverId = 1027;
+  const second = await ready();
+  for (const delta of [
+    { roleId: 543 }, { serverId: 2_001_027 }, { roleIndex: 0 }, { index: 2 },
+  ]) {
+    const before = { ...profile };
+    Object.assign(profile, delta);
+    await a.call(base + "/execute", 502, confirmation(second));
+    Object.assign(profile, before, { roleIndex: undefined, index: undefined });
+  }
+  assert.deepEqual(state.writes, []);
+  const result = await execute(await ready());
+  assert.equal(result.status, "confirmed");
+  assert.equal(state.writes.length, 1);
 });
 
 test("one role cannot complete a quote for another server while reporting the same role ID", async (t) => {

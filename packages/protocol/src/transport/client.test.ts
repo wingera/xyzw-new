@@ -816,3 +816,48 @@ test("daily writes reject coercions, extra fields and noncanonical slots before 
   assert.equal(socket.frames.length, 0);
   await client.disconnect("r");
 });
+
+test("tower team and repeated battles require the echoed sequence and the dedicated response", async () => {
+  const socket = new FakeSocket();
+  const client = createClient(options, () => socket);
+  const opening = client.connect("r", randomUUID());
+  socket.emit("open");
+  await opening;
+  const team = {
+    teamType: 6, cCMonsterId: 0, petUId: "", lordWeaponId: 3,
+    battleTeam: { 0: 101, 1: 102, 2: 109, 3: 113, 4: 223 },
+  };
+  const fight = { towerType: 5, actId: 2612251 };
+  const echo = (cmd: string, resp?: number) =>
+    socket.emit("message", encodeFrame({ cmd, ...(resp === undefined ? {} : { resp }), body: bon.encode({}) }), true);
+  try {
+    for (const patch of [
+      { teamType: 1 }, { cCMonsterId: 1 }, { petUId: "other" }, { lordWeaponId: -1 },
+      { battleTeam: {} }, { battleTeam: { 5: 101 } }, { battleTeam: { 0: 101, 1: 101 } },
+      { extra: 1 },
+    ]) await assert.rejects(client.sendCommand("r", {
+      command: "team_setteam", payload: { ...team, ...patch },
+    }));
+    assert.equal(socket.frames.length, 0);
+    for (const [command, payload, cmd] of [
+      ["team_setteam", team, "SyncTeamResp"],
+      ["towers_start", fight, "Towers_StartResp"],
+      ["towers_fight", fight, "Towers_FightResp"],
+      ["towers_fight", fight, "Towers_FightResp"],
+    ] as const) {
+      const pending = client.sendCommand("r", { command, payload });
+      const frame = decodeFrame(socket.frames.at(-1)!, 4096);
+      assert.deepEqual(frame.body, payload);
+      const seq = frame.seq!;
+      echo("SyncResp", seq);
+      echo("UnrelatedNotify", seq);
+      echo(cmd, seq - 1);
+      echo(cmd);
+      assert.equal(client.connectionStats?.().pendingCommands, 1);
+      echo(cmd, seq);
+      assert.equal((await pending).ok, true);
+    }
+  } finally {
+    await client.disconnect("r");
+  }
+});

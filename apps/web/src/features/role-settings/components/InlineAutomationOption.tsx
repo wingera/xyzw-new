@@ -119,29 +119,21 @@ export function InlineAutomationOption({
   }
 
   if (settingKey === "daily.claimHangup") {
-    const val = options["daily.hangupExtend"]?.maxPerDay ?? 0;
+    const extendOn = Boolean(options["daily.hangupExtend"]);
     return (
       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-secondary)]">
-        <span>挂机延期上限（每日）：</span>
-        <select
-          value={val}
+        <span>自动加钟（每次领取挂机奖励后执行 4 次）</span>
+        <Switch
+          checked={extendOn}
           disabled={disabled}
-          onChange={(e) => {
-            const n = Number(e.target.value);
+          onCheckedChange={(checked) => {
             const next = { ...options };
-            if (n > 0) next["daily.hangupExtend"] = { maxPerDay: n };
+            if (checked) next["daily.hangupExtend"] = { maxPerDay: 4 };
             else delete next["daily.hangupExtend"];
             patch(next);
           }}
-          className="h-6 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-1.5 text-[11px] text-[var(--ink-primary)]"
-        >
-          <option value={0}>关闭</option>
-          {[1, 2, 3, 4].map((n) => (
-            <option key={n} value={n}>
-              {n} 次/天
-            </option>
-          ))}
-        </select>
+          label="自动加钟"
+        />
       </div>
     );
   }

@@ -38,7 +38,8 @@ function setup(t: TestContext, at?: string) {
       newPayRewardV2: [reward(1001, 2)],
     })),
   );
-  const hang = { lastTime: sec - 1, hangUpTime: 7200 };
+  const helpFriend: Array<{ slot: number; helpTime: number }> = [];
+  const hang = { lastTime: sec - 1, hangUpTime: 7200, helpFriend };
   Object.assign(f.actor, { hangUp: hang });
   f.actor.items[1007] = 3;
   f.actor.items[4203] = 80;
@@ -53,6 +54,7 @@ function setup(t: TestContext, at?: string) {
     pass.rewardClaimed[2] = pass.purchased ? 2 : 1;
   };
   f.handlers.system_mysharecallback = () => {
+    helpFriend.push({ slot: helpFriend.length, helpTime: 3600 });
     hang.hangUpTime += 3600;
   };
   f.handlers.fight_startlevel = () => ({ version: 7 });
@@ -74,7 +76,7 @@ function setup(t: TestContext, at?: string) {
     previewExtras(f.db, f.role, f.send, async () => f.rules, options);
   return { ...f, run, preview, pass, hang, activity };
 }
-test("extras require user opt-in, preview is read-only and three daily limits do not overlap", async (t) => {
+test("extras require user opt-in, preview is read-only and hangup extends 4 times per session", async (t) => {
   const f = setup(t);
   const options = {
     "daily.arenaPass": true,
@@ -87,7 +89,7 @@ test("extras require user opt-in, preview is read-only and three daily limits do
   assert.ok(quote.items.every((r) => r.status === "ready"));
   assert.deepEqual(
     quote.items.map((r) => r.planned),
-    [1, 2, 2],
+    [1, 4, 2],
   );
   assert.equal(f.actions.length, 0);
   f.approve([], options);
@@ -97,6 +99,8 @@ test("extras require user opt-in, preview is read-only and three daily limits do
     f.actions.map((x) => x.command),
     [
       "activity_recyclewarorderrewardclaim",
+      "system_mysharecallback",
+      "system_mysharecallback",
       "system_mysharecallback",
       "system_mysharecallback",
       "fight_startlevel",
@@ -109,10 +113,26 @@ test("extras require user opt-in, preview is read-only and three daily limits do
   );
   assert.equal(f.actor.items[1007], 1);
   assert.equal(f.activity.myArenaInfo.num, 117);
-  assert.equal(f.hang.hangUpTime, 14400);
-  assert.ok(
-    (await f.preview(options)).items.every((i) => i.status === "attempted"),
+  assert.equal(f.hang.hangUpTime, 21600);
+  const after = await f.preview(options);
+  assert.deepEqual(
+    after.items.map((i) => [i.key, i.status]),
+    [
+      ["daily.arenaPass", "attempted"],
+      ["daily.hangupExtend", "unavailable"],
+      ["daily.monthlyArena", "attempted"],
+    ],
   );
+  // A fresh hang-up claim resets slots and allows 4 extensions again on the same day.
+  f.hang.helpFriend.length = 0;
+  f.hang.lastTime = Math.floor(Date.now() / 1000);
+  f.hang.hangUpTime = 7200;
+  await f.run();
+  assert.equal(
+    f.actions.filter((x) => x.command === "system_mysharecallback").length,
+    8,
+  );
+  assert.equal(f.hang.hangUpTime, 21600);
 });
 test("arena pass distinguishes purchased tiers from free, enforces period, and never buys", async (t) => {
   const f = setup(t),
@@ -167,13 +187,19 @@ test("the last opponent lookup checks revocation and the 22:00 boundary again", 
   await f.run();
   assert.ok(!f.actions.some((x) => x.command === "fight_startareaarena"));
 });
-test("hang-up stops at the first unchanged timer and rejects a switched hang-up session", async (t) => {
+test("hang-up stops at the first unchanged timer and locks retries only after an unconfirmed session change", async (t) => {
   const f = setup(t);
   f.approve([], { "daily.hangupExtend": { maxPerDay: 4 } });
   f.handlers.system_mysharecallback = () => {};
   await f.run();
-  await f.run();
   assert.equal(f.actions.length, 1);
+  // Confirmed stop does not leave a pending error lock; a subsequent unconfirmed error does.
+  f.handlers.system_mysharecallback = () => {
+    f.hang.lastTime++;
+  };
+  await assert.rejects(f.run());
+  await f.run();
+  assert.equal(f.actions.length, 2);
 });
 test("changing the hang-up session or revoking while looking up the next opponent halts the job", async (t) => {
   const f = setup(t);
@@ -183,6 +209,7 @@ test("changing the hang-up session or revoking while looking up the next opponen
   };
   await assert.rejects(f.run());
   assert.equal(f.actions.length, 1);
+  assert.equal((await f.preview({ "daily.hangupExtend": { maxPerDay: 4 } })).items[0]?.status, "attempted");
   f.approve([], { "daily.monthlyArena": { monthlyTarget: 240, maxPerDay: 5 } });
   f.handlers.arena_getareatarget = () => {
     f.approve([]);

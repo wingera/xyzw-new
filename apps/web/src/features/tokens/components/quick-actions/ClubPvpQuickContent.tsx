@@ -412,37 +412,56 @@ export function ClubPvpContent({
             </div>
           </div>
 
-          <DuelSeriesControls
-            control={duels}
-            disabled={opponentLoading || duelState.actionInFlight}
-          />
           {opponentLoading && (
             <div className="rounded-[12px] border border-[var(--border-strong)] bg-white p-4 text-center text-[12px] text-[var(--ink-muted)] dark:border-[var(--border-subtle)] dark:bg-[var(--surface-panel)]">
               正在读取对手阵容...
             </div>
           )}
-
-          {isOpponentScopeCurrent &&
-            opponentState.status === "error" &&
-            opponentState.error && (
-              <Alert tone="danger">{opponentState.error}</Alert>
-            )}
-
+          {isOpponentScopeCurrent && opponentState.status === "error" && opponentState.error && (
+            <Alert tone="danger">{opponentState.error}</Alert>
+          )}
           {isDuelScopeCurrent && duelState.phase === "loading_detail" && (
             <div className="rounded-[12px] border border-[var(--border-strong)] bg-white p-4 text-center text-[12px] text-[var(--ink-muted)] dark:border-[var(--border-subtle)] dark:bg-[var(--surface-panel)]">
               {duelState.notice ?? "正在读取切磋战报..."}
             </div>
           )}
+          {isDuelScopeCurrent && duelState.phase === "warning" && duelState.notice && (
+            <Alert tone="warn">{duelState.notice}</Alert>
+          )}
+          {isDuelScopeCurrent && duelState.phase === "error" && duelState.error && (
+            <Alert tone="danger">{duelState.error}</Alert>
+          )}
 
-          {isDuelScopeCurrent &&
-            duelState.phase === "warning" &&
-            duelState.notice && <Alert tone="warn">{duelState.notice}</Alert>}
+          <DuelSeriesControls
+            control={duels}
+            disabled={opponentLoading || duelState.actionInFlight}
+            includeChildrenInCapture={Boolean(
+              !matchedDuel &&
+                matchedOpponent &&
+                duels.series?.selection.source === "player" &&
+                duels.series.selection.targetId === matchedOpponent.targetId
+            )}
+          >
+            {!matchedDuel && matchedOpponent && (
+              <SparringPreviewArenaCard
+                selfRole={role}
+                opponent={{
+                  targetId: matchedOpponent.targetId,
+                  name: targetMeta?.name,
+                  server: targetMeta?.server,
+                  avatarUrl: targetMeta?.avatarUrl,
+                  power: targetMeta?.power,
+                }}
+                selfHeroes={matchedOpponent.selfHeroes ?? []}
+                opponentHeroes={matchedOpponent.heroes}
+                opponentVerified={matchedOpponent.verified}
+                selfProfile={matchedOpponent.selfProfile}
+                opponentProfile={matchedOpponent.opponentProfile}
+              />
+            )}
+          </DuelSeriesControls>
 
-          {isDuelScopeCurrent &&
-            duelState.phase === "error" &&
-            duelState.error && <Alert tone="danger">{duelState.error}</Alert>}
-
-          {matchedDuel ? (
+          {matchedDuel && (
             <DuelReportDetailCard
               key={`${matchedDuel.roleId}:${matchedDuel.report.id}:${matchedDuel.expectedTargetId}`}
               report={matchedDuel.report}
@@ -450,12 +469,7 @@ export function ClubPvpContent({
               expectedReportId={matchedDuel.report.id}
               expectedTargetId={matchedDuel.expectedTargetId}
               compact
-              selfFallback={{
-                name: role.name,
-                server: role.server,
-                gameRoleId: role.gameRoleId,
-                avatarUrl: role.avatarUrl,
-              }}
+              selfFallback={role}
               opponentFallback={{
                 name: targetMeta?.name,
                 server: targetMeta?.server,
@@ -463,28 +477,10 @@ export function ClubPvpContent({
               }}
               selfHeroes={matchedOpponent?.selfHeroes ?? []}
               opponentHeroes={matchedOpponent?.heroes ?? []}
+              selfProfile={matchedOpponent?.selfProfile}
+              opponentProfile={matchedOpponent?.opponentProfile}
             />
-          ) : matchedOpponent ? (
-            <SparringPreviewArenaCard
-              selfRole={{
-                name: role.name,
-                server: role.server,
-                gameRoleId: role.gameRoleId,
-                avatarUrl: role.avatarUrl,
-                power: role.power,
-              }}
-              opponent={{
-                targetId: matchedOpponent.targetId,
-                name: targetMeta?.name,
-                server: targetMeta?.server,
-                avatarUrl: targetMeta?.avatarUrl,
-                power: targetMeta?.power,
-              }}
-              selfHeroes={matchedOpponent.selfHeroes ?? []}
-              opponentHeroes={matchedOpponent.heroes}
-              opponentVerified={matchedOpponent.verified}
-            />
-          ) : null}
+          )}
 
           <div className="grid grid-cols-2 gap-2.5">
             <button

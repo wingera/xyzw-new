@@ -432,3 +432,147 @@ test("B4 opponent lookup binds the selected role and target and rejects a mismat
   assert.equal(trace.filter((x) => x === "role_gettargetteam").length, 2);
   assert.ok(!trace.includes("fight_startpvp"));
 });
+
+test("opponent lookup enriches red quench and four saints from rank_getroleinfo and rejects mismatched detail", async (t) => {
+  let detailRoleId = 8;
+  const adapter: GameProtocolAdapter = {
+    ...createStubProtocolAdapter(),
+    getStatus: () => "disconnected",
+    async sendCommand(_, { command, payload }) {
+      commands[command as CommandName].payload.parse(payload ?? {});
+      if (command === "role_getroleinfo") {
+        return {
+          ok: true,
+          command,
+          data: {
+            role: {
+              roleId: 11,
+              battleTeam: { 0: 101 },
+              heroes: {
+                101: {
+                  heroId: 101,
+                  level: 4000,
+                  battleTeamSlot: 0,
+                  equipment: {
+                    1: { quenches: { 1: { colorId: 6 }, 2: { colorId: 6 } } },
+                  },
+                  hB: { active: true, order: 15 },
+                },
+              },
+            },
+          },
+        };
+      }
+      if (command === "role_gettargetteam") {
+        return {
+          ok: true,
+          command,
+          data: {
+            roleBattleTeam: {
+              roleId: 8,
+              battleTeam: {
+                0: { heroId: 107, level: 4000 },
+                1: { heroId: 108, level: 4000 },
+              },
+            },
+          },
+        };
+      }
+      if (command === "rank_getroleinfo") {
+        return {
+          ok: true,
+          command,
+          data: {
+            roleId: detailRoleId,
+            roleInfo: {
+              roleId: detailRoleId,
+              name: "对方主C",
+              power: 888888888n,
+              serverName: "503服",
+              headImg: "https://example.com/enemy.png",
+              heroes: {
+                107: {
+                  heroId: 107,
+                  level: 4000,
+                  star: 30,
+                  equipment: {
+                    1: {
+                      curQuenchId: 0,
+                      quenches: {
+                        1: { colorId: 6 },
+                        2: { colorId: 6 },
+                        3: { colorId: 5 },
+                      },
+                    },
+                  },
+                  hB: { active: true, order: 24 },
+                },
+                108: {
+                  heroId: 108,
+                  level: 4000,
+                  equipment: {
+                    1: { quenches: { 1: { colorId: 6 } } },
+                  },
+                  hB: { active: false, order: 0 },
+                },
+              },
+            },
+            legionInfo: { name: "赤焰" },
+          },
+        };
+      }
+      throw new Error(`Unexpected command ${command}`);
+    },
+  };
+
+  const client = await fixture(t, undefined, { adapter })();
+  await client.call("register", 200, account());
+  const roleId = c.RoleSummarySchema.parse(
+    await client.call("/roles", 200, { name: "己方", server: "S1", rawToken: key() }),
+  ).id;
+
+  const enriched = c.ActionResponseSchema.parse(
+    await client.call(`/game/roles/${roleId}/actions`, 200, {
+      actionId: "opponent",
+      targetId: 8,
+    }),
+  );
+  assert.deepEqual(enriched.selfProfile, {
+    redQuench: 2,
+    quenchHoles: 2,
+    holyBeastCount: 1,
+  });
+  assert.equal(enriched.selfHeroes?.[0]?.redQuench, 2);
+  assert.equal(enriched.selfHeroes?.[0]?.holyBeastLevel, 15);
+  assert.equal(enriched.selfHeroes?.[0]?.holyBeastStars, 2);
+  assert.deepEqual(enriched.opponentProfile, {
+    name: "对方主C",
+    server: "503服",
+    power: "888888888",
+    avatarUrl: "https://example.com/enemy.png",
+    clubName: "赤焰",
+    redQuench: 3,
+    quenchHoles: 4,
+    holyBeastCount: 1,
+  });
+  assert.equal(enriched.heroes?.[0]?.redQuench, 2);
+  assert.equal(enriched.heroes?.[0]?.quenchHoles, 3);
+  assert.equal(enriched.heroes?.[0]?.holyBeastActive, true);
+  assert.equal(enriched.heroes?.[0]?.holyBeastLevel, 24);
+  assert.equal(enriched.heroes?.[0]?.holyBeastStars, 3);
+  assert.equal(enriched.heroes?.[1]?.redQuench, 1);
+  assert.equal(enriched.heroes?.[1]?.holyBeastActive, false);
+  assert.equal(enriched.heroes?.[1]?.holyBeastStars, 0);
+
+  // Mismatched rank_getroleinfo identity must be discarded, never attached
+  detailRoleId = 999;
+  const mismatched = c.ActionResponseSchema.parse(
+    await client.call(`/game/roles/${roleId}/actions`, 200, {
+      actionId: "opponent",
+      targetId: 8,
+    }),
+  );
+  assert.equal(mismatched.opponentProfile, undefined);
+  assert.equal(mismatched.heroes?.[0]?.redQuench, undefined);
+  assert.equal(mismatched.heroes?.[0]?.holyBeastLevel, undefined);
+});

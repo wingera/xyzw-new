@@ -1,10 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import * as c from "@xyzw/contracts";
+import { formatFishLabel, formatHeroLabel } from "@xyzw/shared";
 import { growthOf, operationHero, pearlOf } from "@xyzw/protocol";
 import type { Send } from "./actions.js";
 import { readLineupAssets, type LineupObservation } from "./lineupAssets.js";
 import { applyLineup, same } from "./lineups.js";
+import { quoteGrowth } from "./lineups/growthBudget.js";
+import { planExchanges, exchangeLabel, checkExchangeResult, type Exchange } from "./lineups/exchanges.js";
 import { reviewLineup, stale, type Target } from "./lineupReview.js";
 import { fingerprint } from "./operations/inspection.js";
 import {
@@ -42,13 +45,17 @@ const changed = (message: string): never => {
 };
 type Hero = c.TeamSnapshot["heroes"][number];
 
-function slotOf(target: Target, obs: LineupObservation) {
+export function checkRestoreIdentity(target: Target, identity: LineupObservation["identity"]) {
   const expected =
     target.snapshot.restorationIdentity ??
     target.snapshot.crystalIdentity ??
     target.snapshot.quenchIdentity;
-  if (expected && !isDeepStrictEqual(expected, obs.identity))
+  if (expected && !isDeepStrictEqual(expected, identity))
     throw stale("游戏角色或区服已变化");
+}
+
+function slotOf(target: Target, obs: LineupObservation) {
+  checkRestoreIdentity(target, obs.identity);
   return (
     obs.state.items.find((s) => s.teamId === target.snapshot.teamId) ??
     changed("目标卡槽未解锁")
@@ -60,11 +67,18 @@ function selection(h: Hero) {
     (h.fish ? { fish: h.fish, pearlId: h.pearls?.id ?? null } : undefined)
   );
 }
-export function fullLineupPreview(target: Target, obs: LineupObservation) {
+export async function fullLineupPreview(
+  target: Target,
+  obs: LineupObservation,
+  send: Send,
+  load: OperationRulesLoader,
+) {
   const saved = target.snapshot;
   const slot = slotOf(target, obs);
   const { review } = reviewLineup(target, obs);
   if (!review.canApply) throw stale("站位或武将归属无法核实");
+  const { pairs, origins, observations } = planExchanges(saved, obs);
+  const budget = await quoteGrowth(saved, obs, origins, send, load);
   const goals = new Map<c.FullLineupStage, string[]>();
   const add = (stage: c.FullLineupStage, value: string) =>
     goals.set(stage, [...(goals.get(stage) ?? []), value]);
@@ -74,13 +88,13 @@ export function fullLineupPreview(target: Target, obs: LineupObservation) {
     "battle",
     `${slot.teamId} 号槽站位 · ${saved.heroes.map((h) => h.heroId + "@" + h.position).join("、")}`,
   );
+  for (const pair of pairs) add("equipment", exchangeLabel(pair));
   for (const h of saved.heroes) {
-    if (h.gearFingerprint)
-      add("equipment", `恢复 ${h.heroId} 的装备归属，必要时与源武将互换`);
     if (h.growth)
       add(
         "growth",
-        `${h.heroId} → ${h.growth.level} 级 / ${h.growth.order} 阶；降阶可能下阵重生`,
+        `${h.heroId} → ${h.growth.level} 级 / ${h.growth.order} 阶` +
+          (origins.has(h.heroId) || !h.gearFingerprint ? "（仅核对）" : "，降阶可能下阵重生"),
       );
     if (h.quench) add("quench", `恢复 ${h.heroId} 已记录的装备洗练面`);
     if (h.crystal) add("trump", `恢复 ${h.heroId} 已记录的水晶面`);
@@ -128,9 +142,24 @@ export function fullLineupPreview(target: Target, obs: LineupObservation) {
     .filter((k) => goals.has(k))
     .map((stage) => ({ stage, targets: goals.get(stage)! }));
   const notes = [];
-  if (saved.heroes.some((h) => !h.growth || !h.gearFingerprint || !h.blessings))
+  notes.push(...observations);
+  if (pairs.length) {
+    notes.push("确认后将按以下配对互换等级、阶数和装备，可能影响其他阵容。替换未核实时停止，不会改用升级。");
+    notes.push(...pairs.map(exchangeLabel));
+  } else if (obs.state.active === saved.teamId && same(slot, saved)) {
+    const unloads = saved.heroes.flatMap((h) => {
+      const fish = slot.heroes.find(live => live.heroId === h.heroId)?.fish;
+      if (!fish || h.loadout?.fish !== null || h.loadout.pearlId !== null) return [];
+      return [`${formatHeroLabel(h.heroId, { includeId: false })}的${formatFishLabel(fish, { includeId: false })}`];
+    });
+    if (unloads.length)
+      notes.push(`当前站位已一致，无需互换武将。按快照需卸下${unloads.join("、")}。`);
+  }
+  if (budget.version)
+    notes.push(`武将调级和升阶最多消耗 ${budget.gold} 金币、${budget.stones} 进阶石。上阵后会重新核算费用。`);
+  if (saved.heroes.some((h) => !h.growth || !h.blessings))
     notes.push(
-      "快照缺少的成长、装备归属或赐福关系会跳过；重新采集阵容可补存游戏实际返回的字段。",
+      "仅恢复快照已记录的成长和赐福关系。未记录的项目会跳过。",
     );
   if (!saved.restorationIdentity)
     notes.push("旧快照按已保存的卡槽、站位和可核实资产恢复。");
@@ -143,9 +172,11 @@ export function fullLineupPreview(target: Target, obs: LineupObservation) {
     obs.role?.lordWeapon,
     obs.role?.pearlMap,
     obs.actor?.legionId,
+    pairs,
+    budget,
     stages,
   ]);
-  return c.FullLineupPreviewSchema.parse({
+  const preview = c.FullLineupPreviewSchema.parse({
     roleId: target.roleId,
     lineupId: target.id,
     updatedAt: target.updatedAt,
@@ -153,6 +184,7 @@ export function fullLineupPreview(target: Target, obs: LineupObservation) {
     stages,
     notes,
   });
+  return { preview, budget, pairs };
 }
 
 type Move =
@@ -160,7 +192,7 @@ type Move =
   | { kind: "toy"; weaponId: number }
   | { kind: "fish"; heroId: number; itemId: number; pearlId: number }
   | { kind: "bench"; heroId: number; position: number }
-  | { kind: "deploy"; heroId: number; position: number };
+  | { kind: "place" };
 const op = (value: c.GameOperation): Move => ({ kind: "operation", op: value });
 type ResearchRow = z.infer<typeof research>;
 
@@ -256,18 +288,6 @@ function nextMove(
           });
       }
     }
-    if (stage === "equipment" && h.gearFingerprint) {
-      if (obs.gear?.fingerprints.get(h.heroId) === h.gearFingerprint) continue;
-      const matches = [...(obs.gear?.fingerprints ?? [])].filter(
-        ([, fp]) => fp === h.gearFingerprint,
-      );
-      if (matches.length !== 1) throw stale("无法唯一定位快照中的装备组");
-      return op({
-        kind: "hero.exchange",
-        heroId: h.heroId,
-        targetHeroId: matches[0]![0],
-      });
-    }
     if (stage === "growth" && h.growth && actor) {
       const current = growthOf(operationHero(actor, h.heroId));
       const desired = h.growth;
@@ -276,11 +296,17 @@ function nextMove(
           return { kind: "bench", heroId: h.heroId, position: live.position };
         return op({ kind: "hero.rebirth", heroId: h.heroId });
       }
-      if (current.level !== desired.level)
+      if (current.level !== desired.level) {
+        // A benched hero is ineligible for hero_batchsetlevel. Placement may
+        // itself change growth, so never reuse the pre-deployment quote.
+        if (actor.battleTeam == null)
+          throw stale("缺少实际上阵资料，无法确认调级对象，请先同步游戏卡槽");
+        if (!live) return { kind: "place" };
         return op({
           kind: "hero.setLevels",
           levels: [{ heroId: h.heroId, level: desired.level }],
         });
+      }
       if (current.order < desired.order)
         return op({ kind: "hero.upgradeOrder", heroId: h.heroId });
     }
@@ -434,8 +460,9 @@ export async function runFullLineup(
   send: Send,
   initial: LineupObservation,
   stages: c.FullLineupStage[],
+  pairs: readonly Exchange[],
   load: OperationRulesLoader,
-  apply: (operation: c.GameOperation) => Promise<void>,
+  apply: (operation: c.GameOperation, markPending: () => void, pair?: Exchange) => Promise<void>,
   progress: (
     stage: c.FullLineupStage,
     pending: string | null,
@@ -445,6 +472,30 @@ export async function runFullLineup(
   let obs = initial;
   let tech: ResearchRow[] = [];
   const saved = target.snapshot;
+  const fixedGrowth = saved.heroes.filter((h) => h.growth && (
+    !h.gearFingerprint || pairs.some(p => p.to === h.heroId) ||
+    (initial.actor && isDeepStrictEqual(growthOf(operationHero(initial.actor, h.heroId)), h.growth))
+  ));
+  async function restorePlacement(stage: "growth" | "battle") {
+    const slot = slotOf(target, obs);
+    if (obs.state.active !== saved.teamId) throw stale("当前卡槽已变化");
+    // An already matched formation needs only the fresh verification below.
+    if (!same(slot, saved)) {
+      const plan: c.LineupStep[] = [];
+      await applyLineup(send, saved, slot, obs.state.active, {
+        plan: (steps) => plan.push(...steps),
+        begin: () => {
+          const step = plan.shift();
+          progress(stage, step?.operation === "remove_hero" ? "武将下阵" : "调整站位");
+        },
+        confirm: () => progress(stage, null),
+      });
+    }
+    const refreshed = await readLineupAssets(send);
+    if (refreshed.state.active !== saved.teamId || !same(slotOf(target, refreshed), saved))
+      throw stale("未确认目标站位，已停止后续恢复");
+    return refreshed;
+  }
   for (const stage of stages) {
     progress(stage, null);
     if (stage === "team") {
@@ -456,25 +507,22 @@ export async function runFullLineup(
           throw stale("未确认目标卡槽切换，已停止后续恢复");
         progress(stage, null);
       }
+    } else if (stage === "equipment") {
+      for (const pair of pairs) {
+        if (obs.state.active !== saved.teamId) throw stale("当前卡槽已变化");
+        await apply(
+          { kind: "hero.exchange", heroId: pair.from, targetHeroId: pair.to },
+          () => progress(stage, exchangeLabel(pair)),
+          pair,
+        );
+        obs = await readLineupAssets(send);
+        slotOf(target, obs);
+        checkExchangeResult(pair, obs);
+        if (obs.state.active !== saved.teamId) throw stale("替换时卡槽已变化");
+        progress(stage, null);
+      }
     } else if (stage === "battle") {
-      const slot = slotOf(target, obs);
-      const plan: c.LineupStep[] = [];
-      await applyLineup(send, saved, slot, obs.state.active, {
-        plan: (steps) => plan.push(...steps),
-        begin: () => {
-          const step = plan.shift();
-          progress(
-            stage,
-            step?.operation === "switch_team"
-              ? "切换卡槽"
-              : step?.operation === "remove_hero"
-                ? "武将下阵"
-                : "调整站位",
-          );
-        },
-        confirm: () => progress(stage, null),
-      });
-      obs = await readLineupAssets(send);
+      obs = await restorePlacement(stage);
     } else {
       if (stage === "research" && saved.clubTech) {
         const current = slotOf(target, obs).clubTech;
@@ -498,6 +546,12 @@ export async function runFullLineup(
           (postBattleStages.has(stage) && !same(slotOf(target, obs), saved))
         )
           throw stale("当前卡槽或站位已变化");
+        if (stage === "growth") {
+          for (const h of fixedGrowth) {
+            if (!obs.actor || !isDeepStrictEqual(growthOf(operationHero(obs.actor, h.heroId)), h.growth))
+              throw stale("无损替换后的武将成长与快照不符，已停止，不会自动升级");
+          }
+        }
         const move = nextMove(stage, target, obs, tech);
         if (!move) break;
         const key = fingerprint([
@@ -512,6 +566,11 @@ export async function runFullLineup(
         if (seen.has(key) || seen.size >= (stage === "research" ? 8500 : 64))
           throw stale("回读状态没有向目标推进，已停止");
         seen.add(key);
+        if (move.kind === "place") {
+          if (stage !== "growth") throw stale("当前阶段不能调整站位");
+          obs = await restorePlacement(stage);
+          continue;
+        }
         const label =
           move.kind === "operation"
             ? c.gameOperationCatalog[move.op.kind][0]
@@ -519,14 +578,11 @@ export async function runFullLineup(
               ? move.weaponId === 0
                 ? "卸载当前玩具"
                 : "装配玩具"
-              : {
-                  fish: "装配鱼灵与鱼珠",
-                  bench: "临时下阵",
-                  deploy: "恢复站位",
-                }[move.kind];
-        progress(stage, label);
-        if (move.kind === "operation") await apply(move.op);
+              : move.kind === "fish" ? "装配鱼灵与鱼珠" : "临时下阵";
+        const markPending = () => progress(stage, label);
+        if (move.kind === "operation") await apply(move.op, markPending);
         else {
+          markPending();
           const result =
             move.kind === "toy"
               ? await send("lordweapon_changedefaultweapon", {
@@ -538,12 +594,7 @@ export async function runFullLineup(
                     itemId: move.itemId,
                     pearlId: move.pearlId,
                   })
-                : move.kind === "bench"
-                  ? await send("hero_gobackbattle", { slot: move.position })
-                  : await send("hero_gointobattle", {
-                      heroId: move.heroId,
-                      slot: move.position,
-                    });
+                : await send("hero_gobackbattle", { slot: move.position });
           z.object({
             success: z.literal(true).optional(),
             code: z.literal(0).optional(),
@@ -562,11 +613,7 @@ export async function runFullLineup(
               (current.heroes.find((h) => h.heroId === move.heroId)?.pearls
                 ?.id ?? 0) !== move.pearlId)) ||
           (move.kind === "bench" &&
-            current.heroes.some((h) => h.heroId === move.heroId)) ||
-          (move.kind === "deploy" &&
-            !current.heroes.some(
-              (h) => h.heroId === move.heroId && h.position === move.position,
-            ))
+            current.heroes.some((h) => h.heroId === move.heroId))
         )
           throw stale("游戏回读与当前恢复步骤不符");
         progress(stage, null);
@@ -574,6 +621,8 @@ export async function runFullLineup(
     }
     progress(stage, null, true);
   }
+  if (saved.heroes.some(h => h.gearFingerprint && obs.gear?.fingerprints.get(h.heroId) !== h.gearFingerprint))
+    throw stale("最终装备归属与阵容快照不符");
   if (
     !same(slotOf(target, obs), saved) ||
     obs.state.active !== saved.teamId ||

@@ -14,7 +14,7 @@ export function gameAccess(tasks: Scheduler) {
   async function interactive<T>(
     reply: FastifyReply,
     role: ReturnType<typeof own>,
-    work: (send: Send, enter: EnterBattlefield) => Promise<T>,
+    work: (send: Send, enter: EnterBattlefield, signal: AbortSignal) => Promise<T>,
   ) {
     const controller = new AbortController();
     const cancel = () => {
@@ -23,7 +23,11 @@ export function gameAccess(tasks: Scheduler) {
     reply.raw.once("close", cancel);
     try {
       if (reply.raw.destroyed) throw conflict();
-      return await tasks.withGame(role, work, controller.signal);
+      return await tasks.withGame(
+        role,
+        (send, enter) => work(send, enter, controller.signal),
+        controller.signal,
+      );
     } finally {
       reply.raw.off("close", cancel);
     }

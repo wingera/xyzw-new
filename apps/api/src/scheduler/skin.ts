@@ -1,149 +1,195 @@
 import { z } from "zod";
-import { formation } from "../modules/game/formation.js";
 import { gameDate, type Send } from "../modules/game/actions.js";
-import { dataVersion, type Definitions } from "./automation/definitions.js";
+import { flags, id, type Definitions } from "./automation/definitions.js";
 import { GameFailure } from "./gameFailure.js";
 import type { Settings } from "./shops.js";
+import { readSkinEvent } from "./skin/event.js";
+import { prepareSkinTeam } from "./skin/team.js";
 
-const tower = z.object({
-  actId: z.int().positive(),
-  todayUseTickCnt: z.int().min(0).max(11),
-  useTickCnt: z.int().min(0).max(60),
-  levelRewardMap: z
-    .record(z.string(), z.union([z.boolean(), z.int().nonnegative()]))
-    .nullish()
-    .transform((v) => v ?? {}),
-  towerData: z.record(z.string(), z.object({ fighting: z.boolean() })),
+const entry = z.object({
+  towerType: id.max(6),
+  actTowerLv: id.max(9),
+  winCnt: z.int().min(0).max(8),
+  fighting: z.boolean(),
+  pass: z.boolean(),
 });
+const rewards = flags.nullish().transform((map) => map ?? {});
+const today = z.int().min(0).max(11);
+const tower = z.object({
+  actId: id,
+  season: id,
+  todayUseTickCnt: today,
+  useTickCnt: z.int().min(0).max(60),
+  levelRewardMap: rewards,
+  towerData: z.record(z.string().regex(/^[1-6]$/), entry),
+}).refine((t) => Object.entries(t.towerData).every(([k, v]) => Number(k) === v.towerType));
 const info = z.union([
   tower,
   z.object({ towerData: tower }).transform((t) => t.towerData),
 ]);
-const result = z.object({
+const fightResult = z.object({
+  todayUseTickCnt: today,
+  towerData: entry,
+  levelRewardMap: rewards,
   battleData: z.object({
     result: z.object({
+      isWin: z.boolean(),
       accept: z.object({ ext: z.object({ curHP: z.number().nonnegative() }) }),
     }),
   }),
 });
-const dailyWindow = z.object({
-  actMultiTowerDailyStartTime: z.int().min(0).max(23),
-  actMultiTowerDailyEndTime: z.int().min(1).max(24),
-});
-function isSkinUnavailable(error: unknown): error is GameFailure {
-  return (
-    error instanceof GameFailure &&
-    error.rejected &&
+type State = z.infer<typeof tower>;
+type Stage = z.infer<typeof entry>;
+export type SkinReservation = "event.skinEnable" | `event.skinFight.${number}.${number}.${number}`;
+
+function unavailable(error: unknown): error is GameFailure {
+  return error instanceof GameFailure && error.rejected &&
     (error.message.includes("7900021") ||
       error.message.includes("已达到使用次数上限") ||
-      error.message.includes("活动未开放"))
-  );
+      error.message.includes("活动未开放"));
 }
+
+function inProgress(state: State) {
+  const active = Object.values(state.towerData).filter((row) => row.fighting);
+  if (active.length > 1) throw new Error("Ambiguous tower run");
+  return active[0];
+}
+
+function advanced(stage: Stage | undefined, type: number, level: number) {
+  if (!stage || stage.towerType !== type || stage.winCnt !== level) return false;
+  return level === 8
+    ? stage.pass && !stage.fighting && [8, 9].includes(stage.actTowerLv)
+    : !stage.pass && stage.fighting && stage.actTowerLv === level + 1;
+}
+
 export async function runSkin(
   send: Send,
   settings: Settings,
-  reserve: () => boolean,
-  definitions?: Definitions,
-  log?: (message: string, level?: "warn") => void,
+  reserve: (key: SkinReservation) => boolean,
+  definitions: Definitions,
+  log: (message: string, level?: "warn") => void = () => {},
 ) {
-  const day = gameDate(),
-    now = new Date(Date.now() + 28800000);
-  const hour = now.getUTCHours();
-  const offset = (now.getUTCDay() + 2) % 7;
-  if (offset === 0 && hour < 12) return;
-  if (definitions) {
-    const ver = dataVersion.safeParse(
-      await send("system_getdatabundlever").catch(() => undefined),
-    ).data;
-    const rules =
-      ver && (await definitions(ver.dataBundleVer).catch(() => undefined));
-    const win = dailyWindow.safeParse(rules?.ConstantConf).data;
-    if (
-      win &&
-      (hour < win.actMultiTowerDailyStartTime ||
-        hour >= win.actMultiTowerDailyEndTime)
-    ) {
-      log?.(
-        `换皮闯关当前不在每日开放时段（${win.actMultiTowerDailyStartTime}:00-${win.actMultiTowerDailyEndTime}:00），已跳过`,
-      );
-      return;
-    }
+  const initial = settings();
+  if (!initial["event.skinEnable"]) return;
+  const slot = initial["event.skinFormation"];
+  const day = gameDate();
+  const event = await readSkinEvent(send, definitions, log);
+  if (!event) return;
+  const { actId, targets, opens, closes, total, daily } = event;
+  function active() {
+    const next = settings();
+    return next["event.skinEnable"] && slot === next["event.skinFormation"] &&
+      day === gameDate() && Date.now() >= opens && Date.now() < closes;
   }
-  now.setUTCDate(now.getUTCDate() - offset);
-  const actId = Number(
-    now.toISOString().slice(2, 10).replaceAll("-", "") + "1",
-  );
-  const slot = settings()["event.skinFormation"];
-  const active = () =>
-    settings()["event.skinEnable"] &&
-    slot === settings()["event.skinFormation"] &&
-    day === gameDate();
   const read = async () => {
-    const t = info.parse(await send("towers_getinfo", { actId }));
-    if (t.actId !== actId) throw new Error("Skin event changed");
-    return t;
+    const state = info.parse(await send("towers_getinfo", { actId }));
+    if (state.actId !== actId) throw new Error("Skin event changed");
+    return state;
   };
-  let current: Awaited<ReturnType<typeof read>>;
+  if (!active()) return;
+  let current: State;
   try {
     current = await read();
   } catch (error) {
-    if (isSkinUnavailable(error)) {
-      log?.("换皮闯关当前不可挑战（" + error.message + "），已跳过", "warn");
+    if (!unavailable(error)) throw error;
+    log("换皮闯关当前不可挑战（" + error.message + "），已跳过", "warn");
+    return;
+  }
+  const existing = inProgress(current);
+  const season = current.season;
+  const complete = (state: State, type: number) =>
+    state.towerData[type]?.pass || Boolean(state.levelRewardMap[type * 1000 + 8]);
+  const towerType = existing?.towerType ??
+    targets.find((type) => current.towerData[type] && !complete(current, type));
+  if (!towerType || !targets.includes(towerType) || complete(current, towerType)) {
+    log("换皮闯关无可继续的开放关卡，已跳过");
+    return;
+  }
+  const params = { actId, towerType };
+  function canStart(state: State) {
+    const v = settings();
+    const free = state.todayUseTickCnt === 0;
+    const left = Math.min(total - state.useTickCnt,
+      free ? 1 : daily - state.todayUseTickCnt);
+    return active() && (free || v["event.skinUseItems"]) &&
+      left > Number(v["event.skinKeepTimes"]);
+  }
+  if (!existing) {
+    if (!canStart(current)) return;
+    const deploy = await prepareSkinTeam(send, Number(slot));
+    if (!deploy) {
+      log("换皮闯关未能确认所选预设阵容，已跳过", "warn");
       return;
     }
-    throw error;
-  }
-  const targets = offset === 6 ? [1, 2, 3, 4, 5, 6] : [offset + 1];
-  const cleared = (id: number) => Boolean(current.levelRewardMap[id]);
-  const towerType = targets.find((n) => !cleared(n * 1000 + 8));
-  if (!towerType || Object.values(current.towerData).some((t) => t.fighting))
-    return;
-  const canStart = () => {
-    const free = current.todayUseTickCnt === 0;
-    const eventLeft = Math.max(0, 60 - current.useTickCnt);
-    const left = free
-      ? Math.min(1, eventLeft)
-      : Math.min(eventLeft, 11 - current.todayUseTickCnt);
-    const v = settings();
-    return (
-      active() &&
-      (free || v["event.skinUseItems"]) &&
-      left > Number(v["event.skinKeepTimes"])
-    );
-  };
-  if (!canStart()) return;
-  await formation(send, slot, async () => {
-    if (!canStart() || !reserve()) return;
-    const before = current.todayUseTickCnt;
+    // A manual start may have happened during the roster reads. Never
+    // replace that team, spend another ticket, or replay an uncertain start.
+    const unchanged = (next: State) =>
+      next.season === season && next.todayUseTickCnt === current.todayUseTickCnt &&
+      next.useTickCnt === current.useTickCnt && !!next.towerData[towerType] &&
+      !inProgress(next) && !complete(next, towerType) && canStart(next);
+    if (!unchanged(await read()) || !reserve("event.skinEnable")) return;
+    await deploy();
+    if (!unchanged(await read())) return;
+    const before = current;
+    let started: State;
     try {
-      await send("towers_start", { actId, towerType });
+      started = info.parse(await send("towers_start", params));
     } catch (error) {
-      if (!isSkinUnavailable(error)) throw error;
+      if (!unavailable(error)) throw error;
       const after = await read();
-      if (
-        after.todayUseTickCnt !== before ||
-        after.towerData[towerType]?.fighting
-      )
-        throw error;
-      log?.("换皮闯关当前不可开启（" + error.message + "），已跳过", "warn");
+      if (after.season !== season || after.todayUseTickCnt !== before.todayUseTickCnt ||
+          after.useTickCnt !== before.useTickCnt || inProgress(after)) throw error;
+      log("换皮闯关当前不可开启（" + error.message + "），已跳过", "warn");
       return;
     }
     current = await read();
-    if (
-      current.todayUseTickCnt !== before + 1 ||
-      !current.towerData[towerType]?.fighting
-    )
-      throw new Error("Skin start not confirmed");
-    for (let level = 1; level <= 8 && active(); level++) {
-      const id = towerType * 1000 + level;
-      if (cleared(id)) continue;
-      if (!current.towerData[towerType]?.fighting) return;
-      const fight = result.parse(
-        await send("towers_fight", { actId, towerType }),
-      );
-      if (fight.battleData.result.accept.ext.curHP !== 0) return;
-      current = await read();
-      if (!cleared(id)) throw new Error("Skin level not confirmed");
+    for (const snapshot of [started, current]) {
+      const stage = inProgress(snapshot);
+      if (snapshot.actId !== actId || snapshot.season !== season ||
+          snapshot.todayUseTickCnt !== before.todayUseTickCnt + 1 ||
+          snapshot.useTickCnt !== before.useTickCnt + Number(before.todayUseTickCnt > 0) ||
+          stage?.towerType !== towerType || stage.pass ||
+          stage.actTowerLv !== 1 || stage.winCnt !== 0)
+        throw new Error("Skin start not confirmed");
     }
-  });
+  } else {
+    log(`换皮闯关第 ${towerType} 塔从第 ${existing.actTowerLv} 关续打，沿用已开局阵容`);
+  }
+
+  // Reward flags can predate a new attempt. Drive the loop from the current
+  // run's level, not the first unclaimed reward or a guessed next-level ID.
+  for (let step = 0; step < 8 && active(); step++) {
+    const stage = inProgress(current);
+    if (!stage || stage.towerType !== towerType || stage.pass ||
+        current.todayUseTickCnt < 1 || stage.actTowerLv > 8 ||
+        stage.actTowerLv !== stage.winCnt + 1)
+      throw new Error("Unconfirmed current tower level");
+    const level = stage.actTowerLv;
+    const key = towerType * 1000 + level;
+    if (!reserve(`event.skinFight.${towerType}.${current.todayUseTickCnt}.${level}`)) {
+      log("换皮闯关本关已尝试，等待新的服务端进度", "warn");
+      return;
+    }
+    const fight = fightResult.parse(await send("towers_fight", params));
+    const result = fight.battleData.result;
+    if (fight.todayUseTickCnt !== current.todayUseTickCnt ||
+        fight.towerData.towerType !== towerType)
+      throw new Error("Skin fight changed");
+    if (!result.isWin) {
+      log(`换皮闯关第 ${towerType} 塔第 ${level} 关未胜，本轮停止`);
+      return;
+    }
+    if (result.accept.ext.curHP !== 0 || !advanced(fight.towerData, towerType, level) ||
+        !fight.levelRewardMap[key])
+      throw new Error("Skin fight not confirmed");
+    const after = await read();
+    if (after.season !== season || after.todayUseTickCnt !== current.todayUseTickCnt ||
+        after.useTickCnt !== current.useTickCnt || !after.levelRewardMap[key] ||
+        !advanced(after.towerData[towerType], towerType, level) ||
+        (level === 8 ? !!inProgress(after) : inProgress(after)?.towerType !== towerType))
+      throw new Error("Skin level not confirmed");
+    log(`换皮闯关第 ${towerType} 塔第 ${level} 关已回读确认`);
+    if (level === 8) return;
+    current = after;
+  }
 }

@@ -176,16 +176,17 @@ export async function runProgress(
   };
   let result = await read();
   let started = false;
+  let completed = 0;
   while (result.count < goal) {
     if (hang) {
-      if (!result.last || result.last * 1000 > Date.now()) return;
+      if (!result.last || result.last * 1000 > Date.now()) return completed > 0;
       const pause = result.last * 1000 + 5000 - Date.now();
       if (pause > 0) await delay(pause);
     } else if (started) {
       await wait(GOLD_TOUCH_PACE_MS);
     }
     if (!settings()[key] || gameDate() !== day || (!started && !reserve()))
-      return;
+      return completed > 0;
     started = true;
     let next: Awaited<ReturnType<typeof read>> | undefined;
     if (hang) {
@@ -195,8 +196,6 @@ export async function runProgress(
       for (let attempt = 0; ; attempt++) {
         try {
           await send("system_buygold", { buyNum: 1 });
-          next = await read();
-          break;
         } catch (error) {
           const tooFast =
             error instanceof GameFailure &&
@@ -211,8 +210,12 @@ export async function runProgress(
           const backoff = GOLD_TOUCH_RETRY_DELAYS_MS[attempt];
           if (backoff === undefined) throw error;
           await wait(backoff);
-          if (!settings()[key] || gameDate() !== day) return;
+          if (!settings()[key] || gameDate() !== day) return completed > 0;
+          continue;
         }
+        // A throttled verification read is not a refusal of the gold touch.
+        next = await read();
+        break;
       }
     }
     if (
@@ -221,8 +224,10 @@ export async function runProgress(
       (hang && (!next.last || next.last <= result.last!))
     )
       throw new Error("Daily progress not confirmed");
+    completed++;
     result = next;
   }
+  return completed > 0;
 }
 
 const gachaRule = z.object({

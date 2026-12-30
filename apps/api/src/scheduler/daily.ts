@@ -1,7 +1,8 @@
 import { automationDefinitions, type Definitions } from "./automation/definitions.js";
 import { z } from "zod";
-import { claimCodex, collectJar, JarDenied } from "./automation/freeClaims.js";
-import { signIn, state } from "./dailyState.js";
+import { benefitKeys, BenefitUnconfirmed, claimBenefit } from "./automation/benefits.js";
+import { claimCodex, collectJar, JarDenied, refillJar } from "./automation/freeClaims.js";
+import { state } from "./dailyState.js";
 import { attempted, reserveOnce } from "./automation/reservation.js";
 import { AutomationKeySchema, type RoleSettingValues } from "@xyzw/contracts";
 import { formation } from "../modules/game/formation.js";
@@ -10,7 +11,7 @@ import { freeArenaRemaining, InvalidArenaArea, type PaceWait } from "../modules/
 import { ChestDenied, openDailyChests } from "./dailyChests.js";
 import type { Db } from "../db/client.js";
 import { gameDate, runScheduledResource, type Send } from "../modules/game/actions.js";
-import { dream, jar } from "../modules/game/helpers.js";
+import { dream } from "../modules/game/helpers.js";
 import { shanghaiDay } from "../modules/game/reports.js";
 import {
   buyDreamItems, dreamRequested, dreamOptions, openDreamSession,
@@ -24,7 +25,7 @@ import {
   runMatch, runProgress,
 } from "./progress.js";
 import { genieKeys, runGenie } from "./genie.js";
-import { runSkin } from "./skin.js";
+import { runSkin, type SkinReservation } from "./skin.js";
 import { runStay, stayKeys } from "./stay.js";
 import { GameFailure, unavailableReward } from "./gameFailure.js";
 import { readAssets } from "../modules/game/resources.js";
@@ -62,6 +63,7 @@ export async function daily(
   definitions: Definitions = automationDefinitions(),
   options: ReadOptions = () => ({}),
   wait?: PaceWait,
+  afterHangupClaim?: () => Promise<void>,
 ) {
   const initial = await send("role_getroleinfo");
   const data = z.object({ role: state.optional() }).parse(initial ?? {}).role;
@@ -99,7 +101,7 @@ export async function daily(
     return value === -1 ? 0 : Math.max(0, target - value);
   }
   function reserve(
-    key: Switch | "event.reserveMatchGold.reward" | "dungeon.dreamSelectHero",
+    key: Switch | SkinReservation | "event.reserveMatchGold.reward" | "dungeon.dreamSelectHero",
   ) {
     if (gameDate() !== day) throw new Error("Task day changed");
     // A failed reply cannot prove that the game did not apply the action.
@@ -154,7 +156,8 @@ export async function daily(
         log(key + " 已跳过 · " + error.message, "warn");
         return;
       }
-      const isolated = error instanceof ChestDenied || error instanceof JarDenied ||
+      const isolated = error instanceof BenefitUnconfirmed ||
+        error instanceof ChestDenied || error instanceof JarDenied ||
         (key === "daily.arena" && error instanceof InvalidArenaArea);
       if (current)
         recordDailyOutcome(
@@ -192,6 +195,20 @@ export async function daily(
     )
   )
     log("缺少当日进度，跳过依赖进度的任务", "warn");
+  // Handle the independent rewards and clock before the read-heavy batch.
+  for (const key of benefitKeys) {
+    await run(key, async () => {
+      if (attempted(db, id, key, day)) return ALREADY;
+      const claimed = await claimBenefit(
+        key, initial, day, send, settings, () => reserve(key), log,
+      );
+      return claimed ? undefined : SKIPPED;
+    }, !!current, false);
+  }
+  await run("living.refillJarClock", async () =>
+    (await refillJar(db, id, { send, settings, day, log }, wait)) ? undefined : SKIPPED,
+    !!current, false,
+  );
   const chestBox = {
     wood: [2001, "wooden-chest"],
     bronze: [2002, "bronze-chest"],
@@ -345,19 +362,6 @@ export async function daily(
     remaining(3, 3) > 0,
   );
   await run(
-    "living.refillJarClock",
-    () =>
-      jar(
-        send,
-        true,
-        () =>
-          settings()["living.refillJarClock"] &&
-          reserve("living.refillJarClock"),
-      ),
-    !!current,
-    false,
-  );
-  await run(
     "daily.collectAnyJar",
     async () => {
       if (attempted(db, id, "daily.collectAnyJar", day)) return ALREADY;
@@ -377,29 +381,49 @@ export async function daily(
   const ready =
     data?.hangUp?.lastTime !== undefined &&
     Date.now() / 1000 - data.hangUp.lastTime >= seconds;
+  let hangupClaimed = false;
   await run(
     "daily.claimHangup",
-    () => send("system_claimhangupreward"),
+    async () => {
+      await send("system_claimhangupreward");
+      hangupClaimed = true;
+    },
     ready && (!v["daily.claimHangup5"] || remaining(5, 5) === 0),
     false,
   );
-  for (const key of ["daily.claimHangup5", "daily.goldTouch"] as const) {
-    const hang = key === "daily.claimHangup5";
-    await run(
-      key,
-      () =>
-        runProgress(
+  await run(
+    "daily.claimHangup5",
+    async () => {
+      if (
+        await runProgress(
           send,
           settings,
-          key,
+          "daily.claimHangup5",
           current!.dailyTime,
-          () => reserve(key),
+          () => reserve("daily.claimHangup5"),
           wait,
-        ),
-      remaining(hang ? 5 : 6, hang ? 5 : 3) > 0,
-      false,
-    );
-  }
+        )
+      )
+        hangupClaimed = true;
+    },
+    remaining(5, 5) > 0,
+    false,
+  );
+  if (hangupClaimed && afterHangupClaim) await afterHangupClaim();
+  await run(
+    "daily.goldTouch",
+    () =>
+      runProgress(
+        send,
+        settings,
+        "daily.goldTouch",
+        current!.dailyTime,
+        () => reserve("daily.goldTouch"),
+        wait,
+      ),
+    remaining(6, 3) > 0,
+    false,
+  );
   let legacyUnavailable: boolean | undefined;
   for (const key of ["daily.claimGongfa", "daily.gongfaRaiseCap"] as const) {
     await run(
@@ -437,43 +461,12 @@ export async function daily(
       !!current,
       false,
     );
-  const sign = signIn.safeParse(initial);
-  if (v["daily.loginReward"] && !sign.success)
-    log(
-      "daily.loginReward 签到记录 signInReward 缺失或格式异常，已跳过",
-      "warn",
-    );
-  await run(
-    "daily.loginReward",
-    () => send("system_signinreward"),
-    !!current &&
-      sign.success &&
-      Object.values(sign.data.role.signInReward).some((stamp) => stamp < 0),
-  );
-  await run("daily.dailyDeal", () =>
-    send("discount_claimreward", { discountId: 1 }),
-  );
-  await run(
-    "daily.welfareCard",
-    async () => {
-      for (const cardId of [1, 4003]) {
-        const card = data?.cardTime?.[cardId];
-        if ((cardId === 1 || card) && available(card?.lastClaimTime))
-          await send("card_claimreward", { cardId });
-      }
-    },
-    !!current,
-  );
   await run(
     "other.claimMail",
     () => send("mail_claimallattachment", { category: 0 }),
     true,
     false,
   );
-  await run("treasure.claimWelfare", async () => {
-    await send("collection_goodslist");
-    await send("collection_claimfreereward");
-  });
   await run("other.claimCodex", async () => {
     if (attempted(db, id, "other.claimCodex", day)) return ALREADY;
     await claimCodex({ send, settings, day, log,
@@ -647,7 +640,7 @@ export async function daily(
     await runGenie(send, settings, current.dailyTime, reserve, options);
   await run(
     "event.skinEnable",
-    () => runSkin(send, settings, () => reserve("event.skinEnable"), definitions, log),
+    () => runSkin(send, settings, reserve, definitions, log),
     !!current,
     false,
   );

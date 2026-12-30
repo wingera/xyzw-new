@@ -460,53 +460,121 @@ export function parseMatch(
   };
 }
 
-const duelSide = side.extend({
+const winFlag = z.union([
+  z.boolean(),
+  z.literal(0).transform(() => false),
+  z.literal(1).transform(() => true),
+]);
+const hpValue = z.union([
+  z.number().finite().transform((v) => (v <= 0 ? 0n : BigInt(Math.ceil(v)))),
+  z.bigint().transform((v) => (v <= 0n ? 0n : v)),
+  z
+    .string()
+    .trim()
+    .regex(/^-?\d{1,40}(?:\.\d+)?$/)
+    .transform((s) => {
+      if (s.startsWith("-")) return 0n;
+      const [intPart, fracPart] = s.split(".");
+      const n = BigInt(intPart || "0");
+      if (n > 0n) return n;
+      return fracPart && /[1-9]/.test(fracPart) ? 1n : 0n;
+    }),
+]);
+const rawDuelAvatar = z.string().max(1024).nullish();
+function normalizeDuelAvatar(
+  ...candidates: Array<string | null | undefined>
+): string | undefined {
+  for (const raw of candidates) {
+    if (!raw) continue;
+    let text = raw.trim();
+    if (/^https%3a%2f%2f/i.test(text)) {
+      try {
+        text = decodeURIComponent(text).trim();
+      } catch {
+        continue;
+      }
+    }
+    if (
+      text.length <= 1024 &&
+      /^https:\/\/[^/@\\?#\s]+(?:[/?#]|$)/i.test(text)
+    ) {
+      return text;
+    }
+  }
+  return undefined;
+}
+const duelTeam = side.extend({
+  headImg: rawDuelAvatar,
+  headUrl: rawDuelAvatar,
+  avatarUrl: rawDuelAvatar,
+});
+const duelSide = duelTeam.extend({
   teamInfo: z.unknown().optional(),
+  ext: z.object({ curHP: hpValue.optional() }).optional(),
 });
 const duelResult = z.object({
-  isWin: z.boolean().optional(),
+  isWin: winFlag.optional(),
+  win: winFlag.optional(),
   round: uint.optional(),
+  totalFrame: uint.optional(),
   sponsor: duelSide.optional(),
   accept: duelSide.optional(),
   attacker: duelSide.optional(),
   defender: duelSide.optional(),
 });
+const duelResultPreprocess = z.preprocess(
+  (value) =>
+    typeof value === "string"
+      ? JSON.parse(z.string().max(262144).parse(value))
+      : value,
+  duelResult,
+);
 const duelBattle = z.object({
-  leftTeam: side.optional(),
-  rightTeam: side.optional(),
-  sponsor: side.optional(),
-  accept: side.optional(),
-  result: z.preprocess(
-    (value) =>
-      typeof value === "string"
-        ? JSON.parse(z.string().max(262144).parse(value))
-        : value,
-    duelResult,
-  ),
+  isWin: winFlag.optional(),
+  leftTeam: duelTeam.optional(),
+  rightTeam: duelTeam.optional(),
+  sponsor: duelTeam.optional(),
+  accept: duelTeam.optional(),
+  result: duelResultPreprocess,
 });
 const duelWire = z.object({
   battleData: duelBattle,
+  battleResult: duelResultPreprocess.optional(),
   created: uint.optional(),
   createTime: uint.optional(),
-  isWin: z.boolean().optional(),
+  isWin: winFlag.optional(),
   isAttack: z.literal(true).optional(),
   oppositeId: id.optional(),
   oppositeName: name.optional(),
 });
-const health = z.union([
-  z.int().nonnegative(),
-  z.bigint().nonnegative(),
-  z.string().regex(/^\d{1,40}$/),
+const hpEntry = z.object({ hp: hpValue });
+const hpList = z.union([
+  z.array(hpEntry).min(1).max(5),
+  z
+    .record(z.string().regex(/^\d{1,2}$/), hpEntry)
+    .refine((v) => Object.keys(v).length >= 1 && Object.keys(v).length <= 5)
+    .transform(Object.values),
 ]);
-const hpList = z
-  .array(z.object({ hp: health }))
-  .min(1)
-  .max(5);
-function defeated(team: unknown) {
-  const parsed = hpList.safeParse(team);
-  return parsed.success
-    ? parsed.data.filter(({ hp }) => BigInt(hp) === 0n).length
-    : null;
+function sideSurvival(s: z.infer<typeof duelSide> | undefined) {
+  const parsed = hpList.safeParse(s?.teamInfo);
+  if (parsed.success) {
+    const aliveCount = parsed.data.filter(({ hp }) => hp > 0n).length;
+    return {
+      known: true,
+      alive: aliveCount > 0,
+      wiped: aliveCount === 0,
+      defeated: parsed.data.length - aliveCount,
+    };
+  }
+  if (s?.ext?.curHP !== undefined) {
+    return {
+      known: true,
+      alive: s.ext.curHP > 0n,
+      wiped: s.ext.curHP === 0n,
+      defeated: null,
+    };
+  }
+  return { known: false, alive: false, wiped: false, defeated: null };
 }
 
 // A duel is a single initiated fight. Never infer a loss from absent results.
@@ -517,13 +585,30 @@ export function parseDuel(
   observedAt: string,
 ) {
   const raw = z.record(z.string(), z.unknown()).parse(data);
-  const row = duelWire.parse(
-    raw.battleData === undefined ? { ...raw, battleData: raw } : raw,
-  );
+  const rawBattle =
+    raw.battleData &&
+    typeof raw.battleData === "object" &&
+    !Array.isArray(raw.battleData)
+      ? (raw.battleData as Record<string, unknown>)
+      : undefined;
+  const normalized =
+    raw.battleData === undefined
+      ? {
+          ...raw,
+          battleData:
+            raw.result === undefined && raw.battleResult !== undefined
+              ? { ...raw, result: raw.battleResult }
+              : raw,
+        }
+      : rawBattle && rawBattle.result === undefined && raw.battleResult !== undefined
+        ? { ...raw, battleData: { ...rawBattle, result: raw.battleResult } }
+        : raw;
+  const row = duelWire.parse(normalized);
   const battle = row.battleData,
-    result = battle.result;
-  const own = result.sponsor ?? result.attacker;
-  const other = result.accept ?? result.defender;
+    result = battle.result,
+    alt = row.battleResult;
+  const own = result.sponsor ?? result.attacker ?? alt?.sponsor ?? alt?.attacker;
+  const other = result.accept ?? result.defender ?? alt?.accept ?? alt?.defender;
   const self = id.parse(selfId);
   const target = String(z.int().positive().parse(targetId));
   const opponentIds = [
@@ -532,12 +617,16 @@ export function parseDuel(
     battle.accept?.roleId,
     result.accept?.roleId,
     result.defender?.roleId,
+    alt?.accept?.roleId,
+    alt?.defender?.roleId,
   ].filter((x) => x !== undefined);
   const selfIds = [
     battle.leftTeam?.roleId,
     battle.sponsor?.roleId,
     result.sponsor?.roleId,
     result.attacker?.roleId,
+    alt?.sponsor?.roleId,
+    alt?.attacker?.roleId,
   ].filter((x) => x !== undefined);
   if (
     opponentIds.some((x) => x !== target) ||
@@ -545,13 +634,35 @@ export function parseDuel(
     selfIds.some((x) => x !== self)
   )
     throw new Error("Duel participant mismatch");
-  if (
-    row.isWin !== undefined &&
-    result.isWin !== undefined &&
-    row.isWin !== result.isWin
-  )
+  const explicitWins = [
+    result.isWin,
+    result.win,
+    alt?.isWin,
+    alt?.win,
+    battle.isWin,
+    row.isWin,
+  ].filter((v): v is boolean => v !== undefined);
+  if (new Set(explicitWins).size > 1)
     throw new Error("Duel result mismatch");
-  const won = result.isWin ?? row.isWin;
+  const rounds = result.round ?? alt?.round ?? 0;
+  const totalFrame = result.totalFrame ?? alt?.totalFrame ?? 0;
+  const ownSurv = sideSurvival(own);
+  const otherSurv = sideSurvival(other);
+  let won: boolean | undefined = explicitWins[0];
+  if (won === undefined) {
+    if (ownSurv.known && otherSurv.known) {
+      if (ownSurv.wiped && otherSurv.alive) won = false;
+      else if (otherSurv.wiped && ownSurv.alive) won = true;
+      else if (ownSurv.wiped && otherSurv.wiped) won = false;
+      else if (ownSurv.alive && otherSurv.alive && rounds > 0) won = false;
+    } else if (ownSurv.known && ownSurv.wiped) {
+      won = false;
+    } else if (otherSurv.known && otherSurv.wiped) {
+      won = true;
+    } else if (rounds > 0 && totalFrame > 0) {
+      won = false;
+    }
+  }
   const opponentName =
     battle.rightTeam?.name ??
     other?.name ??
@@ -561,6 +672,28 @@ export function parseDuel(
   if (won === undefined && !opponentName && !opponentIds.length)
     throw new Error("Missing duel result");
   const timestamp = row.created ?? row.createTime;
+  const selfAvatarUrl = normalizeDuelAvatar(
+    battle.leftTeam?.headImg,
+    battle.leftTeam?.headUrl,
+    battle.leftTeam?.avatarUrl,
+    own?.headImg,
+    own?.headUrl,
+    own?.avatarUrl,
+    battle.sponsor?.headImg,
+    battle.sponsor?.headUrl,
+    battle.sponsor?.avatarUrl,
+  );
+  const opponentAvatarUrl = normalizeDuelAvatar(
+    battle.rightTeam?.headImg,
+    battle.rightTeam?.headUrl,
+    battle.rightTeam?.avatarUrl,
+    other?.headImg,
+    other?.headUrl,
+    other?.avatarUrl,
+    battle.accept?.headImg,
+    battle.accept?.headUrl,
+    battle.accept?.avatarUrl,
+  );
   return {
     opponentName,
     opponentServer:
@@ -569,7 +702,7 @@ export function parseDuel(
       battle.accept?.serverId ??
       null,
     result: won === undefined ? null : won ? "win" : "loss",
-    rounds: result.round || null,
+    rounds: rounds || null,
     powerSelf:
       battle.leftTeam?.power ?? own?.power ?? battle.sponsor?.power ?? null,
     powerOpponent:
@@ -589,8 +722,10 @@ export function parseDuel(
         own?.serverId ??
         battle.sponsor?.serverId ??
         null,
-      selfDefeated: defeated(own?.teamInfo),
-      opponentDefeated: defeated(other?.teamInfo),
+      ...(selfAvatarUrl ? { selfAvatarUrl } : {}),
+      ...(opponentAvatarUrl ? { opponentAvatarUrl } : {}),
+      selfDefeated: ownSurv.defeated,
+      opponentDefeated: otherSurv.defeated,
       timeSource: timestamp ? "game" : "observed",
     },
   } as const;

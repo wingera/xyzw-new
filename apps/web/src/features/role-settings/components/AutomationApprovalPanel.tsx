@@ -1334,29 +1334,8 @@ export function AutomationApprovalPanel({
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Input
-                        type="text"
-                        inputMode="numeric"
-                        aria-label="挂机自动加钟每日上限"
-                        disabled={!draft.options.hangupExtendEnabled || editDisabled}
-                        value={draft.options.hangupExtendMaxPerDay}
-                        onChange={(e) =>
-                          setDraft((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  options: {
-                                    ...prev.options,
-                                    hangupExtendMaxPerDay: e.target.value,
-                                  },
-                                }
-                              : prev
-                          )
-                        }
-                        className="h-8 w-20 font-mono text-xs"
-                      />
                       <span className="text-[11px] text-[var(--ink-muted)]">
-                        次/日 (1–4)
+                        每次 4 次
                       </span>
                       <Switch
                         checked={draft.options.hangupExtendEnabled}
