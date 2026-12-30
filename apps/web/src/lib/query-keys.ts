@@ -37,6 +37,8 @@ export const queryKeys = {
     ["game", roleId, "lineups", "current"] as const,
   gameCloudLineups: (roleId: string) => ["game", roleId, "lineups"] as const,
   gamePushStatus: (roleId: string) => ["game", roleId, "push", "status"] as const,
+  gamePushSyncedLevel: (roleId: string) =>
+    ["game", roleId, "push", "synced-level"] as const,
   gameBattleReports: (roleId?: string, mode?: string) =>
     ["game", "battle-reports", roleId ?? "all", mode ?? "all"] as const,
   gameBattleReportDetail: (

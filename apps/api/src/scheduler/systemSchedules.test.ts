@@ -9,6 +9,7 @@ import {
 } from "@xyzw/contracts";
 import { createStubProtocolAdapter } from "@xyzw/shared";
 import { openDatabase } from "../db/client.js";
+import { roles } from "../db/schema/roles.js";
 import { logs, runs, systemTaskSchedules } from "../db/schema/workbench.js";
 import { dailyActions, operations } from "../db/schema/game.js";
 import { account, fixture, key } from "../test/client.js";
@@ -44,10 +45,15 @@ async function setup(
   const player = {
     ...sampleRole(),
     gold: 1000,
-    hangUp: { lastTime: Date.now() / 1000 - 36000 },
+    hangUp: {
+      lastTime: Date.now() / 1000 - 36000,
+      hangUpTime: 14400,
+      helpFriend: [] as Array<{ slot: number; helpTime: number }>,
+    },
     signInReward: {} as Record<string, unknown>,
   };
   const failure = new Map<string, string>();
+  let discountState = 2;
   const failReadAfter = new Map<string, string>();
   let connections = 0;
   const a = await fixture(t, undefined, {
@@ -72,6 +78,28 @@ async function setup(
         let data: unknown = {};
         if (command === "role_getroleinfo")
           data = { role: structuredClone(player) };
+        if (command === "discount_getdiscountinfo")
+          data = { discountList: [{ discountId: 1, discountState }] };
+        if (command === "discount_claimreward") discountState = 3;
+        if (command === "system_signinreward")
+          data = { role: { signInReward: { 2: Date.now() / 1000 } } };
+        if (command === "system_mysharecallback" && payload?.type === 2) {
+          player.hangUp.helpFriend.push({
+            slot: player.hangUp.helpFriend.length,
+            helpTime: 7200,
+          });
+          player.hangUp.hangUpTime += 7200;
+        }
+        if (command === "system_claimhangupreward") {
+          player.hangUp = {
+            lastTime: Date.now() / 1000,
+            hangUpTime: 14400,
+            helpFriend: [],
+          };
+          const prev = player.dailyTask.complete[5];
+          if (typeof prev === "number" && prev >= 0)
+            player.dailyTask.complete[5] = prev + 1;
+        }
         if (command === "legacy_getinfo")
           data = { roleLegacy: { hangUpBeginTime: 0 } };
         if (command === "apex_getroleinfo")
@@ -856,4 +884,145 @@ test("a rate-limited role query backs off once without replaying a write", async
   assert.equal(f.history()[0]?.status, "succeeded", f.messages().join(" | "));
   assert.equal(f.calls.filter((cmd) => cmd === "item_openbox").length, 1);
   assert.equal(f.player.items[2001], 10);
+});
+
+for (const claimDue of [false, true]) {
+  test("hangup extend runs 4 times right after each hang-up claim and never before: " + claimDue, async (t) => {
+    const f = await setup(t, "08:00", {
+      "daily.claimHangup": true,
+      "daily.hangupDuration": "6h5m",
+      "daily.dailyDeal": true,
+      "other.claimHangupMilestone": true,
+      "other.claimMail": true,
+    }, [
+      ["daily.dailyDeal", morning],
+      ["daily.claimHangup", claimDue ? morning : hangup],
+      ["other.claimHangupMilestone", morning],
+      ["other.claimMail", morning],
+    ]);
+    f.db.update(roles).set({ gameRoleId: "7001" }).run();
+    const path = f.path + "/automation";
+    const approval = AutomationApprovalSchema.parse(await f.a.call(path, 200, undefined, "GET"));
+    await f.a.call(path, 200, {
+      expectedGameRoleId: approval.gameRoleId,
+      expectedSettingsUpdatedAt: approval.settingsUpdatedAt,
+      expectedUpdatedAt: approval.updatedAt,
+      grants: [],
+      options: { "daily.hangupExtend": { maxPerDay: 2 } },
+    }, "PUT");
+    if (!claimDue) f.failReadAfter.set("discount_claimreward", "游戏服务拒绝请求（操作太快，请稍后再试）");
+    await f.trigger(morning);
+    assert.equal(f.history()[0]?.status, "succeeded", f.messages().join(" | "));
+    assert.equal(f.calls.filter((cmd) => cmd === "discount_claimreward").length, 1);
+    if (claimDue) {
+      assert.equal(f.player.hangUp.hangUpTime, 43200);
+      assert.equal(f.calls.filter((cmd) => cmd === "system_mysharecallback").length, 4);
+      const claim = f.calls.indexOf("system_claimhangupreward");
+      const extend = f.calls.indexOf("system_mysharecallback");
+      assert.ok(claim >= 0 && claim < extend);
+      assert.ok(extend < f.calls.indexOf("mail_claimallattachment"));
+      // A second claim later the same day extends 4 times again.
+      t.mock.timers.tick(8 * 3600_000);
+      await f.trigger(morning);
+      assert.equal(f.calls.filter((cmd) => cmd === "system_claimhangupreward").length, 2);
+      assert.equal(f.calls.filter((cmd) => cmd === "system_mysharecallback").length, 8);
+      assert.equal(f.player.hangUp.hangUpTime, 43200);
+    } else {
+      assert.equal(f.calls.indexOf("system_claimhangupreward"), -1);
+      assert.equal(f.calls.filter((cmd) => cmd === "system_mysharecallback").length, 0);
+      assert.ok(f.messages().some((m) => m.includes("仅重试本次查询")));
+      // At 08:05 hangup timer: claim first, then 4 extends immediately after.
+      t.mock.timers.tick(5 * 60_000);
+      await f.trigger(hangup);
+      assert.equal(f.player.hangUp.hangUpTime, 43200);
+      assert.equal(f.calls.filter((cmd) => cmd === "system_claimhangupreward").length, 1);
+      assert.equal(f.calls.filter((cmd) => cmd === "system_mysharecallback").length, 4);
+      const claim = f.calls.indexOf("system_claimhangupreward");
+      const extend = f.calls.indexOf("system_mysharecallback");
+      assert.ok(claim >= 0 && claim < extend);
+      // Skipping an unready claim does not trigger extra extends.
+      t.mock.timers.tick(60_000);
+      await f.trigger(hangup);
+      assert.equal(f.calls.filter((cmd) => cmd === "system_claimhangupreward").length, 1);
+      assert.equal(f.calls.filter((cmd) => cmd === "system_mysharecallback").length, 4);
+      // At 16:05 hangup timer: second claim followed by 4 more extends.
+      t.mock.timers.tick(8 * 3600_000 - 60_000);
+      await f.trigger(hangup);
+      assert.equal(f.calls.filter((cmd) => cmd === "system_claimhangupreward").length, 2);
+      assert.equal(f.calls.filter((cmd) => cmd === "system_mysharecallback").length, 8);
+      assert.equal(f.player.hangUp.hangUpTime, 43200);
+    }
+  });
+}
+
+test("daily.claimHangup5 triggers 4 extends once immediately after the 5th claim finishes", async (t) => {
+  const f = await setup(t, "08:05", {
+    "daily.claimHangup": true,
+    "daily.claimHangup5": true,
+    "daily.hangupDuration": "8h5m",
+  }, [
+    ["daily.claimHangup", hangup],
+    ["daily.claimHangup5", hangup],
+  ]);
+  f.player.dailyTask.complete[5] = 4;
+  f.db.update(roles).set({ gameRoleId: "7001" }).run();
+  const path = f.path + "/automation";
+  const approval = AutomationApprovalSchema.parse(await f.a.call(path, 200, undefined, "GET"));
+  await f.a.call(path, 200, {
+    expectedGameRoleId: approval.gameRoleId,
+    expectedSettingsUpdatedAt: approval.settingsUpdatedAt,
+    expectedUpdatedAt: approval.updatedAt,
+    grants: [],
+    options: { "daily.hangupExtend": { maxPerDay: 4 } },
+  }, "PUT");
+  await f.trigger(hangup);
+  assert.equal(f.history()[0]?.status, "succeeded", f.messages().join(" | "));
+  const claim = f.calls.lastIndexOf("system_claimhangupreward");
+  const extend = f.calls.indexOf("system_mysharecallback");
+  assert.ok(claim >= 0 && claim < extend);
+  assert.equal(f.calls.filter((cmd) => cmd === "system_mysharecallback").length, 4);
+  assert.equal(f.player.hangUp.hangUpTime, 43200);
+});
+
+test("the default Friday tower switches move together to Shanghai noon without replaying morning work", async (t) => {
+  const f = await setup(t, "08:00", {
+    "event.skinEnable": true, "event.skinUseItems": true, "daily.friendGold": true,
+  }, [
+    ["event.skinEnable", morning], ["event.skinUseItems", morning], ["daily.friendGold", morning],
+  ]);
+  const at = (stamp: string) => {
+    const now = Date.parse(stamp + ":00+08:00");
+    t.mock.timers.setTime(now);
+    f.player.dailyTask.dailyTime = now / 1000;
+  };
+  at("2027-01-01T08:00");
+  await f.trigger(morning);
+  assert.ok(f.calls.includes("friend_batch"));
+  assert.ok(!f.calls.includes("system_getdatabundlever"));
+  const clock = (pattern: string) => [...cron.getTasks().values()].find((x) => x.getPattern() === pattern)!;
+  const nonFriday = "0 8 * * 0-4,6", noon = "0 12 * * 5";
+  assert.equal(clock(nonFriday).match(new Date()), false);
+  at("2027-01-01T12:00");
+  assert.equal(clock(noon).match(new Date()), true);
+  await f.trigger(noon);
+  await f.trigger(noon);
+  assert.equal(f.calls.filter((c) => c === "system_getdatabundlever").length, 1);
+  assert.equal(f.calls.filter((c) => c === "friend_batch").length, 1);
+  assert.equal(f.history().length, 2);
+  at("2027-01-02T08:00");
+  assert.equal(clock(nonFriday).match(new Date()), true);
+  await f.trigger(nonFriday);
+  assert.equal(f.calls.filter((c) => c === "system_getdatabundlever").length, 2);
+  assert.equal(f.calls.filter((c) => c === "friend_batch").length, 2);
+  at("2027-01-02T12:00");
+  assert.equal(clock(noon).match(new Date()), false);
+  assert.ok(f.db.select().from(systemTaskSchedules).all().every((v) => v.cronExpression === morning));
+});
+
+test("disabled or explicitly timed tower schedules never acquire a default noon timer", async (t) => {
+  const f = await setup(t, "13:15", { "event.skinEnable": true, "event.skinUseItems": true },
+    [["event.skinEnable", "15 13 * * *"], ["event.skinUseItems", morning, false]]);
+  assert.ok(![...cron.getTasks().values()].some((x) => x.getPattern() === "0 12 * * 5"));
+  await f.trigger("15 13 * * *");
+  assert.equal(f.calls.filter((c) => c === "system_getdatabundlever").length, 1);
 });

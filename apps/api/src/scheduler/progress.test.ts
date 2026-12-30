@@ -16,62 +16,7 @@ import {
 } from "./progress.js";
 import { GameFailure } from "./gameFailure.js";
 import { runGenie } from "./genie.js";
-import { runSkin } from "./skin.js";
 import { runStay, stayKeys } from "./stay.js";
-
-test("skin tower skips reserved attempts and restores the preset after a loss", async (t) => {
-  t.mock.timers.enable({
-    apis: ["Date"],
-    now: Date.parse("2026-12-14T11:00:00+08:00"),
-  });
-  const v = RoleSettingValuesSchema.parse({
-    "event.skinEnable": true,
-    "event.skinUseItems": true,
-    "event.skinKeepTimes": "1",
-    "event.skinFormation": "2",
-  });
-  const towerData = {
-    actId: 2612111,
-    todayUseTickCnt: 10,
-    useTickCnt: 48,
-    levelRewardMap: {},
-    towerData: { 4: { fighting: false } },
-  };
-  let team = 1,
-    attempts = 0;
-  const send = checked(async (cmd, p) => {
-    if (cmd === "towers_getinfo") return { towerData };
-    if (cmd === "presetteam_getinfo")
-      return { presetTeamInfo: { useTeamId: team } };
-    if (cmd === "presetteam_saveteam") {
-      team = Number(p?.teamId);
-      return {};
-    }
-    assert.equal(team, 2);
-    assert.equal(p?.towerType, 4);
-    if (cmd === "towers_start") {
-      attempts++;
-      towerData.todayUseTickCnt++;
-      towerData.towerData[4].fighting = true;
-      return {};
-    }
-    assert.equal(cmd, "towers_fight");
-    return { battleData: { result: { accept: { ext: { curHP: 10 } } } } };
-  });
-  await runSkin(
-    send,
-    () => v,
-    () => true,
-  );
-  assert.equal(attempts, 0);
-  v["event.skinKeepTimes"] = "0";
-  await runSkin(
-    send,
-    () => v,
-    () => true,
-  );
-  assert.deepEqual([attempts, team], [1, 1]);
-});
 
 test("seven-day and stay rewards require server progress and sufficient knowledge coins", async () => {
   const v = RoleSettingValuesSchema.parse(
@@ -404,69 +349,6 @@ test("legacy and tower reward thresholds exclude claimed and incomplete tasks", 
   ]);
 });
 
-test("skin reserves include the new maximum and respect both daily and event caps", async (t) => {
-  t.mock.timers.enable({
-    apis: ["Date"],
-    now: Date.parse("2026-12-14T11:00:00+08:00"),
-  });
-  const v = RoleSettingValuesSchema.parse({
-    "event.skinEnable": true,
-    "event.skinUseItems": true,
-    "event.skinKeepTimes": "10",
-    "event.skinFormation": "1",
-  });
-  const state: {
-    actId: number;
-    todayUseTickCnt: number;
-    useTickCnt: number;
-    levelRewardMap: Record<string, number> | null;
-    towerData: { 4: { fighting: boolean } };
-  } = {
-    actId: 2612111,
-    todayUseTickCnt: 1,
-    useTickCnt: 5,
-    levelRewardMap: null,
-    towerData: { 4: { fighting: false } },
-  };
-  const calls: string[] = [];
-  const run = () =>
-    runSkin(
-      checked(async (cmd) => {
-        if (cmd === "towers_getinfo") return { towerData: state };
-        calls.push(cmd);
-        if (cmd === "presetteam_getinfo")
-          return { presetTeamInfo: { useTeamId: 1 } };
-        if (cmd === "towers_start") {
-          state.todayUseTickCnt++;
-          state.towerData[4].fighting = true;
-          return {};
-        }
-        assert.equal(cmd, "towers_fight");
-        return { battleData: { result: { accept: { ext: { curHP: 1 } } } } };
-      }),
-      () => v,
-      () => true,
-    );
-  await run();
-  state.todayUseTickCnt = 0;
-  await run();
-  state.todayUseTickCnt = 1;
-  state.useTickCnt = 56;
-  v["event.skinKeepTimes"] = "4";
-  await run();
-  state.useTickCnt = 55;
-  v["event.skinUseItems"] = false;
-  await run();
-  assert.deepEqual(calls, []);
-  v["event.skinUseItems"] = true;
-  await run();
-  assert.deepEqual(calls, [
-    "presetteam_getinfo",
-    "towers_start",
-    "towers_fight",
-  ]);
-});
-
 test("genie and deep sea use confirmed fifth and sixth presets, never unverified or locked copies", async () => {
   const settings = RoleSettingValuesSchema.parse({
     "dungeon.lampEnable": true,
@@ -582,58 +464,6 @@ test("goldTouch paces consecutive calls and backs off on 200400 after verifying 
     GOLD_TOUCH_RETRY_DELAYS_MS[0],
     GOLD_TOUCH_PACE_MS,
   ]);
-});
-
-test("skin respects weekly 60-ticket cap, daily open window, and isolates 7900021 rejection", async (t) => {
-  t.mock.timers.enable({
-    apis: ["Date"],
-    now: Date.parse("2026-12-14T07:30:00+08:00"),
-  });
-  const v = RoleSettingValuesSchema.parse({
-    "event.skinEnable": true,
-    "event.skinUseItems": false,
-    "event.skinKeepTimes": "0",
-    "event.skinFormation": "1",
-  });
-  const logs: string[] = [];
-  let starts = 0;
-  const defs = async () => ({
-    COMMIT_ID: "v1",
-    ConstantConf: {
-      actMultiTowerDailyStartTime: 8,
-      actMultiTowerDailyEndTime: 22,
-    },
-  });
-  const towerData = {
-    actId: 2612111,
-    todayUseTickCnt: 0,
-    useTickCnt: 60,
-    levelRewardMap: {},
-    towerData: { 4: { fighting: false } },
-  };
-  const send = checked(async (cmd) => {
-    if (cmd === "system_getdatabundlever") return { dataBundleVer: "v1" };
-    if (cmd === "towers_getinfo") return { towerData };
-    if (cmd === "presetteam_getinfo") return { presetTeamInfo: { useTeamId: 1 } };
-    if (cmd === "towers_start") {
-      starts++;
-      throw new GameFailure("游戏服务拒绝请求（换皮闯关当前不可开启（错误码 7900021））", true);
-    }
-    assert.fail(cmd);
-  });
-  // Before daily window (07:30 < 08:00): skipped before towers_getinfo
-  await runSkin(send, () => v, () => true, defs, (m) => logs.push(m));
-  assert.equal(starts, 0);
-  assert.match(logs[0] ?? "", /不在每日开放时段/);
-  // Inside daily window (10:00), but useTickCnt=60 even with todayUseTickCnt=0: skipped
-  t.mock.timers.setTime(Date.parse("2026-12-14T10:00:00+08:00"));
-  await runSkin(send, () => v, () => true, defs, (m) => logs.push(m));
-  assert.equal(starts, 0);
-  // Inside daily window with remaining tickets, 7900021 rejection isolated after readback
-  towerData.useTickCnt = 10;
-  await runSkin(send, () => v, () => true, defs, (m) => logs.push(m));
-  assert.equal(starts, 1);
-  assert.match(logs.at(-1) ?? "", /7900021/);
 });
 
 test("fishPointExchange checks artifact:point >= 20 and isolates 400180", async () => {

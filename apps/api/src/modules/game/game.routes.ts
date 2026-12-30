@@ -52,7 +52,7 @@ import { previewCamp } from "../../scheduler/camp.js";
 import { resourceBatchService } from "./resourceBatches.js";
 import { verifyBatch } from "./resourceBatchExecution.js";
 import { lastResources, sample } from "./resources.js";
-import { action, type Send } from "./actions.js";
+import { action } from "./actions.js";
 import type { PaceWait } from "./battles.js";
 import { monthlyPeriod, monthlyStatus } from "./monthly.js";
 import { h5RequestConfig, h5Cookie } from "./h5Auth.routes.js";
@@ -60,6 +60,7 @@ import { H5_TTL_SECONDS } from "./h5Runtime.js";
 import { currentLineups, readLineupAssets } from "./lineupAssets.js";
 import { previewLineup, stale } from "./lineupReview.js";
 import { applyReviewedLineup } from "./lineupApply.js";
+import { paceLineup } from "./lineups/pace.js";
 import { createLineupApplications } from "./lineupApplications.js";
 export function gameRoutes(
   instance: FastifyInstance,
@@ -384,13 +385,13 @@ export function gameRoutes(
     reportProgress?: (progress: c.LineupExecutionProgress) => void,
   ) {
     const { role, target, checkVersion } = lineupTarget(req, input.preview.expectedUpdatedAt);
-    return interactive(reply, role, async (send) => {
-      const guarded: Send = async (command, payload) => {
+    return interactive(reply, role, async (send, _enter, signal) => {
+      const guarded = paceLineup(async (command, payload) => {
         checkVersion();
         const result = await send(command, payload);
         checkVersion();
         return result;
-      };
+      }, signal, options.wait);
       return applyReviewedLineup(guarded, target, input, reportProgress);
     });
   }

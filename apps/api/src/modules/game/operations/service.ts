@@ -224,6 +224,7 @@ export function createOperationService(db: Db, load: OperationRulesLoader) {
     actor: Actor,
     input: c.GameOperationExecute,
     connect: Connect,
+    onReserved?: () => void,
   ) {
     const { role } = actor;
     const found = row(role, input.requestId);
@@ -301,6 +302,9 @@ export function createOperationService(db: Db, load: OperationRulesLoader) {
               .run().changes
           )
             throw conflict();
+          // An enclosing restore must only mark a write pending once all
+          // read-only checks pass, atomically with its operation reservation.
+          onReserved?.();
         },
         { behavior: "immediate" },
       );

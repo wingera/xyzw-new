@@ -103,6 +103,8 @@ export const DuelSummarySchema = z.strictObject({
   selfVerified: z.boolean().optional(),
   selfName: name,
   selfServer: gameId.nullable(),
+  selfAvatarUrl: z.string().max(1024).nullable().optional(),
+  opponentAvatarUrl: z.string().max(1024).nullable().optional(),
   selfDefeated: count.max(5).nullable(),
   opponentDefeated: count.max(5).nullable(),
   timeSource: z.enum(["game", "observed"]),
@@ -117,3 +119,30 @@ export const DuelImageSchema = z
   .max(32768)
   .startsWith("<svg")
   .endsWith("</svg>");
+
+export const OpponentHeroSchema = z.object({
+  slot: z.int().min(1).max(5),
+  heroId: z.int().positive(),
+  name: z.string().max(100).optional(),
+  level: count.optional(),
+  power: z.string().max(40).optional(),
+  star: count.optional(),
+  redQuench: count.optional(),
+  quenchHoles: count.optional(),
+  holyBeastActive: z.boolean().optional(),
+  holyBeastLevel: count.optional(),
+  holyBeastStars: count.optional(),
+});
+export type OpponentHero = z.infer<typeof OpponentHeroSchema>;
+
+export const SparringSideSummarySchema = z.strictObject({
+  name: name.optional(),
+  server: z.string().trim().min(1).max(64).nullable().optional(),
+  power: power.optional(),
+  avatarUrl: z.string().max(1024).nullable().optional(),
+  clubName: name.optional(),
+  redQuench: count.nullable().optional(),
+  quenchHoles: count.nullable().optional(),
+  holyBeastCount: count.max(5).nullable().optional(),
+});
+export type SparringSideSummary = z.infer<typeof SparringSideSummarySchema>;

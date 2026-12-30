@@ -12,6 +12,7 @@ import type {
   TeamSnapshot,
 } from "@xyzw/contracts";
 import { queryKeys } from "@/lib/query-keys";
+import { EquipmentAnchorsSchema, TeamSnapshotSchema } from "@xyzw/contracts";
 import { LineupAssistantPanel } from "./components/LineupAssistantPanel";
 import {
   OpponentFormationBoard,
@@ -64,7 +65,7 @@ function makeSavedSnapshot(): TeamSnapshot {
   };
 }
 
-function makeSeededClient(): QueryClient {
+function makeSeededClient(current?: TeamsData): QueryClient {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -87,10 +88,14 @@ function makeSeededClient(): QueryClient {
     },
   ];
   client.setQueryData(queryKeys.gameCloudLineups(ROLE_ID), { items });
+  if (current) client.setQueryData(queryKeys.gameCurrentLineups(ROLE_ID), current);
   return client;
 }
 
-function renderDualEntries(initialReviewState?: CloudLineupReviewState): {
+function renderDualEntries(
+  initialReviewState?: CloudLineupReviewState,
+  client = makeSeededClient()
+): {
   desktopHtml: string;
   modalHtml: string;
 } {
@@ -101,7 +106,7 @@ function renderDualEntries(initialReviewState?: CloudLineupReviewState): {
       null,
       React.createElement(
         QueryClientProvider,
-        { client: makeSeededClient() },
+        { client },
         React.createElement(LineupAssistantPanel, {
           role,
           initialReviewState,
@@ -115,7 +120,7 @@ function renderDualEntries(initialReviewState?: CloudLineupReviewState): {
       null,
       React.createElement(
         QueryClientProvider,
-        { client: makeSeededClient() },
+        { client },
         React.createElement(CloudLineupContent, {
           role,
           onClose: () => {},
@@ -127,11 +132,85 @@ function renderDualEntries(initialReviewState?: CloudLineupReviewState): {
   return { desktopHtml, modalHtml };
 }
 
+test("both cloud lineup entries show the active slot separately from saved snapshots", () => {
+  const changed = { teamId: 3, heroes: [{ position: 0, heroId: 113 }] };
+  for (const active of [3, 1]) {
+    const client = makeSeededClient({
+      active,
+      items: active === 3 ? [makeSavedSnapshot(), changed] : [{ ...changed, teamId: 1 }],
+    });
+    const entries = renderDualEntries(undefined, client);
+    for (const html of Object.values(entries)) {
+      const [current = "", saved = ""] = html.split("保存当前阵容");
+      assert.ok(current.includes(`当前卡槽：${active}号槽`));
+      assert.ok(current.includes("曹仁"));
+      assert.ok(!current.includes("司马懿"));
+      assert.ok(saved.includes("司马懿"));
+      assert.equal(saved.includes("与当前站位不同"), active === 1);
+    }
+  }
+});
+
+test("current and saved quench lines remain distinct, with both faces and no raw equipment IDs", () => {
+  const current = makeSavedSnapshot();
+  current.heroes[0]!.equipmentAnchors = {
+    1: {
+      primary: [{ slot: 1, colorId: 7, attrId: 12, attrNum: 0.28, isLocked: true }],
+      secondary: [{ slot: 3, colorId: 6, attrId: 17, attrNum: 30 }],
+    },
+  };
+  const stored = structuredClone(current);
+  stored.heroes[0]!.equipmentAnchors![1]!.primary![0]!.attrNum = 0.26;
+  const client = makeSeededClient({ active: 1, items: [current] });
+  client.setQueryData<{ items: CloudLineup[] }>(queryKeys.gameCloudLineups(ROLE_ID), prev => ({
+    items: prev!.items.map(item => item.snapshot ? { ...item, snapshot: stored } : item),
+  }));
+  for (const html of Object.values(renderDualEntries(undefined, client))) {
+    const [live = "", saved = ""] = html.split("保存当前阵容");
+    for (const section of [live, saved]) {
+      assert.match(section, /装备洗练/);
+      assert.match(section, /红 1 条 · 橙 1 条/);
+      assert.match(section, /部位 1 · 第 2 面/);
+      assert.match(section, /槽 3 · 橙.*属性 #17.*数值 30/);
+      assert.match(section, /已锁定/);
+    }
+    assert.match(live, /数值 0\.28/);
+    assert.match(saved, /数值 0\.26/);
+  }
+  const line = { slot: 1, colorId: 6 };
+  for (const invalid of [
+    { 1: { primary: [line, line] } }, { 5: { primary: [line] } },
+    { 1: { primary: [{ ...line, enchantUId: 999 }] } },
+    { 1: { primary: [{ ...line, slot: 13 }] } },
+    { 1: { primary: [{ ...line, colorId: 9 }] } },
+    { 1: { primary: [] } }, {},
+  ]) assert.equal(EquipmentAnchorsSchema.safeParse(invalid).success, false);
+  assert.ok(TeamSnapshotSchema.safeParse(makeSavedSnapshot()).success);
+});
+
+test("a failed sync hides stale active heroes while preserving the cloud snapshot", async () => {
+  const client = makeSeededClient({
+    active: 3, items: [{ teamId: 3, heroes: [{ position: 0, heroId: 113 }] }],
+  });
+  const queryKey = queryKeys.gameCurrentLineups(ROLE_ID);
+  await assert.rejects(client.fetchQuery({
+    queryKey,
+    queryFn: async () => { throw new Error("sync failed"); },
+  }));
+  assert.ok(client.getQueryData(queryKey));
+  for (const html of Object.values(renderDualEntries(undefined, client))) {
+    assert.ok(!html.includes("曹仁"));
+    assert.ok(html.includes("未取得当前阵容"));
+    assert.ok(html.includes("司马懿"));
+  }
+});
+
 test("C1 dual entries render saved list, manual draft guard, standalone slot sync, and connect warning", () => {
   const { desktopHtml, modalHtml } = renderDualEntries();
   for (const html of [desktopHtml, modalHtml]) {
     assert.ok(html.includes("可能顶号"));
     assert.ok(html.includes("同步游戏卡槽"));
+    assert.ok(!html.includes("当前卡槽：1号槽"));
     assert.ok(html.includes("盐场五人快照"));
     assert.ok(html.includes("预览差异"));
     assert.ok(html.includes("手工草稿（不可应用）"));

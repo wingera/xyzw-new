@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parseLineupSlots } from "@xyzw/protocol";
+import { parseCurrentLineups } from "@xyzw/protocol";
 import {
   TeamsSchema,
   TeamSnapshotSchema,
@@ -10,8 +10,23 @@ import { ApiError } from "../../plugins/errorHandler.js";
 import type { Send } from "./actions.js";
 
 const conflict = (message: string) => new ApiError(409, "CONFLICT", message);
-export function teams(data: unknown) {
-  return TeamsSchema.parse(parseLineupSlots(data));
+export async function readLineupState(send: Send) {
+  const info = await send("presetteam_getinfo");
+  const raw = await send("role_getroleinfo");
+  let observed = parseCurrentLineups(info, raw);
+  if (observed.presetDiffers) {
+    // A different team can also mean the player switched slots between reads.
+    // Confirm the slot without switching it or overwriting the preset.
+    const checked = parseCurrentLineups(await send("presetteam_getinfo"), raw);
+    if (
+      checked.state.active !== observed.state.active ||
+      !checked.state.items.some((t) => t.teamId === checked.state.active)
+    )
+      throw conflict("读取时游戏卡槽已变化，请重新同步");
+    observed = checked;
+  }
+  const { state, slotInfo, hasDeployment } = observed;
+  return { state: TeamsSchema.parse(state), slotInfo, raw, hasDeployment };
 }
 export function same(a: TeamSnapshot, b: TeamSnapshot) {
   return (
@@ -85,13 +100,18 @@ export async function applyLineup(
 ) {
   const target = TeamSnapshotSchema.parse(saved);
   if (!target.heroes.length) throw conflict("阵容快照为空，不能应用");
+  let requireDeployment = false;
   const read = async () => {
-    const state = teams(await send("presetteam_getinfo"));
+    const { state, raw, hasDeployment } = await readLineupState(send);
+    if (requireDeployment && !hasDeployment)
+      throw conflict("未能重新确认实际上阵的武将，请重新同步");
+    requireDeployment = hasDeployment;
     const slot = state.items.find((s) => s.teamId === target.teamId);
     if (!slot) throw conflict("游戏未返回目标卡槽，请重新同步");
-    return { state, slot };
+    return { state, slot, raw };
   };
-  let { state, slot } = await read();
+  const initial = await read();
+  let { state, slot } = initial;
   if (
     (expectedActive !== undefined && state.active !== expectedActive) ||
     !same(slot, expected ?? target)
@@ -102,7 +122,7 @@ export async function applyLineup(
       .object({
         role: z.object({ heroes: z.record(z.string(), z.object({})) }),
       })
-      .parse(await send("role_getroleinfo"));
+      .parse(initial.raw);
     if (target.heroes.some((h) => !Object.hasOwn(role.heroes, h.heroId)))
       throw conflict("未能确认拥有全部目标武将，已停止换阵");
     const refreshed = await read();

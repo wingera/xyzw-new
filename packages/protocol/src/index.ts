@@ -13,6 +13,8 @@ export {
   parseArenaTeam,
 } from "./commands/arena/players.js";
 export { parseFishingCounters } from "./commands/fishing.js";
+export { parseCurrentLineups } from "./commands/lineups.js";
+export { parseLineupQuenches } from "./commands/lineupQuench.js";
 export * from "./commands/campRecords.js";
 export * from "./commands/warGroups.js";
 export * from "./commands/contacts.js";

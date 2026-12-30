@@ -1,15 +1,17 @@
 import { z } from "zod";
-import type { GameOperation } from "@xyzw/contracts";
+import type { GameOperation, TeamSnapshot } from "@xyzw/contracts";
 import {
   activeHeroes,
   gearIdentity,
   growthOf,
   lordLevel,
   operationHero,
+  type OperationActor,
   type RoleOperationRequest,
 } from "@xyzw/protocol";
 import {
   eligible,
+  checkBalance,
   fingerprint,
   requireState,
   type Inspection,
@@ -21,6 +23,7 @@ import {
   rows,
   rule,
   RulesUnavailable,
+  type OperationRules,
 } from "./rules.js";
 
 const orderRow = z.object({
@@ -49,7 +52,7 @@ const heroStarRule = heroStarFacts
   .omit({ maxStar: true })
   .extend({ id: positive, star: limit });
 
-function orders(ctx: Inspection) {
+function orders(ctx: Pick<Inspection, "rules">) {
   const result = rows(ctx.rules.HeroOrder, orderRow, "id", 20);
   if (
     result.some(
@@ -59,11 +62,52 @@ function orders(ctx: Inspection) {
     throw new RulesUnavailable();
   return result;
 }
-function goldFor(ctx: Inspection, from: number, to: number) {
+function goldFor(ctx: Pick<Inspection, "rules">, from: number, to: number) {
   let amount = 0;
   for (let level = from; level < to; level++)
     amount += rule(ctx.rules.HeroLvSpend, level, levelRow).LvSpend;
   return natural.parse(amount);
+}
+function stonesFor(tiers: ReturnType<typeof orders>, from: number, to: number) {
+  if (!tiers[from] || !tiers[to]) throw new RulesUnavailable();
+  let amount = 0;
+  for (let i = from; i < to; i++) amount += tiers[i]!.orderSpend;
+  return natural.parse(amount);
+}
+
+type GrowthState = NonNullable<TeamSnapshot["heroes"][number]["growth"]>;
+export type GrowthDelta = { before: GrowthState; target: GrowthState };
+
+// Count the whole lineup before changing any slot. Never budget a future
+// refund or assume that a benched hero will gain levels on deployment.
+export function lineupGrowthBudget(
+  actor: OperationActor,
+  deltas: GrowthDelta[],
+  rules: OperationRules,
+) {
+  const tiers = orders({ rules });
+  const cap = lordLevel(actor);
+  let gold = 0,
+    stones = 0;
+  for (const { before, target } of deltas) {
+    eligible(target.level <= cap, "目标等级超过主公等级");
+    const reset = target.level === before.level && target.order < before.order;
+    const from = reset ? { level: 1, order: 0 } : before;
+    const tier = tiers.find((r) => r.heroLv >= target.level);
+    if (!tier || !tiers[target.order] || target.order < tier.id)
+      throw new RulesUnavailable();
+    gold += goldFor({ rules }, from.level, target.level);
+    stones += stonesFor(tiers, from.order, target.order);
+  }
+  if (gold) checkBalance(actor, "gold", null, gold);
+  if (stones)
+    checkBalance(
+      actor,
+      "item",
+      stone.parse(rules.ConstantConf).heroOrderItemId,
+      stones,
+    );
+  return { gold, stones };
 }
 function team(ctx: Inspection) {
   const active = activeHeroes(ctx.actor);
@@ -130,8 +174,7 @@ export function growthOperation(
       levelChanges(ctx, heroId, level, target.id);
       if (!after) {
         gold += goldFor(ctx, before.level, level);
-        for (let i = before.order; i < target.id; i++)
-          stones += tiers[i]!.orderSpend;
+        stones += stonesFor(tiers, before.order, target.id);
         ctx.watch(heroId, gearIdentity(h));
       }
       levelMap[heroId] = level;
@@ -176,11 +219,11 @@ export function growthOperation(
     const config = ctx.rules.HeroConf;
     const facts = config
       ? (() => {
-          const { star: maxStar, color, heroFragmentId } = rule(
-            config,
-            heroId,
-            heroStarRule,
-          );
+          const {
+            star: maxStar,
+            color,
+            heroFragmentId,
+          } = rule(config, heroId, heroStarRule);
           return { maxStar, color, heroFragmentId };
         })()
       : heroStarFacts.safeParse(live).data;
@@ -194,7 +237,11 @@ export function growthOperation(
     requireState(star <= facts.maxStar);
     if (!after) {
       eligible(star < facts.maxStar, "该武将已达到本版星级上限");
-      const { starSpend } = rule(ctx.rules.HeroStarSpend, facts.color, starRules);
+      const { starSpend } = rule(
+        ctx.rules.HeroStarSpend,
+        facts.color,
+        starRules,
+      );
       if (starSpend.length < facts.maxStar) throw new RulesUnavailable();
       ctx.cost("item", facts.heroFragmentId, starSpend[star]!);
     }

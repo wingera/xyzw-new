@@ -50,7 +50,7 @@ test("monthly fishing follows its timer and cannot fall back to a single draw or
   assert.deepEqual(select().modules, []);
 });
 
-test("separate daily options only run on the role plan, preserving limits and rule flags", () => {
+test("separate daily options only run on the role plan, while hangup extend follows claimHangup", () => {
   const values = RoleSettingValuesSchema.parse({
     "daily.claimHangup": true,
     "daily.blackMarket": true,
@@ -71,14 +71,35 @@ test("separate daily options only run on the role plan, preserving limits and ru
   assert.equal(selected["daily.blackMarketFridayNoon"], true);
   assert.equal(selected["daily.blackMarketFallbackBuy"], true);
   assert.equal(selected["daily.claimHangup"], false);
-  const other = scheduledPlan(
+  // Hang-up extend is paired with daily.claimHangup, so it does not wake the role plan before a claim.
+  const waitingForClaim = scheduledPlan(
     values,
     ["daily-tasks"],
     managed,
     new Set(),
     options,
   );
-  assert.equal(other.scope.extras, true);
-  assert.equal(other.scope.daily, false);
-  assert.deepEqual(other.modules, ["daily-tasks"]);
+  assert.equal(waitingForClaim.scope.extras, false);
+  assert.equal(waitingForClaim.scope.daily, false);
+  assert.deepEqual(waitingForClaim.modules, []);
+  // Independent extras (arena pass) and standalone hangupExtend (when claimHangup is off) still use the role plan.
+  const withPass = scheduledPlan(
+    values,
+    ["daily-tasks"],
+    managed,
+    new Set(),
+    () => ({ "daily.arenaPass": true, "daily.hangupExtend": { maxPerDay: 4 } }),
+  );
+  assert.equal(withPass.scope.extras, true);
+  assert.equal(withPass.scope.daily, false);
+  assert.deepEqual(withPass.modules, ["daily-tasks"]);
+  const standalone = scheduledPlan(
+    RoleSettingValuesSchema.parse({ "daily.claimHangup": false }),
+    ["daily-tasks"],
+    managed,
+    new Set(),
+    options,
+  );
+  assert.equal(standalone.scope.extras, true);
+  assert.deepEqual(standalone.modules, ["daily-tasks"]);
 });

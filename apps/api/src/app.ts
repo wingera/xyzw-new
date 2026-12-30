@@ -147,7 +147,7 @@ export function buildApp(
     shareRoutes(api, db, env.JWT_REFRESH_SECRET);
     settingsRoutes(api, db, tasks);
     automationRoutes(api, db, tasks, definitions);
-    gameOperationRoutes(api, db, tasks, auth, options.dailyConfigTransport);
+    gameOperationRoutes(api, db, tasks, auth, options.dailyConfigTransport, options.wait);
     duelSeriesRoutes(api, db, tasks, auth);
     gameRoutes(api, db, tasks, {
       secureCookies: env.NODE_ENV === "production",

@@ -358,6 +358,14 @@ export function createClient(
                     !channel.numberedOnly.has(item.name) && matches(item.name),
                 );
             if (!waiter) return;
+            // Each fight uses the same payload. A duplicate without the
+            // original request number cannot acknowledge the following level.
+            if (waiter.name === "team_setteam" || waiter.name === "towers_start" ||
+                waiter.name === "towers_fight") {
+              if (!msg.resp) return;
+              const teamSync = waiter.name === "team_setteam" && reply === "syncteamresp";
+              if (!teamSync && named !== waiter.name && !(msg.code && !reply)) return;
+            }
             if (dailyWrites.has(waiter.name)) {
               // A push's own seq is not an echo of our request. Only an
               // exact, dedicated response can be matched by name alone.

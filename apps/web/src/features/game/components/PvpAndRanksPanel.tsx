@@ -1,15 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { DuelSeriesControls, useDuelSeries } from "./DuelSeriesControls";
-import {
-  ChevronDown,
-  ChevronUp,
-  Filter,
-  RefreshCw,
-  Search,
-  Swords,
-  Trophy,
-} from "lucide-react";
+import { ChevronDown, ChevronUp, Filter, RefreshCw, Search, Swords, Trophy } from "lucide-react";
 import type { RoleSummary } from "@xyzw/contracts";
 import { formatHeroLabel } from "@xyzw/shared";
 import { OpponentFormationBoard, SparringPreviewArenaCard } from "@/features/game/components/LineupFormationBoard";
@@ -22,18 +14,10 @@ import { Tabs } from "@/components/ui/Tabs";
 import { ApiClientError } from "@/lib/api-client";
 import { queryKeys } from "@/lib/query-keys";
 import {
-  executeRoleActionRaw,
-  fetchBattleReportDetailRaw,
-  useBattleReportsQuery,
-  useRoleActionMutation,
-  type ActionResponse,
+  executeRoleActionRaw, fetchBattleReportDetailRaw, useBattleReportsQuery,
+  useRoleActionMutation, type ActionResponse,
 } from "@/features/game/api";
-import {
-  buildArenaAvoid,
-  parseIntList,
-  PRESET_LINEUP_TYPES,
-  summarizeArenaAvoidInput,
-} from "@/features/game/arenaAvoid";
+import { buildArenaAvoid, parseIntList, PRESET_LINEUP_TYPES, summarizeArenaAvoidInput } from "@/features/game/arenaAvoid";
 import { DuelReportDetailCard } from "@/features/game/components/DuelReportDetailCard";
 import { GameContactsCard } from "@/features/game/components/GameReadQueriesPanel";
 import {
@@ -708,58 +692,59 @@ export function PvpAndRanksPanel({
                 />
               </div>
 
-              <DuelSeriesControls control={duels} disabled={opponentLoading || batchActive || duelState.actionInFlight} />
               {opponentLoading && (
                 <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3 text-center text-[12px] text-[var(--ink-muted)]">
                   正在查询对手 ID {opponentState.targetId} 阵容...
                 </div>
               )}
-
-              {isOpponentScopeCurrent &&
-                opponentState.status === "error" &&
-                opponentState.error && (
-                  <Alert tone="danger">{opponentState.error}</Alert>
-                )}
-
-              {matchedOpponent?.selfHeroes?.length ? (
-                <SparringPreviewArenaCard
-                  selfRole={role}
-                  opponent={{ targetId: matchedOpponent.targetId }}
-                  selfHeroes={matchedOpponent.selfHeroes}
-                  opponentHeroes={matchedOpponent.heroes}
-                  opponentVerified={matchedOpponent.verified}
-                />
-              ) : matchedOpponent && (
-                <OpponentFormationBoard
-                  targetId={matchedOpponent.targetId}
-                  verified={matchedOpponent.verified}
-                  heroes={matchedOpponent.heroes}
-                />
+              {isOpponentScopeCurrent && opponentState.status === "error" && opponentState.error && (
+                <Alert tone="danger">{opponentState.error}</Alert>
               )}
+
+              <DuelSeriesControls
+                control={duels}
+                disabled={opponentLoading || batchActive || duelState.actionInFlight}
+                includeChildrenInCapture={Boolean(
+                  !matchedDuel &&
+                    matchedOpponent &&
+                    duels.series?.selection.source === "player" &&
+                    duels.series.selection.targetId === matchedOpponent.targetId
+                )}
+              >
+                {!matchedDuel && matchedOpponent?.selfHeroes?.length ? (
+                  <SparringPreviewArenaCard
+                    selfRole={role}
+                    opponent={{ targetId: matchedOpponent.targetId }}
+                    selfHeroes={matchedOpponent.selfHeroes}
+                    opponentHeroes={matchedOpponent.heroes}
+                    opponentVerified={matchedOpponent.verified}
+                    selfProfile={matchedOpponent.selfProfile}
+                    opponentProfile={matchedOpponent.opponentProfile}
+                  />
+                ) : !matchedDuel && matchedOpponent ? (
+                  <OpponentFormationBoard
+                    targetId={matchedOpponent.targetId}
+                    verified={matchedOpponent.verified}
+                    heroes={matchedOpponent.heroes}
+                    opponentProfile={matchedOpponent.opponentProfile}
+                  />
+                ) : null}
+              </DuelSeriesControls>
 
               {isDuelScopeCurrent && duelState.phase === "loading_detail" && (
                 <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3 text-center text-[12px] text-[var(--ink-muted)]">
                   {duelState.notice ?? "正在核对并加载切磋战报详情..."}
                 </div>
               )}
-
-              {isDuelScopeCurrent &&
-                duelState.phase === "warning" &&
-                duelState.notice && (
-                  <Alert tone="warn">{duelState.notice}</Alert>
-                )}
-
-              {isDuelScopeCurrent &&
-                duelState.phase === "error" &&
-                duelState.error && (
-                  <Alert tone="danger">{duelState.error}</Alert>
-                )}
-
+              {isDuelScopeCurrent && duelState.phase === "warning" && duelState.notice && (
+                <Alert tone="warn">{duelState.notice}</Alert>
+              )}
+              {isDuelScopeCurrent && duelState.phase === "error" && duelState.error && (
+                <Alert tone="danger">{duelState.error}</Alert>
+              )}
               {matchedDuel && (
                 <div className="space-y-2.5">
-                  {duelState.notice && (
-                    <Alert tone="ok">{duelState.notice}</Alert>
-                  )}
+                  {duelState.notice && <Alert tone="ok">{duelState.notice}</Alert>}
                   <DuelReportDetailCard
                     key={`${matchedDuel.roleId}:${matchedDuel.report.id}:${matchedDuel.expectedTargetId}`}
                     report={matchedDuel.report}
@@ -767,6 +752,11 @@ export function PvpAndRanksPanel({
                     expectedReportId={matchedDuel.report.id}
                     expectedTargetId={matchedDuel.expectedTargetId}
                     compact
+                    selfFallback={role}
+                    selfHeroes={matchedOpponent?.selfHeroes}
+                    opponentHeroes={matchedOpponent?.heroes}
+                    selfProfile={matchedOpponent?.selfProfile}
+                    opponentProfile={matchedOpponent?.opponentProfile}
                   />
                 </div>
               )}

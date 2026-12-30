@@ -1,26 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
+import type { SparringSideSummary } from "@xyzw/contracts";
 import { Alert } from "@/components/ui/Alert";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { downloadDuelSummarySvg } from "@/features/game/api";
-import { isAbortError } from "@/features/game/campPreview";
 import {
   formatDefeatedCount,
   formatDuelResult,
   formatDuelTimeSource,
   formatPowerCompact,
   formatPowerDisplay,
-  formatRankingError,
   isValidDuelReportForSvg,
   validateDuelDetailReport,
   type MatchReport,
 } from "@/features/game/rankings";
 import { formatShanghaiDateTime } from "@/features/game/warAnalytics";
 import {
+  CorsAvatarImage,
+  SideCultivationBadges,
   SparringFormationArena,
   type SparringFormationHero,
 } from "@/features/game/components/LineupFormationBoard";
+import { captureElementToPng } from "@/features/game/rankings/domScreenshot";
 import { resolveSafeAvatarUrl } from "@/features/tokens/roleResourceCache";
 
 export interface DuelReportDetailCardProps {
@@ -42,6 +42,8 @@ export interface DuelReportDetailCardProps {
   };
   selfHeroes?: readonly SparringFormationHero[];
   opponentHeroes?: readonly SparringFormationHero[];
+  selfProfile?: SparringSideSummary | null;
+  opponentProfile?: SparringSideSummary | null;
 }
 
 export function DuelReportDetailCard({
@@ -54,6 +56,8 @@ export function DuelReportDetailCard({
   opponentFallback,
   selfHeroes,
   opponentHeroes,
+  selfProfile,
+  opponentProfile,
 }: DuelReportDetailCardProps) {
   const [downloading, setDownloading] = useState(false);
   const [downloadFeedback, setDownloadFeedback] = useState<{
@@ -61,7 +65,8 @@ export function DuelReportDetailCard({
     message: string;
   } | null>(null);
   const inFlightRef = useRef(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const captureRootRef = useRef<HTMLDivElement | null>(null);
 
   const check = validateDuelDetailReport(report, {
     id: expectedReportId ?? report.id,
@@ -70,14 +75,12 @@ export function DuelReportDetailCard({
   });
 
   useEffect(() => {
+    mountedRef.current = true;
     setDownloadFeedback(null);
     setDownloading(false);
     inFlightRef.current = false;
-    abortRef.current?.abort();
-    abortRef.current = null;
     return () => {
-      abortRef.current?.abort();
-      abortRef.current = null;
+      mountedRef.current = false;
       inFlightRef.current = false;
     };
   }, [report.id, report.roleId, expectedRoleId, expectedReportId, expectedTargetId]);
@@ -95,38 +98,39 @@ export function DuelReportDetailCard({
     expectedTargetId,
   });
 
-  const handleDownloadSvg = async () => {
+  const handleDownloadScreenshot = async () => {
     if (!canDownloadSvg || inFlightRef.current) return;
+    const targetEl = captureRootRef.current;
+    if (!targetEl) return;
     inFlightRef.current = true;
     setDownloading(true);
     setDownloadFeedback(null);
 
-    const controller = new AbortController();
-    abortRef.current = controller;
-
     try {
-      const res = await downloadDuelSummarySvg(
-        detail.roleId,
-        detail.id,
-        controller.signal
-      );
-      if (controller.signal.aborted) return;
+      const targetTag = duel?.targetId ?? detail.id.slice(0, 8);
+      const dateStamp = detail.foughtAt.slice(0, 10);
+      const res = await captureElementToPng(targetEl, {
+        filename: `切磋战果-${targetTag}-${dateStamp}`,
+      });
+      if (!mountedRef.current) return;
       setDownloadFeedback({
         tone: "ok",
-        message: `已下载切磋摘要图（${res.filename}）。`,
+        message: `已保存切磋战果截图（${res.filename}）。`,
       });
     } catch (error) {
-      if (controller.signal.aborted || isAbortError(error)) return;
+      if (!mountedRef.current) return;
       setDownloadFeedback({
         tone: "danger",
-        message: formatRankingError(error, "duelImage"),
+        message:
+          error instanceof Error && error.message
+            ? error.message
+            : "生成切磋截图失败，请稍后重试。",
       });
     } finally {
-      if (abortRef.current === controller) {
-        abortRef.current = null;
-      }
       inFlightRef.current = false;
-      setDownloading(false);
+      if (mountedRef.current) {
+        setDownloading(false);
+      }
     }
   };
 
@@ -149,12 +153,22 @@ export function DuelReportDetailCard({
     ? `${duel.selfServer}服`
     : selfFallback?.server ?? "区服未知";
   const oppDisplayName =
-    detail.opponentName ?? opponentFallback?.name ?? "未知对手";
+    detail.opponentName ??
+    opponentFallback?.name ??
+    opponentProfile?.name ??
+    "未知对手";
   const oppDisplayServer = detail.opponentServer
     ? `${detail.opponentServer}服`
-    : opponentFallback?.server ?? "区服未知";
-  const selfSafeAvatar = resolveSafeAvatarUrl(selfFallback?.avatarUrl);
-  const oppSafeAvatar = resolveSafeAvatarUrl(opponentFallback?.avatarUrl);
+    : opponentFallback?.server ?? opponentProfile?.server ?? "区服未知";
+  const selfSafeAvatar = resolveSafeAvatarUrl(
+    selfFallback?.avatarUrl ?? duel?.selfAvatarUrl ?? null
+  );
+  const oppSafeAvatar = resolveSafeAvatarUrl(
+    opponentFallback?.avatarUrl ??
+      opponentProfile?.avatarUrl ??
+      duel?.opponentAvatarUrl ??
+      null
+  );
   const selfPowerRaw = formatPowerDisplay(detail.powerSelf);
   const selfPowerShort = formatPowerCompact(detail.powerSelf);
   const oppPowerRaw = formatPowerDisplay(detail.powerOpponent);
@@ -162,27 +176,24 @@ export function DuelReportDetailCard({
 
   return (
     <div
+      ref={captureRootRef}
       className={`min-w-0 max-w-full space-y-3 ${
         compact ? "" : ""
       }`}
     >
-      {/* 1:1 Monster Unified Arena Card (Self Emerald VS Opponent Crimson + 5v5 Formation) */}
+      {/* Unified Arena Card (Self Emerald VS Opponent Crimson + 5v5 Formation) */}
       <div className="rounded-[14px] border border-[var(--border-strong)] bg-white p-3 space-y-2.5 dark:border-[var(--border-subtle)] dark:bg-[var(--surface-panel)]">
         <div className="grid grid-cols-1 items-stretch gap-2 sm:grid-cols-[minmax(0,1fr)_34px_minmax(0,1fr)]">
           {/* Self Side */}
           <div className="min-w-0 rounded-[12px] border border-[var(--border-strong)] bg-gradient-to-b from-[var(--accent-primary-soft)] to-white p-3 space-y-2 dark:border-[var(--accent-primary)]/30 dark:bg-[var(--accent-primary-soft)]/30">
             <div className="flex items-center gap-2.5">
-              {selfSafeAvatar ? (
-                <img
-                  src={selfSafeAvatar}
-                  alt={selfDisplayName}
-                  className="h-9 w-9 shrink-0 rounded-full border border-[var(--border-strong)] object-cover"
-                />
-              ) : (
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[13px] font-bold text-white">
-                  {selfDisplayName.slice(0, 1)}
-                </span>
-              )}
+              <CorsAvatarImage
+                src={selfSafeAvatar}
+                alt={selfDisplayName}
+                tone="self"
+                className="h-9 w-9 shrink-0 rounded-full border border-[var(--border-strong)] object-cover"
+                fallbackClassName="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[13px] font-bold text-white"
+              />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 text-[10px] font-bold text-[var(--accent-primary)] dark:text-[var(--accent-primary)]">
                   <span>己方</span>
@@ -201,21 +212,24 @@ export function DuelReportDetailCard({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-strong)] pt-2 text-[11px] dark:border-[var(--border-subtle)]">
-              <div title={selfPowerRaw}>
-                <span className="text-[var(--ink-secondary)]">战力 </span>
-                <span className="font-mono font-bold text-[var(--accent-primary)] tabular-nums dark:text-[var(--accent-primary)]">
-                  {selfPowerShort}
-                </span>
-              </div>
-              {duel && (
-                <div className="text-right">
-                  <span className="text-[var(--ink-secondary)]">掉将 </span>
-                  <span className="font-mono font-bold text-[var(--ink-primary)] tabular-nums dark:text-[var(--ink-primary)]">
-                    {formatDefeatedCount(duel.selfDefeated)}
+            <div className="space-y-1.5 border-t border-[var(--border-strong)] pt-2 text-[11px] dark:border-[var(--border-subtle)]">
+              <div className="grid grid-cols-2 gap-2">
+                <div title={selfPowerRaw}>
+                  <span className="text-[var(--ink-secondary)]">战力 </span>
+                  <span className="font-mono font-bold text-[var(--accent-primary)] tabular-nums dark:text-[var(--accent-primary)]">
+                    {selfPowerShort}
                   </span>
                 </div>
-              )}
+                {duel && (
+                  <div className="text-right">
+                    <span className="text-[var(--ink-secondary)]">掉将 </span>
+                    <span className="font-mono font-bold text-[var(--ink-primary)] tabular-nums dark:text-[var(--ink-primary)]">
+                      {formatDefeatedCount(duel.selfDefeated)}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <SideCultivationBadges heroes={selfHeroes} profile={selfProfile} />
             </div>
           </div>
 
@@ -242,42 +256,46 @@ export function DuelReportDetailCard({
                 {duel?.targetId && (
                   <div className="font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
                     ID {duel.targetId}
+                    {opponentProfile?.clubName ? ` · ${opponentProfile.clubName}` : ""}
                   </div>
                 )}
               </div>
-              {oppSafeAvatar ? (
-                <img
-                  src={oppSafeAvatar}
-                  alt={oppDisplayName}
-                  className="h-9 w-9 shrink-0 rounded-full border border-[var(--status-danger)]/30 object-cover"
-                />
-              ) : (
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--status-danger)] text-[13px] font-bold text-white">
-                  {oppDisplayName.slice(0, 1)}
-                </span>
-              )}
+              <CorsAvatarImage
+                src={oppSafeAvatar}
+                alt={oppDisplayName}
+                tone="opponent"
+                className="h-9 w-9 shrink-0 rounded-full border border-[var(--status-danger)]/30 object-cover"
+                fallbackClassName="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--status-danger)] text-[13px] font-bold text-white"
+              />
             </div>
 
-            <div className="grid grid-cols-2 gap-2 border-t border-[var(--status-danger)]/30 pt-2 text-[11px] dark:border-[var(--border-subtle)]">
-              <div title={oppPowerRaw}>
-                <span className="text-[var(--ink-muted)]">战力 </span>
-                <span className="font-mono font-bold text-[var(--status-danger)] tabular-nums dark:text-[var(--status-danger)]">
-                  {oppPowerShort}
-                </span>
-              </div>
-              {duel && (
-                <div className="text-right">
-                  <span className="text-[var(--ink-muted)]">掉将 </span>
-                  <span className="font-mono font-bold text-[var(--ink-primary)] tabular-nums dark:text-[var(--ink-primary)]">
-                    {formatDefeatedCount(duel.opponentDefeated)}
+            <div className="space-y-1.5 border-t border-[var(--status-danger)]/30 pt-2 text-[11px] dark:border-[var(--border-subtle)]">
+              <div className="grid grid-cols-2 gap-2">
+                <div title={oppPowerRaw}>
+                  <span className="text-[var(--ink-muted)]">战力 </span>
+                  <span className="font-mono font-bold text-[var(--status-danger)] tabular-nums dark:text-[var(--status-danger)]">
+                    {oppPowerShort}
                   </span>
                 </div>
-              )}
+                {duel && (
+                  <div className="text-right">
+                    <span className="text-[var(--ink-muted)]">掉将 </span>
+                    <span className="font-mono font-bold text-[var(--ink-primary)] tabular-nums dark:text-[var(--ink-primary)]">
+                      {formatDefeatedCount(duel.opponentDefeated)}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <SideCultivationBadges
+                heroes={opponentHeroes}
+                profile={opponentProfile}
+                align="right"
+              />
             </div>
           </div>
         </div>
 
-        {/* Embedded 5v5 Formation Lanes inside the SAME Arena Card (1:1 Monster Screenshot 1 & 2) */}
+        {/* Embedded 5v5 Formation Lanes */}
         {((selfHeroes && selfHeroes.length > 0) ||
           (opponentHeroes && opponentHeroes.length > 0)) && (
           <SparringFormationArena
@@ -318,17 +336,20 @@ export function DuelReportDetailCard({
               size="sm"
               variant="secondary"
               disabled={downloading}
-              onClick={() => void handleDownloadSvg()}
+              data-capture-ignore="true"
+              onClick={() => void handleDownloadScreenshot()}
               className="shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
-              {downloading ? "下载中..." : "下载切磋摘要图"}
+              {downloading ? "生成截图中..." : "下载切磋摘要图"}
             </Button>
           )}
         </div>
 
         {downloadFeedback && (
-          <Alert tone={downloadFeedback.tone}>{downloadFeedback.message}</Alert>
+          <div data-capture-ignore="true">
+            <Alert tone={downloadFeedback.tone}>{downloadFeedback.message}</Alert>
+          </div>
         )}
       </div>
 
@@ -342,9 +363,15 @@ export function DuelReportDetailCard({
             <span className="text-[11px] text-[var(--ink-muted)]">共完成 1 场</span>
           </div>
           <span className="font-mono text-[12px] font-bold tabular-nums">
-            <span className="text-[var(--accent-primary)]">{winCount} 胜</span>
-            <span className="mx-1 text-[var(--ink-muted)]">·</span>
-            <span className="text-[var(--status-danger)]">{lossCount} 负</span>
+            {isWin || isLoss ? (
+              <>
+                <span className="text-[var(--accent-primary)]">{winCount} 胜</span>
+                <span className="mx-1 text-[var(--ink-muted)]">·</span>
+                <span className="text-[var(--status-danger)]">{lossCount} 负</span>
+              </>
+            ) : (
+              <span className="text-[var(--ink-secondary)]">结果未知</span>
+            )}
           </span>
         </div>
 
@@ -352,7 +379,7 @@ export function DuelReportDetailCard({
           <div className="rounded-[10px] bg-[var(--surface-canvas)] px-2.5 py-2 text-center dark:bg-[var(--surface-fill)]">
             <div className="text-[10px] text-[var(--ink-muted)]">胜 / 负</div>
             <div className="mt-0.5 font-mono text-[14px] font-bold text-[var(--accent-primary)] tabular-nums dark:text-[var(--accent-primary)]">
-              {winCount} / {lossCount}
+              {isWin || isLoss ? `${winCount} / ${lossCount}` : "—"}
             </div>
           </div>
           <div className="rounded-[10px] bg-[var(--surface-canvas)] px-2.5 py-2 text-center dark:bg-[var(--surface-fill)]">

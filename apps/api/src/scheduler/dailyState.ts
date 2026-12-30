@@ -12,9 +12,6 @@ export const state = z.object({
     .optional(),
   statistics: z.record(z.string(), z.int()).optional(),
   statisticsTime: counters.optional(),
-  cardTime: z
-    .record(z.string(), z.object({ lastClaimTime: counter.optional() }))
-    .optional(),
   hangUp: z.object({ lastTime: counter.optional() }).optional(),
 });
 

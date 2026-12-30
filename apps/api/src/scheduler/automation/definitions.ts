@@ -8,6 +8,9 @@ import { gameTableVersion, readGameTable } from "../../config/gameTables.js";
 export const dataVersion = z.object({ dataBundleVer: gameTableVersion });
 const config = z.object({
   COMMIT_ID: dataVersion.shape.dataBundleVer,
+  ActFestivalConf: z.unknown().optional(),
+  ActMultiTowerScheduleConf: z.unknown().optional(),
+  ActMultiTowerShowConf: z.unknown().optional(),
   ApexSeasonConf: z.unknown().optional(),
   ApexTaskConf: z.unknown().optional(),
   ApexScheduleConf: z.unknown().optional(),

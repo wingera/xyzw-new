@@ -11,6 +11,7 @@ import {
   describeAutomationKeyMeta,
   formatAutomationApiError,
   isDraftBoundToApproval,
+  isDraftEditedFromApproval,
   reconcileApprovalAfterPreview,
   reconcileApprovalSnapshot,
   resolveEffectiveApprovalSummary,
@@ -104,7 +105,6 @@ test("buildUpdateAutomationPayload validates all 3 grant types and extended opti
   draft.options.pushTorchItemId = "1010";
   draft.options.arenaPass = true;
   draft.options.hangupExtendEnabled = true;
-  draft.options.hangupExtendMaxPerDay = "3";
   draft.options.monthlyArenaEnabled = true;
   draft.options.monthlyArenaMaxPerDay = "6";
   draft.options.woodenChestBatch10 = false;
@@ -126,7 +126,7 @@ test("buildUpdateAutomationPayload validates all 3 grant types and extended opti
     });
     assert.equal(result.payload.options["daily.arenaPass"], true);
     assert.deepEqual(result.payload.options["daily.hangupExtend"], {
-      maxPerDay: 3,
+      maxPerDay: 4,
     });
     assert.deepEqual(result.payload.options["daily.monthlyArena"], {
       maxPerDay: 6,
@@ -157,6 +157,23 @@ test("buildUpdateAutomationPayload validates all 3 grant types and extended opti
   if (preserved.ok) {
     assert.equal(preserved.payload.options["daily.woodenChestBatchSize"], 10);
   }
+  // Legacy stored { maxPerDay: 2 } loads cleanly as enabled without dirtying the draft and normalizes to 4 on save
+  const legacyExtendApproval = makeApproval({
+    options: { "daily.hangupExtend": { maxPerDay: 2 } },
+  });
+  const legacyExtendDraft = createDraftFromApproval(legacyExtendApproval);
+  assert.equal(legacyExtendDraft.options.hangupExtendEnabled, true);
+  assert.equal(isDraftEditedFromApproval(legacyExtendDraft, legacyExtendApproval), false);
+  const normalizedExtend = buildUpdateAutomationPayload(
+    legacyExtendDraft,
+    legacyExtendApproval
+  );
+  assert.equal(normalizedExtend.ok, true);
+  if (normalizedExtend.ok) {
+    assert.deepEqual(normalizedExtend.payload.options["daily.hangupExtend"], {
+      maxPerDay: 4,
+    });
+  }
 });
 
 test("buildUpdateAutomationPayload rejects out-of-range caps and malformed legion IDs", () => {
@@ -172,8 +189,8 @@ test("buildUpdateAutomationPayload rejects out-of-range caps and malformed legio
     maxCostInput: "0",
     legionIdInput: "",
   };
-  draft.options.hangupExtendEnabled = true;
-  draft.options.hangupExtendMaxPerDay = "5"; // max is 4
+  draft.options.monthlyArenaEnabled = true;
+  draft.options.monthlyArenaMaxPerDay = "11"; // max is 10
   draft.options.bmFallbackEnabled = true;
   draft.options.bmFallbackMaxCost = "3000"; // max is 2500
 
@@ -193,11 +210,13 @@ test("buildDailyExtrasPreviewDraft requires at least one enabled extra and enfor
   empty.options.monthlyArenaMaxPerDay = "11";
   assert.equal(buildDailyExtrasPreviewDraft(empty.options).ok, false);
 
+  empty.options.hangupExtendEnabled = true;
   empty.options.monthlyArenaMaxPerDay = "8";
   const okRes = buildDailyExtrasPreviewDraft(empty.options);
   assert.equal(okRes.ok, true);
   if (okRes.ok) {
     assert.deepEqual(okRes.draft, {
+      "daily.hangupExtend": { maxPerDay: 4 },
       "daily.monthlyArena": { maxPerDay: 8, monthlyTarget: 240 },
     });
   }

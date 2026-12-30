@@ -5,7 +5,10 @@ import { GameFailure } from "../gameFailure.js";
 import { taskReads } from "./report.js";
 
 const PROFILE_INTERVAL_MS = 250;
-const PROFILE_BACKOFF_MS = 1000;
+// Several long jobs were throttled after ~20 reads in 8–14 seconds. This
+// is a conservative local budget, not a claim about the server's quota.
+const PROFILE_WINDOW_MS = 10_000;
+const PROFILE_LIMIT = 3;
 const throttled = "游戏服务拒绝请求（操作太快，请稍后再试）";
 
 // One per job, shared by its modules. Never reuse a pre-write profile as a
@@ -17,24 +20,28 @@ export function taskCommands(
 ) {
   let stage = "建立游戏连接";
   let readsOnly = true;
-  let lastProfile: number | undefined;
+  const profiles: number[] = [];
+  let profileQueue: Promise<void> = Promise.resolve();
   const failures = new WeakMap<Error, string>();
 
-  async function profile(send: Send, payload?: Record<string, unknown>) {
-    const day = gameDate();
-    async function issue(delay: number) {
+  async function profile(send: Send, day: string, payload?: Record<string, unknown>) {
+    async function issue(backoff = 0) {
+      const now = Date.now();
+      const last = profiles.at(-1);
+      const delay = Math.max(
+        backoff,
+        last === undefined ? 0 : last + PROFILE_INTERVAL_MS - now,
+        profiles.length < PROFILE_LIMIT ? 0 : profiles[0]! + PROFILE_WINDOW_MS - now,
+      );
       if (delay > 0) await wait(delay, signal);
       signal.throwIfAborted();
       if (day !== gameDate()) throw new Error("Task day changed");
-      lastProfile = Date.now();
+      if (profiles.length === PROFILE_LIMIT) profiles.shift();
+      profiles.push(Date.now());
       return send("role_getroleinfo", payload);
     }
     try {
-      return await issue(
-        lastProfile === undefined
-          ? 0
-          : Math.max(0, PROFILE_INTERVAL_MS - (Date.now() - lastProfile)),
-      );
+      return await issue();
     } catch (error) {
       if (
         !(
@@ -44,9 +51,16 @@ export function taskCommands(
         )
       )
         throw error;
-      log("角色查询被限流，等待 1 秒后仅重试本次查询", "warn");
-      return issue(PROFILE_BACKOFF_MS);
+      log("角色查询被限流，等待 10 秒后仅重试本次查询", "warn");
+      return issue(PROFILE_WINDOW_MS);
     }
+  }
+
+  function enqueueProfile(send: Send, payload?: Record<string, unknown>) {
+    const day = gameDate();
+    const read = profileQueue.then(() => profile(send, day, payload));
+    profileQueue = read.then(() => {}, () => {});
+    return read;
   }
 
   function forModule(module: GameModuleKey, send: Send): Send {
@@ -58,7 +72,7 @@ export function taskCommands(
       try {
         const data =
           command === "role_getroleinfo"
-            ? await profile(send, payload)
+            ? await enqueueProfile(send, payload)
             : await send(command, payload);
         log("已收到回包 " + command);
         return data;

@@ -59,6 +59,12 @@ test("only a confirmed throttle on a profile query is retried, once", async () =
     ],
     ["item_openbox", reject(), 1],
     ["apex_guessclaim", reject(), 1],
+    ["discount_claimreward", reject(), 1],
+    ["card_claimreward", reject(), 1],
+    ["collection_claimfreereward", reject(), 1],
+    ["system_mysharecallback", reject(), 1],
+    ["system_signinreward", reject(), 1],
+    ["bottlehelper_start", reject(), 1],
     ["bottlehelper_claim", reject(), 1],
     ["book_claimpointreward", reject(), 1],
   ] as const) {
@@ -77,8 +83,30 @@ test("only a confirmed throttle on a profile query is retried, once", async () =
     });
     await assert.rejects(send(command), (reason) => reason === error);
     assert.equal(calls, attempts);
-    assert.deepEqual(delays, attempts === 2 ? [1000] : []);
+    assert.deepEqual(delays, attempts === 2 ? [10_000] : []);
   }
+});
+
+test("a long multi-module job stays below the observed burst even across queued reads", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"], now: Date.parse("2026-12-30T08:00:00+08:00"),
+  });
+  const at: number[] = [];
+  const trace = taskCommands(() => {}, new AbortController().signal, async (ms) => {
+    t.mock.timers.tick(ms);
+  });
+  const send = async () => at.push(Date.now());
+  const daily = trace.forModule("daily-tasks", send);
+  const apex = trace.forModule("apex-challenge", send);
+  const result = await Promise.all(Array.from({ length: 48 }, (_, i) =>
+    (i % 2 === 0 ? daily : apex)("role_getroleinfo"),
+  ));
+  assert.deepEqual(result, Array.from({ length: 48 }, (_, i) => i + 1));
+  for (let i = 1; i < at.length; i++) {
+    assert.ok(at[i]! - at[i - 1]! >= 250);
+    if (i >= 3) assert.ok(at[i]! - at[i - 3]! >= 10_000);
+  }
+  assert.ok(at[47]! - at[0]! < 180_000);
 });
 
 test("cancellation or Shanghai midnight during backoff prevents another request", async (t) => {

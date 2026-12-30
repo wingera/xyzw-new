@@ -138,9 +138,12 @@ function ListRowAvatar({
   name: string;
 }) {
   const safeUrl = resolveSafeAvatarUrl(avatarUrl);
-  const [failed, setFailed] = useState(false);
+  const [mode, setMode] = useState<"cors" | "plain" | "failed">("cors");
+  useEffect(() => {
+    setMode("cors");
+  }, [safeUrl]);
 
-  if (!safeUrl || failed) {
+  if (!safeUrl || mode === "failed") {
     return (
       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[13px] font-bold text-[var(--ink-secondary)]">
         {name.trim().slice(0, 1).toUpperCase() || "R"}
@@ -149,11 +152,13 @@ function ListRowAvatar({
   }
   return (
     <img
+      key={`${safeUrl}:${mode}`}
       src={safeUrl}
       alt={name}
+      crossOrigin={mode === "cors" ? "anonymous" : undefined}
       referrerPolicy="no-referrer"
       loading="lazy"
-      onError={() => setFailed(true)}
+      onError={() => setMode((prev) => (prev === "cors" ? "plain" : "failed"))}
       className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-black/10 dark:ring-white/15"
     />
   );

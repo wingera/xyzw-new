@@ -128,6 +128,8 @@ export const TorchPreviewSchema = z.strictObject({
 export type TorchPreview = z.infer<typeof TorchPreviewSchema>;
 export const DailyExtrasSchema = z.strictObject({
   "daily.arenaPass": z.literal(true).optional(),
+  // Presence enables 4 hang-up extensions after each hang-up reward claim;
+  // keep maxPerDay (1..4) for wire and stored approval compatibility.
   "daily.hangupExtend": z
     .strictObject({ maxPerDay: z.int().min(1).max(4) })
     .optional(),

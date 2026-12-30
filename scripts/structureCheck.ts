@@ -60,7 +60,6 @@ export const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
   "apps/web/src/features/game/components/GameOperationForms.tsx": 1436,
   "apps/web/src/features/game/components/GameOperationWorkbench.tsx": 1160,
   "apps/web/src/features/game/components/GameReadQueriesPanel.tsx": 1112,
-  "apps/web/src/features/game/components/LineupFormationBoard.tsx": 896,
   "apps/web/src/features/game/components/PushLineupsCard.tsx": 710,
   "apps/web/src/features/game/components/PvpAndRanksPanel.tsx": 978,
   "apps/web/src/features/game/components/ResourceBatchCard.tsx": 957,

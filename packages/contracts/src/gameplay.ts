@@ -1,8 +1,15 @@
+import { HeroCrystalSnapshotSchema, HeroEquipmentSchema, EquipmentAnchorsSchema } from "./lineups/equipment.js";
+export * from "./lineups/equipment.js";
 import { z } from "zod";
 import { H5PreferenceContextSchema } from "./h5/preferences.js";
 import { H5CachedFilesSchema } from "./gameAssets.js";
 import { ArenaActionSchema, ArenaBatchActionSchema } from "./arena/arenaWorkspace.js";
-import { DuelSummarySchema, TowerProgressSchema } from "./rankings.js";
+import {
+  DuelSummarySchema,
+  OpponentHeroSchema,
+  SparringSideSummarySchema,
+  TowerProgressSchema,
+} from "./rankings.js";
 import {
   AllianceHintSchema,
   AllianceNameSchema,
@@ -43,24 +50,6 @@ export { TeamIdSchema };
 const numericMap = z
   .record(z.string().regex(/^\d{1,10}$/), z.int().nonnegative())
   .refine((v) => Object.keys(v).length <= 256);
-export const HeroEquipmentSchema = z.record(
-  z.string().regex(/^\d{1,2}$/),
-  z.object({
-    level: z.int().nonnegative().optional(),
-    quenchTimes: z.int().nonnegative().optional(),
-    curQuenchId: z.int().nonnegative().optional(),
-    quenchAttackExt: z.int().optional(),
-    quenchDefenseExt: z.int().optional(),
-    quenchHpExt: z.int().optional(),
-  }),
-);
-export const HeroCrystalSnapshotSchema = z
-  .strictObject({
-    activeId: z.int().positive(),
-    reserveId: z.int().positive(),
-    face: z.literal([1, 2]),
-  })
-  .refine(({ activeId, reserveId }) => activeId !== reserveId);
 const lineupRoleIdentity = z.strictObject({
   gameRoleId: z.string().regex(/^[1-9]\d{0,31}$/),
   serverId: z.int().min(27).max(2_999_999),
@@ -92,6 +81,7 @@ export const TeamSnapshotSchema = z.strictObject({
           part: lineupEquipmentPart, sourceHeroId: z.int().positive(), face: z.literal([0, 1]),
         })).max(4).optional(),
         equip: HeroEquipmentSchema.optional(),
+        equipmentAnchors: EquipmentAnchorsSchema.optional(),
         fish: z.int().positive().optional(),
         pearls: z
           .object({
@@ -786,13 +776,7 @@ export const ReportSchema = z.union([MatchReportSchema, WarReportSchema]);
 export type Report = z.infer<typeof ReportSchema>;
 export const ReportListItemSchema = z.union([MatchReportSchema, warSummary]);
 export const ReportsSchema = z.object({ items: z.array(ReportListItemSchema) });
-export const OpponentHeroSchema = z.object({
-  slot: z.int().min(1).max(5),
-  heroId: z.int().positive(),
-  name: z.string().max(100).optional(),
-  level: kills.optional(),
-  power: z.string().max(40).optional(),
-});
+export { OpponentHeroSchema, SparringSideSummarySchema };
 const target = z.int().positive();
 const count = z.int().min(1).max(100);
 const heroId = z.int().min(101).max(599);
@@ -1071,6 +1055,8 @@ export const ActionResponseSchema = z.strictObject({
       verified: z.boolean(),
     })
     .optional(),
+  opponentProfile: SparringSideSummarySchema.optional(),
+  selfProfile: SparringSideSummarySchema.optional(),
   running: z.boolean().optional(),
   runId: z.uuid().optional(),
   logs: z.array(z.string()).max(100).optional(),

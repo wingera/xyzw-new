@@ -1,3 +1,4 @@
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   DailyExtrasSchema,
@@ -6,6 +7,7 @@ import {
   type DailyExtrasPreview,
 } from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
+import { dailyActions } from "../../db/schema/game.js";
 import type { Role } from "../../db/schema/roles.js";
 import { iso } from "../../plugins/auth.js";
 import {
@@ -31,8 +33,26 @@ import { attempted, reserveOnce } from "./reservation.js";
 type Key = keyof DailyExtras;
 type Check = DailyExtrasPreview["items"][number];
 const keys = DailyExtrasSchema.keyof().options;
+const HANGUP_EXTEND_PER_RUN = 4;
+const pendingHangupExtend = "daily.hangupExtend.pending";
 const bag = z.record(z.string(), z.unknown());
-const hangup = z.object({ lastTime: id, hangUpTime: id });
+
+function clearPendingHangupExtend(db: Db, roleId: string, day: string) {
+  db.delete(dailyActions)
+    .where(
+      and(
+        eq(dailyActions.roleId, roleId),
+        eq(dailyActions.key, pendingHangupExtend),
+        eq(dailyActions.day, day),
+      ),
+    )
+    .run();
+}
+const hangup = z.object({
+  lastTime: id,
+  hangUpTime: id,
+  helpFriend: z.array(z.object({ slot: uint.max(3), helpTime: uint })).max(4).nullish(),
+});
 const pass = z.object({
   purchased: z.boolean().default(false),
   rewardClaimed: z
@@ -158,11 +178,17 @@ async function plan(
 ): Promise<Plan> {
   if (key === "daily.hangupExtend") {
     const before = hangup.parse(ctx.role.hangUp);
-    check(before.lastTime * 1000 <= ctx.now);
+    check(before.lastTime * 1000 <= Math.max(ctx.now, Date.now()) + 60_000);
+    const slots = before.helpFriend ?? [];
+    check(new Set(slots.map((s) => s.slot)).size === slots.length);
+    const remaining =
+      HANGUP_EXTEND_PER_RUN - slots.filter((s) => s.helpTime > 0).length;
     return {
       key,
-      planned: options[key]!.maxPerDay,
-      reason: "逐次加钟，时长无增加时停止",
+      planned: remaining,
+      reason: remaining
+        ? "领取挂机奖励后逐次加钟（最多 4 次，时长无增加时停止）"
+        : "挂机加钟槽位已满",
       verify: (next) => {
         const after = hangup.parse(next.role.hangUp);
         check(
@@ -236,12 +262,16 @@ async function inspect(
   options: DailyExtras,
   ctx: Inspect,
 ): Promise<{ item: Check; action?: Plan }> {
-  if (attempted(db, roleId, key, ctx.date))
+  const isHangup = key === "daily.hangupExtend";
+  const reserveKey = isHangup ? pendingHangupExtend : key;
+  if (attempted(db, roleId, reserveKey, ctx.date))
     return {
       item: {
         key,
         status: "attempted",
-        reason: "当天已尝试，暂不重复执行",
+        reason: isHangup
+          ? "当日有未确认的加钟请求，暂不自动重试"
+          : "当天已尝试，暂不重复执行",
         planned: 0,
       },
     };
@@ -294,11 +324,16 @@ export async function runExtras(
   send: Send,
   definitions: Definitions,
   log: (text: string, level?: "warn") => void,
+  phase: "all" | "hangup" | "arena" = "all",
 ) {
   const state = readAutomation(db, role),
     { approval } = state,
     { options } = approval;
-  if (!approval.gameRoleId || !keys.some((k) => options[k])) return;
+  const selected = keys.filter((key) => {
+    const group = key === "daily.hangupExtend" ? "hangup" : "arena";
+    return options[key] && (phase === "all" || phase === group);
+  });
+  if (!approval.gameRoleId || !selected.length) return;
   const view = inspector(send, definitions, state.values, approval.gameRoleId);
   const today = monthlyPeriod().date;
   function guard() {
@@ -311,9 +346,19 @@ export async function runExtras(
     )
       throw conflict();
   }
-  for (const key of keys) {
-    if (!options[key]) continue;
+  for (const key of selected) {
     guard();
+    const isHangup = key === "daily.hangupExtend";
+    const reserveKey = isHangup ? pendingHangupExtend : key;
+    if (attempted(db, role.id, reserveKey, today.replaceAll("-", "/"))) {
+      log(
+        key +
+          (isHangup
+            ? " 当日有未确认的加钟请求，暂不自动重试"
+            : " 当天已尝试，暂不重复执行"),
+      );
+      continue;
+    }
     let ctx = await view();
     const { item, action } = await inspect(db, role.id, key, options, ctx);
     if (!action || !action.planned) {
@@ -337,11 +382,12 @@ export async function runExtras(
         (fight && !monthlyPeriod().arenaOpen)
       )
         throw conflict();
-      if (!i && !reserveOnce(db, role.id, key, ctx.date)) break;
+      if ((isHangup || !i) && !reserveOnce(db, role.id, reserveKey, ctx.date))
+        break;
       try {
         if (key === "daily.arenaPass")
           await send("activity_recyclewarorderrewardclaim", { actId: 1 });
-        else if (key === "daily.hangupExtend")
+        else if (isHangup)
           await send("system_mysharecallback", {
             type: 2,
             isSkipShareCard: true,
@@ -355,12 +401,14 @@ export async function runExtras(
         )
           throw conflict();
         if (!(await step.verify(next))) {
-          if (key === "daily.hangupExtend") {
+          if (isHangup) {
+            clearPendingHangupExtend(db, role.id, ctx.date);
             log("挂机时长无增加，停止加钟");
             break;
           }
           throw Error("Progress not confirmed");
         }
+        if (isHangup) clearPendingHangupExtend(db, role.id, ctx.date);
         log(
           key +
             " 已回读确认" +

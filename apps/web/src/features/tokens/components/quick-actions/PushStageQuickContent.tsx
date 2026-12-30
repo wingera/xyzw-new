@@ -19,6 +19,10 @@ import {
   getPushLogsSyncKey,
 } from "@/features/game/pushSpecial";
 import {
+  resolveDisplayedPushLevel,
+  useSyncedPushLevel,
+} from "@/features/game/push/pushLevelSync";
+import {
   ROLE_RUN_STATUS_META,
   type QuickActionProps,
 } from "./quickActionShared";
@@ -49,6 +53,7 @@ const PUSH_AVOID_ITEMS = [
 
 export function PushStageContent({ role, onClose }: QuickActionProps) {
   const pushQuery = usePushStatusQuery(role.id, true);
+  const syncedLevel = useSyncedPushLevel(role.id);
   const settingsQuery = useRoleSettingsQuery(role.id, true);
   const updateSettingsMutation = useUpdateRoleSettingsMutation();
   const actionMutation = useRoleActionMutation(role.id);
@@ -63,7 +68,8 @@ export function PushStageContent({ role, onClose }: QuickActionProps) {
 
   const status = pushQuery.data;
   const settingsData = settingsQuery.data;
-  const currentLevel = status?.level ?? null;
+  const currentLevel = resolveDisplayedPushLevel(status, syncedLevel);
+  const syncingInitialLevel = currentLevel === null && actionMutation.isPending;
   const passedStages =
     currentLevel !== null ? Math.max(0, currentLevel - 1) : null;
   const progressPct =
@@ -171,7 +177,12 @@ export function PushStageContent({ role, onClose }: QuickActionProps) {
               <span>关</span>
             </div>
             <div className="mt-1 text-[11px] text-[var(--ink-secondary)] dark:text-[var(--ink-muted)]">
-              普通关 · {status?.running ? "推图运行中" : "待机中"}
+              普通关 ·{" "}
+              {status?.running
+                ? "推图运行中"
+                : syncingInitialLevel
+                  ? "同步关卡中..."
+                  : "待机中"}
             </div>
           </div>
 

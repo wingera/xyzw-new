@@ -13,6 +13,7 @@ import {
   equipmentOf,
   uniqueEquipmentInstances,
   parseOperationActor, operationHero, growthOf, enchantLinks,
+  parseLineupQuenches,
   type OperationActor,
 } from "@xyzw/protocol";
 import {
@@ -21,7 +22,7 @@ import {
   readProfileRoleId,
 } from "../wechat/direct.js";
 import type { Send } from "./actions.js";
-import { teams } from "./lineups.js";
+import { readLineupState } from "./lineups.js";
 
 const id = z.int().positive();
 const map = <S extends z.ZodType>(value: S) =>
@@ -30,6 +31,8 @@ const map = <S extends z.ZodType>(value: S) =>
     .refine((r) => Object.keys(r).length <= 2048);
 const item = z.object({
   heroId: id.optional(),
+  level: id.max(6000).optional().catch(undefined),
+  order: z.int().min(0).max(19).optional().catch(undefined),
   artifactId: z.int().optional(),
   equipment: z.unknown().optional(),
   equips: z.unknown().optional(),
@@ -66,23 +69,6 @@ const profile = z.object({
       .optional()
       .catch(undefined),
     legionResearch: TeamSnapshotSchema.shape.clubTech.catch(undefined),
-  }),
-});
-const slots = z.object({
-  presetTeamInfo: z.object({
-    presetTeamInfo: map(
-      z.object({
-        weapon: z
-          .object({ weaponId: z.int().min(-1) })
-          .optional()
-          .catch(undefined),
-        teamInfo: map(
-          z
-            .object({ pearlId: z.int().min(-1).optional().catch(undefined) })
-            .catch({}),
-        ),
-      }),
-    ),
   }),
 });
 const enchantments = map(
@@ -135,7 +121,7 @@ export function lineupEquipment(actor: OperationActor) {
   return { addresses, fingerprints, blessings };
 }
 
-function lineupAssetIdentity(data: unknown) {
+export function lineupAssetIdentity(data: unknown) {
   try {
     const { role } = z.object({ role: z.unknown() }).parse(data);
     const gameRoleId = readProfileRoleId(data);
@@ -166,23 +152,8 @@ function readCrystal(hero: z.infer<typeof item>) {
   }
 }
 
-export async function readLineupAssets(send: Send) {
-  const info = await send("presetteam_getinfo");
-  const state = teams(info);
-  const slotInfo = slots.safeParse(info).data?.presetTeamInfo.presetTeamInfo;
-  const raw = await send("role_getroleinfo");
+export function lineupInventory(raw: unknown) {
   const role = profile.safeParse(raw).data?.role;
-  const identity = lineupAssetIdentity(raw);
-  const actor = identity ? (() => { try { return parseOperationActor(raw); } catch { return undefined; } })() : undefined;
-  const gear = actor ? (() => { try { return lineupEquipment(actor); } catch { return undefined; } })() : undefined;
-  let uniqueInstances: ReadonlySet<string> | undefined;
-  if (identity && role?.heroes) {
-    try {
-      uniqueInstances = uniqueEquipmentInstances(role);
-    } catch {
-      // Incomplete inventory cannot prove that an instance belongs to one face.
-    }
-  }
   const books = new Map<number, number | null>();
   for (const [key, book] of Object.entries(role?.artifactBooks ?? {})) {
     const fish = id.safeParse(Number(key)).data;
@@ -196,9 +167,27 @@ export async function readLineupAssets(send: Send) {
     owners.push(Number(key));
     holders.set(hero.artifactId, owners);
   }
+  return { role, books, holders };
+}
+
+export async function readLineupAssets(send: Send) {
+  const { state, slotInfo, raw } = await readLineupState(send);
+  const { role, books, holders } = lineupInventory(raw);
+  const identity = lineupAssetIdentity(raw);
+  const actor = identity ? (() => { try { return parseOperationActor(raw); } catch { return undefined; } })() : undefined;
+  const gear = actor ? (() => { try { return lineupEquipment(actor); } catch { return undefined; } })() : undefined;
+  let uniqueInstances: ReadonlySet<string> | undefined;
+  if (identity && role?.heroes) {
+    try {
+      uniqueInstances = uniqueEquipmentInstances(role);
+    } catch {
+      // Incomplete inventory cannot prove that an instance belongs to one face.
+    }
+  }
   function heroAssets(heroId: number) {
     const hero = role?.heroes?.[heroId];
     const equipment = hero?.equipment ?? hero?.equips;
+    const equipmentAnchors = parseLineupQuenches(equipment);
     const projected = HeroEquipmentSchema.safeParse(equipment).data;
     const equip = Object.fromEntries(
       Object.entries(projected ?? {}).filter(
@@ -233,6 +222,7 @@ export async function readLineupAssets(send: Send) {
       }
     }
     return {
+      ...(equipmentAnchors && { equipmentAnchors }),
       ...(Object.keys(equip).length && { equip }),
       ...(active.length && { enchant: Object.fromEntries(active) }),
       ...(fish && { fish }),

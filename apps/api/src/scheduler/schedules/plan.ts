@@ -84,7 +84,10 @@ export function scheduledPlan(
     selected.add(module);
   }
   const extra = roleModules.includes("daily-tasks") ? options() : {};
-  const extras = DailyExtrasSchema.keyof().options.some((k) => extra[k]);
+  // Hang-up extend runs immediately after each hang-up claim when claimHangup is enabled.
+  const extras = DailyExtrasSchema.keyof().options.some(
+    (k) => extra[k] && !(k === "daily.hangupExtend" && values["daily.claimHangup"]),
+  );
   if (extras) selected.add("daily-tasks");
   // Keep non-switch modules on the role's own plan, in its original order.
   for (const module of roleModules)

@@ -41,6 +41,30 @@ export function unoccupied(condition: unknown): asserts condition {
   if (!condition)
     throw new Blocked("occupied", "目标已被占用，请先核对当前绑定");
 }
+export function checkBalance(
+  actor: OperationActor,
+  currency: GameOperationCost["currency"],
+  itemId: number | null,
+  amount: number,
+) {
+  z.int().positive().parse(amount);
+  const balance = operationBalance(actor, currency, itemId);
+  if (balance >= amount) return balance;
+  const label =
+    currency === "gold"
+      ? "金币"
+      : currency === "diamond"
+        ? "金砖"
+        : currency === "pearl_skill"
+          ? `鱼珠技能 #${itemId}`
+          : itemId === 1003
+            ? "进阶石"
+            : `道具 #${itemId}`;
+  throw new Blocked(
+    "insufficient_balance",
+    `${label}库存不足，需要 ${amount}，现有 ${balance}，还差 ${amount - balance}。`,
+  );
+}
 export const fingerprint = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export type Plan = {
@@ -105,13 +129,7 @@ export class Inspection {
     allowFree = false,
   ) {
     if (this.after || amount === 0) return;
-    z.int().positive().parse(amount);
-    const balance = operationBalance(this.actor, currency, itemId);
-    if (balance < amount)
-      throw new Blocked(
-        "insufficient_balance",
-        "当前可核实的库存不足以支付本次操作",
-      );
+    const balance = checkBalance(this.actor, currency, itemId, amount);
     this.costs.push({ currency, itemId, amount, allowFree, balance });
   }
   plan(request: RoleOperationRequest): Plan {

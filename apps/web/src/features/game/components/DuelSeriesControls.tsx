@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download } from "lucide-react";
 import {
   DuelSeriesLookupSchema,
   DuelSeriesSchema,
@@ -13,7 +14,8 @@ import { Input } from "@/components/ui/Input";
 import { Alert } from "@/components/ui/Alert";
 import { generateResourceBatchRequestId } from "../resourceBatches";
 import { parseSafeDuelTargetId } from "../rankings";
-import { exportDuelSeriesPng } from "../reportCanvasExport";
+import { computeDuelSeriesStats } from "../rankings/duelMetrics";
+import { captureElementToPng } from "../rankings/domScreenshot";
 
 function isRunning(series?: DuelSeries | null) {
   return series?.status === "running" || series?.status === "stopping";
@@ -147,22 +149,99 @@ export function DuelSeriesControls({
   control,
   disabled,
   peach = false,
+  includeChildrenInCapture = false,
+  children,
 }: {
   control: Controls;
   disabled?: boolean;
   peach?: boolean;
+  includeChildrenInCapture?: boolean;
+  children?: ReactNode;
 }) {
   const { series, active, busy, count, setCount } = control;
+  const captureContainerRef = useRef<HTMLDivElement | null>(null);
+  const seriesCardRef = useRef<HTMLElement | null>(null);
+  const mountedRef = useRef(true);
+  const [exporting, setExporting] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<{
+    tone: "ok" | "danger";
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setExportFeedback(null);
+    setExporting(false);
+  }, [series?.requestId, series?.status]);
+
   const rounds = series?.rounds ?? [];
   const selection = series?.selection;
-  const wins = rounds.filter((r) => r.outcome === "win").length;
-  const losses = rounds.filter((r) => r.outcome === "loss").length;
-  const total =
-    selection?.source === "player"
-      ? selection.count
-      : selection?.targetIds.length;
+  const stats = series ? computeDuelSeriesStats(series) : null;
+  const showSeries = Boolean(
+    series && (active || peach === (selection?.source === "peach"))
+  );
+
+  const handleExportScreenshot = async () => {
+    if (!series || exporting) return;
+    const targetEl =
+      includeChildrenInCapture && children && captureContainerRef.current
+        ? captureContainerRef.current
+        : seriesCardRef.current;
+    if (!targetEl) return;
+
+    setExporting(true);
+    setExportFeedback(null);
+    try {
+      const targetTag =
+        series.selection.source === "player"
+          ? `对手-${series.selection.targetId}`
+          : `蟠桃园-${series.selection.date}`;
+      const res = await captureElementToPng(targetEl, {
+        filename: `切磋战果-${targetTag}-${series.createdAt.slice(0, 10)}`,
+      });
+      if (!mountedRef.current) return;
+      setExportFeedback({
+        tone: "ok",
+        message: `已保存切磋战果截图（${res.filename}）。`,
+      });
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setExportFeedback({
+        tone: "danger",
+        message:
+          error instanceof Error && error.message
+            ? error.message
+            : "生成切磋战果截图失败，请稍后重试。",
+      });
+    } finally {
+      if (mountedRef.current) {
+        setExporting(false);
+      }
+    }
+  };
+
+  const progressPct =
+    stats && stats.total > 0
+      ? Math.min(100, Math.round((stats.completed / stats.total) * 100))
+      : 0;
+  const statusLabel = series
+    ? {
+        running: "切磋中",
+        stopping: "当前场结束后停止",
+        completed: "切磋完成",
+        stopped: "已停止",
+        interrupted: "切磋中断",
+      }[series.status]
+    : "";
+
   return (
-    <div className="min-w-0 space-y-2 text-[13px]">
+    <div className="min-w-0 space-y-2.5 text-[13px]">
       {!peach && (
         <label className="flex items-center gap-3">
           <span className="shrink-0">切磋次数</span>
@@ -206,105 +285,204 @@ export function DuelSeriesControls({
           </Button>
         </Alert>
       )}
-      {series && (active || peach === (selection?.source === "peach")) && (
-        <section className="space-y-2 rounded-[12px] border border-[var(--border-subtle)] p-3">
-          <div
-            className="flex flex-wrap items-center justify-between gap-2"
-            aria-live="polite"
-          >
-            <strong>
-              {selection?.source === "player"
-                ? "对手 " + selection.targetId
-                : "蟠桃园"}{" "}
-              · {rounds.length}/{total} 场
-            </strong>
-            <span>
-              {wins} 胜 · {losses} 负
-              {rounds.length > wins + losses
-                ? " · 待核对 " + (rounds.length - wins - losses)
-                : ""}
-            </span>
-          </div>
-          <progress
-            className="block h-1 w-full accent-[var(--accent-primary)]"
-            aria-label="切磋进度"
-            value={rounds.length}
-            max={total}
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              {
-                {
-                  running: "切磋中",
-                  stopping: "当前场结束后停止",
-                  completed: "切磋完成",
-                  stopped: "已停止",
-                  interrupted: "切磋中断",
-                }[series.status]
-              }
-            </span>
-            {!active && rounds.length > 0 && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => exportDuelSeriesPng(series)}
+      {(children || showSeries) && (
+        <div ref={captureContainerRef} className="min-w-0 space-y-2.5">
+          {children}
+          {showSeries && series && stats && (
+            <section
+              ref={seriesCardRef}
+              className="space-y-3 rounded-[14px] border border-[var(--border-subtle)] bg-white p-3.5 dark:bg-[var(--surface-panel)]"
+            >
+              <div
+                className="flex flex-wrap items-center justify-between gap-2"
+                aria-live="polite"
               >
-                下载战果图片
-              </Button>
-            )}
-            {active && (
-              <Button
-                type="button"
-                variant="danger"
-                size="sm"
-                disabled={series.status === "stopping" || control.sending}
-                onClick={() => void control.submit()}
-              >
-                {series.status === "stopping" ? "正在停止…" : "停止切磋"}
-              </Button>
-            )}
-          </div>
-          {series.message && (
-            <Alert tone="warn">
-              {series.message}
-              {series.inFlight ? " · 对手 " + series.inFlight : ""}
-            </Alert>
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <strong className="text-[14px] font-bold text-[var(--ink-primary)]">
+                    切磋结果总结
+                  </strong>
+                  <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                    {selection?.source === "player"
+                      ? `对手 ${selection.targetId}`
+                      : "蟠桃园"}{" "}
+                    · {stats.completed}/{stats.total} 场
+                  </span>
+                </div>
+                <span className="font-mono text-[12px] font-bold tabular-nums">
+                  <span className="text-[var(--accent-primary)]">
+                    {stats.wins} 胜
+                  </span>
+                  <span className="mx-1 text-[var(--ink-muted)]">·</span>
+                  <span className="text-[var(--status-danger)]">
+                    {stats.losses} 负
+                  </span>
+                  {stats.unknown > 0 && (
+                    <span className="ml-1.5 font-normal text-[var(--ink-muted)]">
+                      · 待核对 {stats.unknown}
+                    </span>
+                  )}
+                </span>
+              </div>
+
+              {stats.completed > 0 && (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="rounded-[10px] bg-[var(--surface-canvas)] px-2.5 py-2 text-center dark:bg-[var(--surface-fill)]">
+                    <div className="text-[10px] text-[var(--ink-muted)]">
+                      胜 / 负
+                    </div>
+                    <div className="mt-0.5 font-mono text-[14px] font-bold text-[var(--accent-primary)] tabular-nums">
+                      {stats.wins} / {stats.losses}
+                    </div>
+                  </div>
+                  <div className="rounded-[10px] bg-[var(--surface-canvas)] px-2.5 py-2 text-center dark:bg-[var(--surface-fill)]">
+                    <div className="text-[10px] text-[var(--ink-muted)]">
+                      胜率
+                    </div>
+                    <div className="mt-0.5 font-mono text-[14px] font-bold text-[var(--accent-primary)] tabular-nums">
+                      {stats.winRateText}
+                    </div>
+                  </div>
+                  <div className="rounded-[10px] bg-[var(--surface-canvas)] px-2.5 py-2 text-center dark:bg-[var(--surface-fill)]">
+                    <div className="text-[10px] text-[var(--ink-muted)]">
+                      我方掉将率
+                    </div>
+                    <div className="mt-0.5 font-mono text-[14px] font-bold text-[var(--accent-primary)] tabular-nums">
+                      {stats.selfDropRateText}
+                    </div>
+                  </div>
+                  <div className="rounded-[10px] bg-[var(--surface-canvas)] px-2.5 py-2 text-center dark:bg-[var(--surface-fill)]">
+                    <div className="text-[10px] text-[var(--ink-muted)]">
+                      敌方掉将率
+                    </div>
+                    <div className="mt-0.5 font-mono text-[14px] font-bold text-[var(--accent-primary)] tabular-nums">
+                      {stats.opponentDropRateText}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <span
+                    className={`font-semibold ${
+                      series.status === "completed"
+                        ? "text-[var(--accent-primary)]"
+                        : series.status === "interrupted"
+                          ? "text-[var(--status-warn)]"
+                          : "text-[var(--ink-primary)]"
+                    }`}
+                  >
+                    {statusLabel}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                      {stats.completed} / {stats.total} 场
+                    </span>
+                    {!active && rounds.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={exporting}
+                        data-capture-ignore="true"
+                        onClick={() => void handleExportScreenshot()}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        {exporting ? "生成截图中..." : "下载战果图片"}
+                      </Button>
+                    )}
+                    {active && (
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        data-capture-ignore="true"
+                        disabled={
+                          series.status === "stopping" || control.sending
+                        }
+                        onClick={() => void control.submit()}
+                      >
+                        {series.status === "stopping"
+                          ? "正在停止…"
+                          : "停止切磋"}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="切磋进度"
+                  aria-valuenow={stats.completed}
+                  aria-valuemin={0}
+                  aria-valuemax={stats.total}
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)] dark:bg-[var(--surface-fill)]"
+                >
+                  <div
+                    className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              </div>
+
+              {exportFeedback && (
+                <div data-capture-ignore="true">
+                  <Alert tone={exportFeedback.tone}>
+                    {exportFeedback.message}
+                  </Alert>
+                </div>
+              )}
+
+              {series.message && (
+                <Alert tone="warn">
+                  {series.message}
+                  {series.inFlight ? " · 对手 " + series.inFlight : ""}
+                </Alert>
+              )}
+
+              {rounds.length > 0 && (
+                <details open={active}>
+                  <summary className="cursor-pointer text-[12px] font-semibold text-[var(--ink-primary)]">
+                    战斗日志 · {rounds.length} 条
+                  </summary>
+                  <ol className="mt-1.5 max-h-40 divide-y divide-[var(--border-subtle)] overflow-y-auto rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-tinted)] px-2.5 text-[12px] tabular-nums dark:bg-[var(--surface-elevated)]">
+                    {rounds
+                      .slice()
+                      .reverse()
+                      .map((r, i) => (
+                        <li
+                          className="flex items-center justify-between gap-2 py-1.5"
+                          key={r.reportId}
+                        >
+                          <span className="font-mono text-[var(--ink-muted)]">
+                            #{rounds.length - i} · {r.targetId}
+                          </span>
+                          <span className="font-mono text-[var(--ink-secondary)]">
+                            掉将 {r.selfDefeated ?? "—"} :{" "}
+                            {r.opponentDefeated ?? "—"}
+                          </span>
+                          <span
+                            className={`font-semibold ${
+                              r.outcome === "win"
+                                ? "text-[var(--accent-primary)]"
+                                : r.outcome === "loss"
+                                  ? "text-[var(--status-danger)]"
+                                  : "text-[var(--ink-secondary)]"
+                            }`}
+                          >
+                            {r.outcome === "win"
+                              ? "胜利"
+                              : r.outcome === "loss"
+                                ? "失败"
+                                : "结果未知"}
+                          </span>
+                        </li>
+                      ))}
+                  </ol>
+                </details>
+              )}
+            </section>
           )}
-          {rounds.length > 0 && (
-            <details open={active}>
-              <summary className="cursor-pointer">
-                战斗日志 · {rounds.length} 条
-              </summary>
-              <ol className="max-h-40 overflow-y-auto text-[12px] tabular-nums">
-                {rounds
-                  .slice()
-                  .reverse()
-                  .map((r, i) => (
-                    <li
-                      className="flex justify-between gap-2 py-1"
-                      key={r.reportId}
-                    >
-                      <span>
-                        第 {rounds.length - i} 场 · {r.targetId}
-                      </span>
-                      <span>
-                        掉将 {r.selfDefeated ?? "—"} /{" "}
-                        {r.opponentDefeated ?? "—"}
-                      </span>
-                      <span>
-                        {r.outcome === "win"
-                          ? "胜利"
-                          : r.outcome === "loss"
-                            ? "失败"
-                            : "结果未知"}
-                      </span>
-                    </li>
-                  ))}
-              </ol>
-            </details>
-          )}
-        </section>
+        </div>
       )}
     </div>
   );

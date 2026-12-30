@@ -244,7 +244,15 @@ export function createSystemSchedulesController(opts: {
       managed.add(sw.taskKey);
       if (!sw.enabled) continue;
       try {
-        timerFor(validateCron(sw.cronExpression)).switches.add(sw.taskKey);
+        const pattern = validateCron(sw.cronExpression);
+        // The daily 08:00 default precedes Friday's 12:00 festival opening.
+        // Move only the two tower switches, leaving role timers, unrelated
+        // 08:00 actions, disabled switches and custom schedules untouched.
+        if (pattern === "0 8 * * *" &&
+            (sw.taskKey === "event.skinEnable" || sw.taskKey === "event.skinUseItems")) {
+          timerFor("0 8 * * 0-4,6").switches.add(sw.taskKey);
+          timerFor("0 12 * * 5").switches.add(sw.taskKey);
+        } else timerFor(pattern).switches.add(sw.taskKey);
       } catch {
         app.log.warn("无效的开关调度计划，已跳过");
       }

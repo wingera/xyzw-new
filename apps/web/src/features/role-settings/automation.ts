@@ -146,7 +146,7 @@ export const DAILY_EXTRA_META = {
   },
   "daily.hangupExtend": {
     label: "挂机自动加钟",
-    hint: "1–4 次/日（上海日）。挂机计时有效时逐次加钟，起始时间变化或时长无增加即停，独立于领取挂机奖励。",
+    hint: "每次领取挂机奖励后自动执行 4 次加钟（补满 4 个槽位）；起始时间变化或时长无增加即停。",
   },
   "daily.monthlyArena": {
     label: "月度竞技场自动补齐",
@@ -201,7 +201,6 @@ export interface AutomationOptionsDraft {
   pushTorchItemId: "" | "1008" | "1009" | "1010";
   arenaPass: boolean;
   hangupExtendEnabled: boolean;
-  hangupExtendMaxPerDay: string;
   monthlyArenaEnabled: boolean;
   monthlyArenaMaxPerDay: string;
   woodenChestBatch10: boolean;
@@ -368,9 +367,6 @@ export function createDraftFromApproval(
         : "",
       arenaPass: opts["daily.arenaPass"] === true,
       hangupExtendEnabled: Boolean(opts["daily.hangupExtend"]),
-      hangupExtendMaxPerDay: opts["daily.hangupExtend"]
-        ? String(opts["daily.hangupExtend"].maxPerDay)
-        : "2",
       monthlyArenaEnabled: Boolean(opts["daily.monthlyArena"]),
       monthlyArenaMaxPerDay: opts["daily.monthlyArena"]
         ? String(opts["daily.monthlyArena"].maxPerDay)
@@ -423,7 +419,6 @@ export function isDraftEditedFromApproval(
     ao.pushTorchItemId !== bo.pushTorchItemId ||
     ao.arenaPass !== bo.arenaPass ||
     ao.hangupExtendEnabled !== bo.hangupExtendEnabled ||
-    ao.hangupExtendMaxPerDay.trim() !== bo.hangupExtendMaxPerDay.trim() ||
     ao.monthlyArenaEnabled !== bo.monthlyArenaEnabled ||
     ao.monthlyArenaMaxPerDay.trim() !== bo.monthlyArenaMaxPerDay.trim() ||
     ao.woodenChestBatch10 !== bo.woodenChestBatch10 ||
@@ -595,14 +590,7 @@ export function buildDailyExtrasPreviewDraft(
     draft["daily.arenaPass"] = true;
   }
   if (options.hangupExtendEnabled) {
-    const maxPerDay = parseStrictPositiveInt(options.hangupExtendMaxPerDay, 1, 4);
-    if (maxPerDay === null) {
-      return {
-        ok: false,
-        error: "挂机自动加钟每日上限须为 1 至 4 的整数。",
-      };
-    }
-    draft["daily.hangupExtend"] = { maxPerDay };
+    draft["daily.hangupExtend"] = { maxPerDay: 4 };
   }
   if (options.monthlyArenaEnabled) {
     const maxPerDay = parseStrictPositiveInt(
@@ -697,12 +685,7 @@ export function buildUpdateAutomationPayload(
     options["daily.arenaPass"] = true;
   }
   if (o.hangupExtendEnabled) {
-    const maxPerDay = parseStrictPositiveInt(o.hangupExtendMaxPerDay, 1, 4);
-    if (maxPerDay === null) {
-      errors.push("挂机自动加钟每日上限须为 1 至 4 的整数。");
-    } else {
-      options["daily.hangupExtend"] = { maxPerDay };
-    }
+    options["daily.hangupExtend"] = { maxPerDay: 4 };
   }
   if (o.monthlyArenaEnabled) {
     const maxPerDay = parseStrictPositiveInt(o.monthlyArenaMaxPerDay, 1, 10);

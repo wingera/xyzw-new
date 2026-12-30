@@ -21,9 +21,11 @@ import {
   parseClubRoster,
   parseContacts,
   activeHeroes,
+  parseHeroCultivation,
   parseOperationActor,
   operationHero,
   parseOpponent,
+  parseOpponentProfile,
   parsePushStage,
   type CommandName,
 } from "@xyzw/protocol";
@@ -385,8 +387,24 @@ export async function action(
           },
         };
       }
+      const levelNumber = z.union([
+        number,
+        z
+          .string()
+          .regex(/^\d{1,16}$/)
+          .transform(Number)
+          .pipe(number),
+      ]);
       return {
-        level: number.parse(v.currLevel ?? v.levelId ?? v.level ?? v.floor),
+        level: levelNumber.parse(
+          v.currLevel ??
+            v.levelId ??
+            v.maxLevelId ??
+            v.level ??
+            v.floor ??
+            body.currLevel ??
+            body.levelId,
+        ),
       };
     }
     case "duel": {
@@ -449,20 +467,147 @@ export async function action(
     }
     case "opponent": {
       const { targetId } = input;
+      const summarizeSide = (
+        rows: ReadonlyArray<z.infer<typeof c.OpponentHeroSchema>>,
+      ) => {
+        const withRed = rows.filter((h) => h.redQuench !== undefined);
+        const withHoles = rows.filter((h) => h.quenchHoles !== undefined);
+        const withHb = rows.filter((h) => h.holyBeastActive !== undefined);
+        return {
+          redQuench:
+            withRed.length > 0
+              ? withRed.reduce((sum, h) => sum + (h.redQuench ?? 0), 0)
+              : null,
+          quenchHoles:
+            withHoles.length > 0
+              ? withHoles.reduce((sum, h) => sum + (h.quenchHoles ?? 0), 0)
+              : null,
+          holyBeastCount:
+            withHb.length > 0
+              ? withHb.filter((h) => h.holyBeastActive === true).length
+              : null,
+        };
+      };
       const profile = await send("role_getroleinfo");
       let selfHeroes: z.infer<typeof c.ActionResponseSchema>["selfHeroes"];
+      let selfProfile: z.infer<typeof c.ActionResponseSchema>["selfProfile"];
       try {
         const actor = parseOperationActor(profile);
-        selfHeroes = Object.entries(activeHeroes(actor)).flatMap(([slot, heroId]) =>
-          heroId ? [{ slot: Number(slot) + 1, heroId, level: operationHero(actor, heroId).level }] : []);
+        const rawHeroes =
+          actor.heroes &&
+          typeof actor.heroes === "object" &&
+          !Array.isArray(actor.heroes)
+            ? (actor.heroes as Record<string, unknown>)
+            : undefined;
+        selfHeroes = Object.entries(activeHeroes(actor)).flatMap(
+          ([slot, heroId]) => {
+            if (!heroId) return [];
+            const opHero = operationHero(actor, heroId);
+            const rawHero = rawHeroes?.[String(heroId)];
+            const cultivation = parseHeroCultivation(rawHero, {
+              detailMode: rawHero !== undefined,
+            });
+            return [
+              {
+                slot: Number(slot) + 1,
+                heroId,
+                ...(opHero.level !== undefined ? { level: opHero.level } : {}),
+                ...cultivation,
+              },
+            ];
+          },
+        );
+        const selfSummary = summarizeSide(selfHeroes);
+        if (
+          selfSummary.redQuench !== null ||
+          selfSummary.quenchHoles !== null ||
+          selfSummary.holyBeastCount !== null
+        ) {
+          selfProfile = selfSummary;
+        }
       } catch {
         // A partial profile cannot establish which heroes are currently deployed.
       }
-      const { heroes, verified } = parseOpponent(
+      const parsedTeam = parseOpponent(
         await send("role_gettargetteam", { targetId }),
         targetId,
       );
-      return { heroes, selfHeroes, opponentTarget: { roleId, targetId, verified } };
+      let heroes: Array<z.infer<typeof c.OpponentHeroSchema>> =
+        parsedTeam.heroes;
+      let verified = parsedTeam.verified;
+      let opponentProfile: z.infer<
+        typeof c.ActionResponseSchema
+      >["opponentProfile"];
+      try {
+        const detail = parseOpponentProfile(
+          await send("rank_getroleinfo", {
+            roleId: targetId,
+            includeBottleTeam: false,
+            isSearch: false,
+            bottleType: 0,
+            includeHero: true,
+            includeHeroDetail: true,
+          }),
+          targetId,
+        );
+        verified = true;
+        heroes = parsedTeam.heroes.map((hero) => {
+          const extra = detail.heroesById.get(hero.heroId);
+          if (!extra) return hero;
+          return {
+            ...hero,
+            ...(hero.level === undefined && extra.level !== undefined
+              ? { level: extra.level }
+              : {}),
+            ...(hero.power === undefined && extra.power !== undefined
+              ? { power: extra.power }
+              : {}),
+            ...(extra.star !== undefined ? { star: extra.star } : {}),
+            ...(extra.redQuench !== undefined
+              ? { redQuench: extra.redQuench }
+              : {}),
+            ...(extra.quenchHoles !== undefined
+              ? { quenchHoles: extra.quenchHoles }
+              : {}),
+            ...(extra.holyBeastActive !== undefined
+              ? { holyBeastActive: extra.holyBeastActive }
+              : {}),
+            ...(extra.holyBeastLevel !== undefined
+              ? { holyBeastLevel: extra.holyBeastLevel }
+              : {}),
+            ...(extra.holyBeastStars !== undefined
+              ? { holyBeastStars: extra.holyBeastStars }
+              : {}),
+          };
+        });
+        const oppSummary = summarizeSide(heroes);
+        opponentProfile = {
+          name: detail.name,
+          server: detail.server,
+          power: detail.power,
+          avatarUrl: safeAvatarUrl(detail.avatarUrl),
+          clubName: detail.clubName,
+          redQuench: oppSummary.redQuench ?? detail.fallbackRedQuench,
+          quenchHoles: oppSummary.quenchHoles,
+          holyBeastCount: oppSummary.holyBeastCount,
+        };
+      } catch {
+        const fallbackSummary = summarizeSide(heroes);
+        if (
+          fallbackSummary.redQuench !== null ||
+          fallbackSummary.quenchHoles !== null ||
+          fallbackSummary.holyBeastCount !== null
+        ) {
+          opponentProfile = fallbackSummary;
+        }
+      }
+      return {
+        heroes,
+        selfHeroes,
+        opponentTarget: { roleId, targetId, verified },
+        ...(opponentProfile ? { opponentProfile } : {}),
+        ...(selfProfile ? { selfProfile } : {}),
+      };
     }
     case "friends": {
       const rows = parseContacts(await send("friend_list"), "friends");

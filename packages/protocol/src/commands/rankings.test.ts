@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { requestSchema } from "./registry.js";
 import {
+  parseHeroCultivation,
   parseOpponent,
+  parseOpponentProfile,
   parseClubRanking,
   parsePlayerRanking,
   parseTowerRanking,
@@ -199,6 +201,101 @@ test("B4 duel summary drops private data and rejects inconsistent participants o
   assert.equal(sparse.result, null);
   assert.equal(sparse.duel.targetVerified, false);
   assert.equal(sparse.duel.selfVerified, false);
+
+  // Go/BON omitempty omits isWin: false on defeat; infer definitively from teamInfo / curHP / round
+  const omittedLoss = parseDuel(
+    {
+      battleData: {
+        leftTeam: { roleId: 1, name: "甲" },
+        rightTeam: { roleId: 2, name: "乙" },
+        result: {
+          round: 8,
+          sponsor: { ext: { curHP: 0 }, teamInfo: { 0: { hp: 0 }, 1: { hp: 0 } } },
+          accept: { ext: { curHP: 5000 }, teamInfo: { 0: { hp: 5000 }, 1: { hp: 0 } } },
+        },
+      },
+    },
+    "1",
+    2,
+    at,
+  );
+  assert.equal(omittedLoss.result, "loss");
+  assert.equal(omittedLoss.duel.selfDefeated, 2);
+  assert.equal(omittedLoss.duel.opponentDefeated, 1);
+
+  const omittedWin = parseDuel(
+    {
+      battleData: {
+        leftTeam: { roleId: 1, name: "甲" },
+        rightTeam: { roleId: 2, name: "乙" },
+        result: {
+          round: 6,
+          sponsor: { ext: { curHP: 12000 } },
+          accept: { ext: { curHP: 0 } },
+        },
+      },
+    },
+    "1",
+    2,
+    at,
+  );
+  assert.equal(omittedWin.result, "win");
+
+  const timeoutLoss = parseDuel(
+    {
+      battleData: {
+        leftTeam: { roleId: 1, name: "甲" },
+        rightTeam: { roleId: 2, name: "乙" },
+        result: {
+          round: 15,
+          sponsor: { teamInfo: [{ hp: 100 }] },
+          accept: { teamInfo: [{ hp: 200 }] },
+        },
+      },
+    },
+    "1",
+    2,
+    at,
+  );
+  assert.equal(timeoutLoss.result, "loss");
+
+  const fromBattleResult = parseDuel(
+    {
+      battleData: {
+        leftTeam: {
+          roleId: 1,
+          name: "甲",
+          headImg: "https://thirdwx.qlogo.cn/mmopen/sample/132",
+        },
+        rightTeam: {
+          roleId: 2,
+          name: "乙",
+          headImg: "omit-me",
+        },
+      },
+      battleResult: {
+        isWin: 1,
+        round: 4,
+        accept: {
+          headImg:
+            "https%3A%2F%2Fmars-face.hortorgames.com%2Fxxz-xyzw-head-img%2Frelease%2F2%2F1.jpg",
+        },
+      },
+    },
+    "1",
+    2,
+    at,
+  );
+  assert.equal(fromBattleResult.result, "win");
+  assert.equal(fromBattleResult.rounds, 4);
+  assert.equal(
+    fromBattleResult.duel.selfAvatarUrl,
+    "https://thirdwx.qlogo.cn/mmopen/sample/132",
+  );
+  assert.equal(
+    fromBattleResult.duel.opponentAvatarUrl,
+    "https://mars-face.hortorgames.com/xxz-xyzw-head-img/release/2/1.jpg",
+  );
   for (const bad of [
     { battleData, isWin: true },
     { battleData, oppositeId: 3 },
@@ -231,4 +328,136 @@ test("B4 opponent lookup checks all available owner IDs and distinguishes legacy
     },
   ])
     assert.throws(() => parseOpponent(raw, 21));
+});
+
+test("opponent hero cultivation parses active quench face, red quench palette, and four saints stars/levels", () => {
+  const heroPrimary = parseHeroCultivation(
+    {
+      star: 30,
+      equipment: {
+        1: {
+          curQuenchId: 0,
+          quenches: { 1: { colorId: 6 }, 2: { colorId: 5 }, 3: { colorId: 6 } },
+          quenches2: { 1: { colorId: 1 } },
+        },
+        2: {
+          curQuenchId: 1,
+          quenches: { 1: { colorId: 1 } },
+          quenches2: [{ colorId: 6 }, { colorId: 4 }],
+        },
+      },
+      hB: { active: true, order: 12 },
+    },
+    { detailMode: true },
+  );
+  assert.deepEqual(heroPrimary, {
+    star: 30,
+    redQuench: 3,
+    quenchHoles: 5,
+    holyBeastActive: true,
+    holyBeastLevel: 12,
+    holyBeastStars: 2,
+  });
+
+  const zeroOrderActive = parseHeroCultivation(
+    { hB: { active: true, order: 0 } },
+    { detailMode: true },
+  );
+  assert.equal(zeroOrderActive.holyBeastActive, true);
+  assert.equal(zeroOrderActive.holyBeastLevel, 0);
+  assert.equal(zeroOrderActive.holyBeastStars, 1);
+
+  const highOrder = parseHeroCultivation(
+    { hB: { active: true, order: 25 } },
+    { detailMode: true },
+  );
+  assert.equal(highOrder.holyBeastStars, 3);
+
+  const inactive = parseHeroCultivation({}, { detailMode: true });
+  assert.deepEqual(inactive, {
+    holyBeastActive: false,
+    holyBeastLevel: 0,
+    holyBeastStars: 0,
+  });
+
+  // Minimal non-detail payload never fabricates cultivation metrics
+  assert.deepEqual(parseHeroCultivation({}, { detailMode: false }), {});
+
+  // 7-threshold palette when no level 5 exists and >= 7 appears
+  const sevenPalette = parseHeroCultivation(
+    {
+      equipment: {
+        1: { quenches: [{ colorId: 6 }, { colorId: 7 }, { colorId: 7 }] },
+      },
+    },
+    { detailMode: false },
+  );
+  assert.equal(sevenPalette.redQuench, 2);
+  assert.equal(sevenPalette.quenchHoles, 3);
+});
+
+test("parseOpponentProfile validates roleId identity and extracts profile plus hero details", () => {
+  const parsed = parseOpponentProfile(
+    {
+      roleId: 21,
+      roleInfo: {
+        roleId: "21",
+        name: "南风",
+        power: 9007199254741003n,
+        serverName: "503服",
+        headImg: "https://example.com/a.png",
+        red: 19,
+        heroes: {
+          101: {
+            heroId: 101,
+            level: 4000,
+            star: 30,
+            equipment: {
+              1: { quenches: { 1: { colorId: 6 }, 2: { colorId: 6 } } },
+            },
+            hB: { active: true, order: 21 },
+          },
+          102: {
+            heroId: 102,
+            level: 4000,
+            equipment: { 1: { quenches: { 1: { colorId: 5 } } } },
+          },
+        },
+      },
+      legionInfo: { name: "青岚" },
+    },
+    21,
+  );
+  assert.equal(parsed.name, "南风");
+  assert.equal(parsed.server, "503服");
+  assert.equal(parsed.power, "9007199254741003");
+  assert.equal(parsed.clubName, "青岚");
+  assert.equal(parsed.fallbackRedQuench, 19);
+  assert.deepEqual(parsed.heroesById.get(101), {
+    heroId: 101,
+    level: 4000,
+    star: 30,
+    redQuench: 2,
+    quenchHoles: 2,
+    holyBeastActive: true,
+    holyBeastLevel: 21,
+    holyBeastStars: 3,
+  });
+  assert.deepEqual(parsed.heroesById.get(102), {
+    heroId: 102,
+    level: 4000,
+    redQuench: 0,
+    quenchHoles: 1,
+    holyBeastActive: false,
+    holyBeastLevel: 0,
+    holyBeastStars: 0,
+  });
+
+  // Identity mismatch or missing roleId rejected
+  assert.throws(() =>
+    parseOpponentProfile({ roleId: 99, roleInfo: { roleId: 99, name: "错位" } }, 21),
+  );
+  assert.throws(() =>
+    parseOpponentProfile({ roleInfo: { name: "无身份" } }, 21),
+  );
 });

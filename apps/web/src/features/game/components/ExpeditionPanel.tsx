@@ -43,6 +43,7 @@ import {
   useUpdateRoleSettingsMutation,
 } from "@/features/role-settings/api";
 import { extractPushLogsRunSnapshot } from "@/features/game/pushSpecial";
+import { resolveDisplayedPushLevel, useSyncedPushLevel } from "@/features/game/push/pushLevelSync";
 import {
   SaltMapSnapshot,
   type SaltMapData,
@@ -99,6 +100,7 @@ interface ExpeditionPanelProps {
 
 export function ExpeditionPanel({ role }: ExpeditionPanelProps) {
   const pushQuery = usePushStatusQuery(role.id, true);
+  const syncedLevel = useSyncedPushLevel(role.id);
   const settingsQuery = useRoleSettingsQuery(role.id, true);
   const updateSettingsMutation = useUpdateRoleSettingsMutation();
   const actionMutation = useRoleActionMutation(role.id);
@@ -188,13 +190,9 @@ export function ExpeditionPanel({ role }: ExpeditionPanelProps) {
 
   const pushStatus = pushQuery.data;
   const settingsData = settingsQuery.data;
-  const currentLevel = pushStatus?.level ?? null;
-  const passedStages =
-    currentLevel !== null ? Math.max(0, currentLevel - 1) : null;
-  const stageProgressPct =
-    passedStages !== null
-      ? Math.min(100, (passedStages / CAMPAIGN_MAX_STAGE) * 100)
-      : 0;
+  const currentLevel = resolveDisplayedPushLevel(pushStatus, syncedLevel);
+  const passedStages = currentLevel !== null ? Math.max(0, currentLevel - 1) : null;
+  const stageProgressPct = passedStages !== null ? Math.min(100, (passedStages / CAMPAIGN_MAX_STAGE) * 100) : 0;
   const toggleActivityAvoid = async (
     key: (typeof ACTIVITY_AVOID_ITEMS)[number]["key"],
     next: boolean

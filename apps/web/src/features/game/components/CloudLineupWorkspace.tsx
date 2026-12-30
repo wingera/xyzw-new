@@ -41,6 +41,8 @@ import {
 } from "@/features/game/api";
 import { formatShanghaiDateTime } from "@/features/game/warAnalytics";
 import { generateResourceBatchRequestId } from "@/features/game/resourceBatches";
+import { LineupSaveForm, type CaptureSlot } from "../lineup/LineupSaveForm";
+import { LineupEquipmentDetails } from "../lineup/LineupEquipmentDetails";
 import { FullLineupRestore, useFullLineupRestore } from "./FullLineupRestore";
 import {
   ASSET_FIELD_LABELS,
@@ -70,8 +72,6 @@ import {
   type LineupAssetDiff,
   type LineupReview,
 } from "@/features/game/cloudLineupReview";
-
-const SCENARIO_OPTIONS = ["推图", "爬塔", "盐场", "竞技场", "Boss"] as const;
 
 export interface CloudLineupWorkspaceProps {
   role: RoleSummary;
@@ -431,10 +431,7 @@ export function CloudLineupWorkspace({
 }: CloudLineupWorkspaceProps) {
   const queryClient = useQueryClient();
   const restoreCheckboxId = useId();
-  const [selectedSlot, setSelectedSlot] = useState<number>(1);
-  const [newName, setNewName] = useState("");
-  const [scenario, setScenario] =
-    useState<(typeof SCENARIO_OPTIONS)[number]>("推图");
+  const [saveFormOpen, setSaveFormOpen] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -500,26 +497,26 @@ export function CloudLineupWorkspace({
 
   const [slotFilter, setSlotFilter] = useState<"all" | number>("all");
   const [slotPickerOpen, setSlotPickerOpen] = useState(false);
-  const [saveFormOpen, setSaveFormOpen] = useState(false);
   const [manualOpsOpen, setManualOpsOpen] = useState(false);
   const [researchSelection, setResearchSelection] = useState<{
     preview: NonNullable<CloudLineupReviewState["preview"]>;
     candidate: LineupResearchCandidate;
   } | null>(null);
-  const autoSyncedRoleRef = useRef<string | null>(null);
-  const currentTeams = currentTeamsQuery.data;
+  // A failed refetch retains React Query's last successful data.
+  const currentTeams = currentTeamsQuery.isError ? undefined : currentTeamsQuery.data;
+  const activeSlot = currentTeams?.items.find((t) => t.teamId === currentTeams.active);
 
-  // Auto-fetch current lineup when entering Cloud Lineup (skipped in SSR/test preloaded review)
+  // Wait for the mounted observer. StrictMode disposes the first subscription
+  // immediately, aborting its request before the second one can receive it.
+  const { refetch: syncSlots } = currentTeamsQuery;
   useEffect(() => {
     if (initialReviewState) return;
-    if (autoSyncedRoleRef.current === role.id) return;
-    autoSyncedRoleRef.current = role.id;
-    void currentTeamsQuery.refetch().then((res) => {
-      if (res.data?.active) {
-        setSelectedSlot(res.data.active);
-      }
+    let mounted = true;
+    queueMicrotask(() => {
+      if (mounted) void syncSlots({ cancelRefetch: false });
     });
-  }, [role.id, initialReviewState]);
+    return () => { mounted = false; };
+  }, [role.id, initialReviewState, syncSlots]);
   const savedLineups = cloudQuery.data?.items ?? [];
 
   useEffect(() => {
@@ -564,7 +561,7 @@ export function CloudLineupWorkspace({
       onStateChange: setReviewState,
       onApplySuccess: (teams) => {
         queryClient.setQueryData(queryKeys.gameCurrentLineups(role.id), teams);
-        setSelectedSlot(teams.active);
+        setSaveFormOpen(false);
       },
       onLineupNotFound: (missingId) => {
         queryClient.setQueryData<{ items: CloudLineup[] }>(
@@ -601,40 +598,29 @@ export function CloudLineupWorkspace({
     setRenamingId(null);
     setRenameText("");
     setConfirmDeleteId(null);
-    setSelectedSlot(1);
+    setSaveFormOpen(false);
     controllerRef.current?.setRole(role.id);
   }, [role.id]);
-
-  useEffect(() => {
-    if (currentTeams?.active) {
-      setSelectedSlot(currentTeams.active);
-    }
-  }, [currentTeams?.active]);
 
   useEffect(() => {
     if (!cloudQuery.data) return;
     controllerRef.current?.syncLineups(cloudQuery.data.items);
   }, [cloudQuery.data]);
 
-  const activeSlotSnapshot = currentTeams?.items.find(
-    (t) => t.teamId === selectedSlot
-  );
-
-  const handleSaveSlot = async () => {
+  const handleSaveSlot = async (input: CaptureSlot) => {
+    const controller = controllerRef.current;
+    const { name, teamId } = input;
     setNotice(null);
-    const name = newName.trim() || `${selectedSlot}号槽-${scenario}`;
     try {
-      await createMutation.mutateAsync({
-        name,
-        scenario,
-        teamId: selectedSlot,
-      });
-      setNewName("");
+      await createMutation.mutateAsync(input);
+      if (controllerRef.current !== controller) return;
+      setSaveFormOpen(false);
       setNotice({
         tone: "ok",
-        message: `已从游戏服采集 ${selectedSlot} 号卡槽并保存为云端阵容「${name}」。`,
+        message: `已从游戏服采集 ${teamId} 号卡槽并保存为云端阵容「${name}」。`,
       });
     } catch (error) {
+      if (controllerRef.current !== controller) return;
       setNotice({
         tone: "danger",
         message:
@@ -700,13 +686,15 @@ export function CloudLineupWorkspace({
     Boolean(reviewState.slotSyncing) || currentTeamsQuery.isFetching;
 
   const handleManualSyncSlots = async () => {
-    if (isBusyApplying || isSlotSyncing) return;
+    if (isBusyApplying || isSlotSyncing || createMutation.isPending) return;
+    const controller = controllerRef.current;
     setNotice(null);
-    controllerRef.current?.beginSlotSync();
+    setSaveFormOpen(false);
+    controller?.beginSlotSync();
     try {
-      await currentTeamsQuery.refetch();
+      await syncSlots();
     } finally {
-      controllerRef.current?.finishSlotSync();
+      controller?.finishSlotSync();
     }
   };
 
@@ -766,11 +754,6 @@ export function CloudLineupWorkspace({
     [savedLineups, slotFilter]
   );
 
-  const previewSnapshot = useMemo(
-    () => activeSlotSnapshot ?? { teamId: selectedSlot, heroes: [] },
-    [activeSlotSnapshot, selectedSlot]
-  );
-
   return (
     <div className="min-w-0 max-w-full space-y-[18px] rounded-[14px] bg-[var(--surface-canvas)] p-3.5 text-[var(--ink-primary)] dark:bg-[var(--surface-canvas)] dark:text-[var(--ink-primary)]">
       {notice && <Alert tone={notice.tone}>{notice.message}</Alert>}
@@ -797,11 +780,11 @@ export function CloudLineupWorkspace({
           </h3>
           <div className="flex items-center gap-2">
             <span className="text-[12px] text-[var(--ink-muted)]">
-              当前卡槽：{currentTeams ? `${currentTeams.active}号槽` : `${selectedSlot}号槽`}
+              当前卡槽：{currentTeams ? `${currentTeams.active}号槽` : "待同步"}
             </span>
             <button
               type="button"
-              disabled={isSlotSyncing || isBusyApplying}
+              disabled={isSlotSyncing || isBusyApplying || createMutation.isPending}
               onClick={() => void handleManualSyncSlots()}
               className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-tinted)] px-2.5 text-[11px] font-medium text-[var(--accent-primary)] transition-colors hover:bg-[var(--status-ok-soft)] disabled:opacity-45 cursor-pointer"
             >
@@ -813,71 +796,32 @@ export function CloudLineupWorkspace({
           </div>
         </div>
 
-        <TeamFormationGrid snapshot={previewSnapshot} compact={compact} />
+        {activeSlot ? <TeamFormationGrid snapshot={activeSlot} compact={compact} /> : (
+          <p className="text-xs text-[var(--ink-muted)]" role="status">
+            {isSlotSyncing ? "正在读取当前阵容…" : "未取得当前阵容，请同步游戏卡槽。"}
+          </p>
+        )}
 
-        {/* Save Current Lineup Button (Monster outlined status-ok) */}
+        {activeSlot && <LineupEquipmentDetails snapshot={activeSlot} />}
         <button
           type="button"
-          disabled={createMutation.isPending || isBusyApplying}
-          onClick={() => setSaveFormOpen((v) => !v)}
+          disabled={!currentTeams || isSlotSyncing || createMutation.isPending || isBusyApplying}
+          aria-expanded={saveFormOpen}
+          onClick={() => setSaveFormOpen((open) => !open)}
           className="flex h-[40px] w-full items-center justify-center gap-1.5 rounded-[8px] border border-[var(--status-ok)] bg-white text-[13px] font-semibold text-[var(--status-ok)] transition-colors hover:bg-[var(--accent-primary-soft)] disabled:opacity-45 cursor-pointer dark:bg-transparent"
         >
           <CloudUpload className="h-4 w-4" />
           <span>保存当前阵容</span>
         </button>
 
-        {saveFormOpen && (
-          <div className="space-y-2.5 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-tinted)] p-3 dark:border-[var(--border-subtle)] dark:bg-[var(--surface-canvas)]">
-            <div className="grid grid-cols-6 gap-1">
-              {[1, 2, 3, 4, 5, 6].map((slot) => {
-                const isSelectedSlot = selectedSlot === slot;
-                return (
-                  <button
-                    key={slot}
-                    type="button"
-                    onClick={() => setSelectedSlot(slot)}
-                    className={`h-8 rounded-[7px] border text-[11px] font-semibold transition-colors cursor-pointer ${
-                      isSelectedSlot
-                        ? "border-[var(--status-ok)] bg-[var(--accent-primary-soft)] text-[var(--status-ok)]"
-                        : "border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--surface-tinted)]"
-                    }`}
-                  >
-                    {slot}号槽
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder={`输入 ${selectedSlot} 号槽阵容名称（如：速度嘲讽吴）`}
-                className="flex-1 min-w-[140px] bg-white"
-              />
-              <select
-                aria-label="阵容场景"
-                value={scenario}
-                onChange={(e) =>
-                  setScenario(e.target.value as (typeof SCENARIO_OPTIONS)[number])
-                }
-                className="h-9 rounded-[8px] border border-[var(--border-strong)] bg-white px-2.5 text-[12px] text-[var(--ink-primary)]"
-              >
-                {SCENARIO_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-              <Button
-                type="button"
-                size="sm"
-                disabled={createMutation.isPending || isBusyApplying}
-                onClick={() => void handleSaveSlot()}
-              >
-                {createMutation.isPending ? "采集中..." : "确认保存"}
-              </Button>
-            </div>
-          </div>
+        {saveFormOpen && currentTeams && (
+          <LineupSaveForm
+            key={role.id}
+            currentTeams={currentTeams}
+            busy={isSlotSyncing || isBusyApplying}
+            saving={createMutation.isPending}
+            onSave={handleSaveSlot}
+          />
         )}
       </section>
 
@@ -911,7 +855,7 @@ export function CloudLineupWorkspace({
                   {slotFilter === "all" ? "全部卡槽" : `${slotFilter}号槽`}
                 </strong>
                 <small className="truncate text-[11px] font-normal text-[var(--ink-secondary)] tabular-nums">
-                  {filteredSavedLineups.length} 套阵容 · 点击切换卡槽
+                  {filteredSavedLineups.length} 套阵容 · 按卡槽筛选
                 </small>
               </div>
               <ChevronDown
@@ -1150,7 +1094,7 @@ export function CloudLineupWorkspace({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={isSlotSyncing || isBusyApplying}
+                  disabled={isSlotSyncing || isBusyApplying || createMutation.isPending}
                   onClick={() => void handleManualSyncSlots()}
                 >
                   同步游戏卡槽
@@ -1412,7 +1356,7 @@ export function CloudLineupWorkspace({
                   type="button"
                   size="sm"
                   variant="secondary"
-                  disabled={isSlotSyncing || isBusyApplying}
+                  disabled={isSlotSyncing || isBusyApplying || createMutation.isPending}
                   onClick={() => void handleManualSyncSlots()}
                 >
                   <RefreshCw
@@ -1465,9 +1409,12 @@ export function CloudLineupWorkspace({
               const isSelected = reviewState.selectedLineupId === item.id;
               const isPreviewingThis =
                 reviewState.phase === "previewing" && isSelected;
-              const matchesActiveSlot =
-                item.snapshot !== null &&
-                currentTeams?.active === item.snapshot.teamId;
+              const sameSlot = item.snapshot && activeSlot?.teamId === item.snapshot.teamId;
+              const sameHeroes = sameSlot && activeSlot && item.snapshot &&
+                activeSlot.heroes.length === item.snapshot.heroes.length &&
+                item.snapshot.heroes.every((h) => activeSlot.heroes.some(
+                  (live) => h.position === live.position && h.heroId === live.heroId
+                ));
               return (
                 <article
                   key={item.id}
@@ -1518,9 +1465,9 @@ export function CloudLineupWorkspace({
                               手工草稿（不可应用）
                             </span>
                           )}
-                          {matchesActiveSlot && (
-                            <span className="rounded-[5px] bg-[var(--status-ok-soft)] px-[7px] py-[2px] text-[11px] leading-[1.5] text-[var(--status-ok)]">
-                              当前激活槽
+                          {sameSlot && (
+                            <span className="text-[11px] leading-[1.5] text-[var(--ink-secondary)]">
+                              {sameHeroes ? "与当前站位一致" : "与当前站位不同"}
                             </span>
                           )}
                         </div>
@@ -1537,6 +1484,7 @@ export function CloudLineupWorkspace({
                   ) : (
                     <DraftSlotsGrid slots={item.slots} />
                   )}
+                  {item.snapshot && <LineupEquipmentDetails snapshot={item.snapshot} />}
 
                   {item.snapshot && confirmDeleteId !== item.id && (
                     <Button className="w-full" size="sm"

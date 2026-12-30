@@ -1,8 +1,13 @@
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
+import type { Db } from "../../db/client.js";
+import { dailyActions } from "../../db/schema/game.js";
 import { gameDate, type Send } from "../../modules/game/actions.js";
+import { defaultPaceWait, type PaceWait } from "../../modules/game/battles.js";
 import { progressToday } from "../../modules/task-control/dailyStatus.js";
 import { GameFailure } from "../gameFailure.js";
 import type { Settings } from "../shops.js";
+import { reserveOnce } from "./reservation.js";
 import {
   dataVersion,
   id,
@@ -19,6 +24,56 @@ type ClaimContext = {
   log: (message: string, level?: "warn") => void;
 };
 const receipt = z.object({ success: z.literal(true).optional() });
+const jarClock = z.object({
+  role: z.object({ bottleHelpers: z.object({ helperStopTime: uint }) }),
+});
+const pendingStart = "living.refillJarClock.pending";
+
+// A clock can expire several times in one day. Only an unconfirmed start
+// blocks later starts for the day. The daily collection has a separate key.
+export async function refillJar(
+  db: Db,
+  roleId: string,
+  { send, settings, day, log }: Omit<ClaimContext, "reserve">,
+  wait: PaceWait = defaultPaceWait,
+) {
+  const read = async () => jarClock.safeParse(await send("bottlehelper_getinfo"))
+    .data?.role.bottleHelpers.helperStopTime;
+  let before = await read();
+  // Login and earlier tasks can move the previous start a few seconds past
+  // the cron boundary. Recheck once after expiry instead of waiting four hours.
+  const remaining = (before ?? 0) * 1000 - Date.now();
+  if (remaining > 0 && remaining <= 30_000) {
+    await wait(remaining + 1000);
+    if (gameDate() !== day || !settings()["living.refillJarClock"]) return false;
+    before = await read();
+  }
+  if (before === undefined) {
+    log("盐罐助手计时未确认，跳过启动", "warn");
+    return false;
+  }
+  if (before * 1000 > Date.now()) {
+    log("盐罐助手仍在运行，保留当前计时");
+    return false;
+  }
+  if (gameDate() !== day || !settings()["living.refillJarClock"]) return false;
+  if (!reserveOnce(db, roleId, pendingStart, day)) {
+    log("盐罐助手本日有未确认的启动请求，跳过重发", "warn");
+    return false;
+  }
+  receipt.parse(await send("bottlehelper_start", { bottleType: -1 }));
+  const after = await read();
+  if (after === undefined || after * 1000 <= Date.now() || gameDate() !== day)
+    throw new Error("Jar timer unconfirmed");
+  db.delete(dailyActions).where(and(
+    eq(dailyActions.roleId, roleId),
+    eq(dailyActions.key, pendingStart),
+    eq(dailyActions.day, day),
+  )).run();
+  log("盐罐助手已启动，回读确认剩余 " + Math.ceil((after * 1000 - Date.now()) / 60000) + " 分钟");
+  return true;
+}
+
 const jarState = z.object({
   role: z.object({
     bottleHelpers: z.object({

@@ -305,14 +305,218 @@ const opponentHero = z.object({
   name: z.string().max(100).optional(),
   heroName: z.string().max(100).optional(),
   level: z.int().nonnegative().optional(),
+  star: uint.optional(),
   power,
   fightPower: power,
+  equipment: z.unknown().optional(),
+  equips: z.unknown().optional(),
+  hB: z.unknown().optional(),
+  fourBasest: z.unknown().optional(),
+  HolyBeast: z.unknown().optional(),
+  HBlevel: z.unknown().optional(),
 });
 const lineup = z.record(z.string().regex(/^[0-4]$/), opponentHero);
 const opponentReply = opponentIdentity.extend({
   roleBattleTeam: opponentIdentity.extend({ battleTeam: lineup }).optional(),
   teamInfo: opponentIdentity.extend({ team: lineup }).optional(),
 });
+
+function toNonNegInt(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === "bigint" && value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)) {
+    return Number(value);
+  }
+  if (typeof value === "string" && /^\d{1,16}$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
+  }
+  return undefined;
+}
+
+function normalizeQuenchColorLevel(value: unknown, depth = 0): number {
+  if (value == null || depth > 2) return 0;
+  if (typeof value === "number" || typeof value === "bigint") {
+    const n = toNonNegInt(value);
+    return n !== undefined && n > 0 ? n : 0;
+  }
+  if (typeof value === "string") {
+    const text = value.trim().toLowerCase();
+    const numeric = toNonNegInt(text);
+    if (numeric !== undefined && numeric > 0) return numeric;
+    if (text === "red" || text === "红色" || text === "红") return 6;
+    if (text === "orange" || text === "橙色" || text === "橙") return 5;
+    if (text === "purple" || text === "紫色" || text === "紫") return 4;
+    if (text === "blue" || text === "蓝色" || text === "蓝") return 3;
+    if (text === "green" || text === "绿色" || text === "绿") return 2;
+    if (text === "white" || text === "白色" || text === "白") return 1;
+    return 0;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value.slice(0, 8)) {
+      const level = normalizeQuenchColorLevel(item, depth + 1);
+      if (level > 0) return level;
+    }
+    return 0;
+  }
+  if (typeof value !== "object") return 0;
+  const node = value as Record<string, unknown>;
+  const attrNode =
+    node.attr && typeof node.attr === "object" && !Array.isArray(node.attr)
+      ? (node.attr as Record<string, unknown>)
+      : undefined;
+  for (const candidate of [
+    node.colorId,
+    node.color,
+    node.attrColorId,
+    node.slotColorId,
+    node.quality,
+    node.quenchColorId,
+    attrNode?.colorId,
+    attrNode?.color,
+  ]) {
+    const level = normalizeQuenchColorLevel(candidate, depth + 1);
+    if (level > 0) return level;
+  }
+  return 0;
+}
+
+function parseQuenchSlots(raw: unknown): unknown[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.slice(0, 16).filter((item) => item !== null && item !== undefined);
+  }
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    if (!text || text.length > 4096 || (text[0] !== "{" && text[0] !== "[")) {
+      return [];
+    }
+    try {
+      return parseQuenchSlots(JSON.parse(text));
+    } catch {
+      return [];
+    }
+  }
+  if (typeof raw === "object") {
+    return Object.values(raw as Record<string, unknown>)
+      .slice(0, 16)
+      .filter((item) => item !== null && item !== undefined);
+  }
+  return [];
+}
+
+function selectActiveQuenchSlots(piece: Record<string, unknown>): unknown[] {
+  const primary = parseQuenchSlots(piece.quenches);
+  const secondary = parseQuenchSlots(piece.quenches2);
+  const curQuenchId = toNonNegInt(piece.curQuenchId);
+  if ((curQuenchId === 1 || curQuenchId === 2) && secondary.length > 0) {
+    return secondary;
+  }
+  if (primary.length > 0) return primary;
+  return secondary;
+}
+
+function countHeroEquipmentQuench(
+  rawEquipment: unknown,
+): { redQuench: number; quenchHoles: number } | null {
+  if (!rawEquipment || typeof rawEquipment !== "object") return null;
+  const pieces = (
+    Array.isArray(rawEquipment)
+      ? rawEquipment
+      : Object.values(rawEquipment as Record<string, unknown>)
+  )
+    .slice(0, 12)
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === "object" && !Array.isArray(item),
+    );
+  const slotLevels: number[] = [];
+  let quenchHoles = 0;
+  for (const piece of pieces) {
+    const slots = selectActiveQuenchSlots(piece);
+    for (const slot of slots) {
+      quenchHoles += 1;
+      slotLevels.push(normalizeQuenchColorLevel(slot));
+    }
+  }
+  const hasLevel5 = slotLevels.includes(5);
+  const hasLevel7Plus = slotLevels.some((lvl) => lvl >= 7);
+  const redThreshold = !hasLevel5 && hasLevel7Plus ? 7 : 6;
+  const redQuench = slotLevels.filter((lvl) => lvl >= redThreshold).length;
+  return { redQuench, quenchHoles };
+}
+
+export interface HeroCultivationMetrics {
+  star?: number;
+  redQuench?: number;
+  quenchHoles?: number;
+  holyBeastActive?: boolean;
+  holyBeastLevel?: number;
+  holyBeastStars?: number;
+}
+
+export function parseHeroCultivation(
+  rawHero: unknown,
+  options?: { detailMode?: boolean },
+): HeroCultivationMetrics {
+  if (!rawHero || typeof rawHero !== "object" || Array.isArray(rawHero)) {
+    return {};
+  }
+  const node = rawHero as Record<string, unknown>;
+  const out: HeroCultivationMetrics = {};
+
+  const star = toNonNegInt(node.star);
+  if (star !== undefined) out.star = star;
+
+  const equipRaw = node.equipment ?? node.equips;
+  if (equipRaw && typeof equipRaw === "object") {
+    const quench = countHeroEquipmentQuench(equipRaw);
+    if (quench) {
+      out.redQuench = quench.redQuench;
+      out.quenchHoles = quench.quenchHoles;
+    }
+  }
+
+  const hb =
+    node.hB && typeof node.hB === "object" && !Array.isArray(node.hB)
+      ? (node.hB as Record<string, unknown>)
+      : undefined;
+  const fourBasest =
+    node.fourBasest &&
+    typeof node.fourBasest === "object" &&
+    !Array.isArray(node.fourBasest)
+      ? (node.fourBasest as Record<string, unknown>)
+      : undefined;
+  const hasExplicitHb =
+    hb !== undefined ||
+    fourBasest !== undefined ||
+    node.HolyBeast !== undefined ||
+    node.HBlevel !== undefined;
+
+  if (hasExplicitHb || options?.detailMode) {
+    const parsedLevel =
+      toNonNegInt(hb?.order) ??
+      toNonNegInt(hb?.level) ??
+      toNonNegInt(fourBasest?.level) ??
+      toNonNegInt(fourBasest?.order) ??
+      toNonNegInt(node.HBlevel);
+    const active =
+      hb?.active === true ||
+      hb?.active === 1 ||
+      fourBasest?.active === true ||
+      node.HolyBeast === true ||
+      (parsedLevel ?? 0) > 0;
+    const level = active ? (parsedLevel ?? 0) : 0;
+    const stars = active ? Math.max(1, Math.floor(level / 10) + 1) : 0;
+    out.holyBeastActive = active;
+    out.holyBeastLevel = level;
+    out.holyBeastStars = stars;
+  }
+
+  return out;
+}
+
 export function parseOpponent(data: unknown, targetId: number) {
   const r = opponentReply.parse(data);
   const team = r.roleBattleTeam ?? r.teamInfo;
@@ -331,13 +535,137 @@ export function parseOpponent(data: unknown, targetId: number) {
     if (!heroId || (h.id !== undefined && h.id !== heroId) || seen.has(heroId))
       throw new Error("Invalid opponent hero");
     seen.add(heroId);
+    const cultivation = parseHeroCultivation(h, { detailMode: false });
     return {
       slot: Number(pos) + 1,
       heroId,
-      name: h.name ?? h.heroName,
-      level: h.level,
-      power: h.power ?? h.fightPower ?? undefined,
+      ...(h.name ?? h.heroName ? { name: h.name ?? h.heroName } : {}),
+      ...(h.level !== undefined ? { level: h.level } : {}),
+      ...(h.power ?? h.fightPower ? { power: h.power ?? h.fightPower ?? undefined } : {}),
+      ...cultivation,
     };
   });
   return { heroes, verified: owners.length > 0 };
+}
+
+const serverText = z
+  .union([z.string().trim().max(64), z.int().positive(), z.bigint().positive()])
+  .transform(String)
+  .nullish()
+  .transform((v) => (v && v.trim() ? v.trim() : null));
+
+const opponentDetailHero = z.object({
+  heroId: z.int().positive().optional(),
+  id: z.int().positive().optional(),
+  level: uint.optional(),
+  star: uint.optional(),
+  power,
+  fightPower: power,
+  equipment: z.unknown().optional(),
+  equips: z.unknown().optional(),
+  hB: z.unknown().optional(),
+  fourBasest: z.unknown().optional(),
+  HolyBeast: z.unknown().optional(),
+  HBlevel: z.unknown().optional(),
+});
+
+const opponentDetailReply = z.object({
+  roleId: id.optional(),
+  roleInfo: z.object({
+    roleId: id.optional(),
+    name,
+    power,
+    serverName: serverText,
+    server: serverText,
+    serverId: id.nullish(),
+    headImg: z.string().max(1024).nullish(),
+    headUrl: z.string().max(1024).nullish(),
+    avatar: z.string().max(1024).nullish(),
+    avatarUrl: z.string().max(1024).nullish(),
+    red: redCount,
+    heroes: z
+      .union([
+        z.array(opponentDetailHero).max(200),
+        z
+          .record(z.string().regex(/^\d{1,16}$/), opponentDetailHero)
+          .refine((v) => Object.keys(v).length <= 200),
+      ])
+      .nullish(),
+  }),
+  legionInfo: z
+    .object({
+      name,
+      statistics: z.record(z.string(), z.unknown()).nullish(),
+    })
+    .nullish(),
+});
+
+export interface OpponentHeroDetail extends HeroCultivationMetrics {
+  heroId: number;
+  level?: number;
+  power?: string;
+}
+
+export interface ParsedOpponentProfile {
+  playerId: string;
+  name: string | null;
+  server: string | null;
+  power: string | null;
+  avatarUrl: string | null;
+  clubName: string | null;
+  fallbackRedQuench: number | null;
+  heroesById: Map<number, OpponentHeroDetail>;
+}
+
+export function parseOpponentProfile(
+  data: unknown,
+  targetId: number,
+): ParsedOpponentProfile {
+  const body = opponentDetailReply.parse(data);
+  const role = body.roleInfo;
+  const owners = [body.roleId, role.roleId].filter(
+    (x): x is string => x !== undefined,
+  );
+  if (owners.length === 0 || owners.some((x) => x !== String(targetId))) {
+    throw new Error("Opponent profile identity mismatch");
+  }
+  const heroesById = new Map<number, OpponentHeroDetail>();
+  const rawHeroes = role.heroes;
+  if (Array.isArray(rawHeroes)) {
+    for (const h of rawHeroes) {
+      const heroId = h.heroId ?? h.id;
+      if (!heroId || (h.id !== undefined && h.id !== heroId)) continue;
+      heroesById.set(heroId, {
+        heroId,
+        ...(h.level !== undefined ? { level: h.level } : {}),
+        ...(h.power ?? h.fightPower ? { power: h.power ?? h.fightPower ?? undefined } : {}),
+        ...parseHeroCultivation(h, { detailMode: true }),
+      });
+    }
+  } else if (rawHeroes && typeof rawHeroes === "object") {
+    for (const [keyStr, h] of Object.entries(rawHeroes)) {
+      const heroId = h.heroId ?? h.id ?? toNonNegInt(keyStr);
+      if (!heroId || heroId <= 0) continue;
+      heroesById.set(heroId, {
+        heroId,
+        ...(h.level !== undefined ? { level: h.level } : {}),
+        ...(h.power ?? h.fightPower ? { power: h.power ?? h.fightPower ?? undefined } : {}),
+        ...parseHeroCultivation(h, { detailMode: true }),
+      });
+    }
+  }
+  const legionBattleRed = toNonNegInt(
+    body.legionInfo?.statistics?.["battle:red:quench"],
+  );
+  return {
+    playerId: String(targetId),
+    name: role.name,
+    server: role.serverName ?? role.server ?? role.serverId ?? null,
+    power: role.power ?? null,
+    avatarUrl:
+      role.headImg ?? role.headUrl ?? role.avatarUrl ?? role.avatar ?? null,
+    clubName: body.legionInfo?.name ?? null,
+    fallbackRedQuench: role.red ?? legionBattleRed ?? null,
+    heroesById,
+  };
 }
