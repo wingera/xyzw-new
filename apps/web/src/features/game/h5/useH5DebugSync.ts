@@ -4,28 +4,91 @@ import type {
   H5DebugCaptureEntry,
 } from "@xyzw/contracts";
 import { apiFetch } from "@/lib/api-client";
+import { compactDebugValue } from "./h5BonInspect";
 
 const MAX_BATCH_ENTRIES = 12;
-const MAX_BATCH_BYTES = 44_000;
-const MAX_SINGLE_ENTRY_BYTES = 36_000;
+const MAX_BATCH_BYTES = 512 * 1024;
+const MAX_SINGLE_ENTRY_BYTES = 384 * 1024;
 const FLUSH_INTERVAL_MS = 900;
+
+const STANDARD_COMPACT = {
+  maxDepth: 20,
+  maxArrayItems: 200,
+  maxObjectKeys: 400,
+  maxStringLen: 4000,
+  maxNodes: 14_000,
+};
+
+const TIGHT_COMPACT = {
+  maxDepth: 10,
+  maxArrayItems: 40,
+  maxObjectKeys: 80,
+  maxStringLen: 1000,
+  maxNodes: 5_000,
+};
 
 function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
-function fitEntryForTransport(entry: H5DebugCaptureEntry): H5DebugCaptureEntry {
-  const serialized = JSON.stringify(entry);
-  if (utf8ByteLength(serialized) <= MAX_SINGLE_ENTRY_BYTES) {
-    return entry;
-  }
-  const withoutBody: H5DebugCaptureEntry = {
+function compactEnvelope(
+  envelope: Record<string, unknown> | undefined,
+  options: typeof STANDARD_COMPACT,
+): Record<string, unknown> | undefined {
+  if (!envelope) return undefined;
+  const compacted = compactDebugValue(envelope, options);
+  return compacted && typeof compacted === "object" && !Array.isArray(compacted)
+    ? (compacted as Record<string, unknown>)
+    : undefined;
+}
+
+export function fitEntryForTransport(
+  entry: H5DebugCaptureEntry,
+): H5DebugCaptureEntry {
+  const standard: H5DebugCaptureEntry = {
     ...entry,
+    ...(entry.envelope !== undefined
+      ? { envelope: compactEnvelope(entry.envelope, STANDARD_COMPACT) }
+      : {}),
+    ...(entry.body !== undefined
+      ? { body: compactDebugValue(entry.body, STANDARD_COMPACT) }
+      : {}),
+    ...(entry.structure !== undefined
+      ? { structure: compactDebugValue(entry.structure, STANDARD_COMPACT) }
+      : {}),
+  };
+  if (utf8ByteLength(JSON.stringify(standard)) <= MAX_SINGLE_ENTRY_BYTES) {
+    return standard;
+  }
+
+  const { envelope: _droppedEnvelope, ...withoutEnvelope } = standard;
+  if (
+    utf8ByteLength(JSON.stringify(withoutEnvelope)) <= MAX_SINGLE_ENTRY_BYTES
+  ) {
+    return withoutEnvelope;
+  }
+
+  const tight: H5DebugCaptureEntry = {
+    ...withoutEnvelope,
+    ...(entry.body !== undefined
+      ? { body: compactDebugValue(entry.body, TIGHT_COMPACT) }
+      : {}),
+    ...(entry.structure !== undefined
+      ? { structure: compactDebugValue(entry.structure, TIGHT_COMPACT) }
+      : {}),
+  };
+  if (utf8ByteLength(JSON.stringify(tight)) <= MAX_SINGLE_ENTRY_BYTES) {
+    return tight;
+  }
+
+  const withoutBody: H5DebugCaptureEntry = {
+    ...tight,
     body: "[truncated: oversized payload; see structure]",
   };
   if (utf8ByteLength(JSON.stringify(withoutBody)) <= MAX_SINGLE_ENTRY_BYTES) {
     return withoutBody;
   }
+
   return {
     ...withoutBody,
     structure: "[truncated: oversized structure]",

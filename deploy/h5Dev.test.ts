@@ -2393,3 +2393,112 @@ test("H5 saves are serialized, renew a stale CSRF token, retry failures and neve
   assert.equal(prefs.flush(), undefined);
   assert.deepEqual(page.updates.at(-1), {});
 });
+
+test("H5 WS command tap reads parent capturing flag across isolated sessionStorage, buffers early binary/text frames, and strips query strings", () => {
+  const files = bundledH5();
+  const origin = "https://workbench.test";
+
+  const runProbe = (parentCapturing: boolean) => {
+    const sockets: Array<{
+      url: string;
+      listeners: Map<string, Array<(ev: unknown) => void>>;
+      send(data: unknown): void;
+      emitMessage(data: unknown): void;
+    }> = [];
+    class FakeWebSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      url: string;
+      listeners = new Map<string, Array<(ev: unknown) => void>>();
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+      addEventListener(type: string, fn: (ev: unknown) => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(fn);
+        this.listeners.set(type, list);
+      }
+      send(_data: unknown) {}
+      emitMessage(data: unknown) {
+        for (const fn of this.listeners.get("message") ?? []) fn({ data });
+      }
+    }
+
+    const parentStorage = new Map<string, string>(
+      parentCapturing ? [["xyzw:h5-debug-capturing", "1"]] : [],
+    );
+    const parent = {
+      postMessage: () => {},
+      sessionStorage: {
+        getItem: (k: string) => parentStorage.get(k) ?? null,
+      },
+    };
+    const sandbox: Record<string, unknown> = {
+      origin,
+      location: { origin, href: origin + "/game/index.html" },
+      parent,
+      URL,
+      TextEncoder,
+      AbortController,
+      AbortSignal,
+      WebSocket: FakeWebSocket,
+      localStorage: {},
+      sessionStorage: {},
+      document: {
+        readyState: "loading",
+        addEventListener: () => {},
+        querySelector: () => ({ hidden: true, textContent: "" }),
+      },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      setTimeout: () => 1,
+      setInterval: () => 1,
+      clearTimeout: () => {},
+      clearInterval: () => {},
+    };
+
+    runInNewContext(
+      "globalThis.window = globalThis;\n" +
+        String(files.get("bridge.js")) +
+        ";\n" +
+        String(files.get("preview.js")),
+      sandbox,
+    );
+
+    // bridge.js isolated window.sessionStorage, so iframe's own storage is empty
+    const iframeStorage = sandbox.sessionStorage as Storage;
+    assert.equal(iframeStorage.getItem("xyzw:h5-debug-capturing"), null);
+
+    const PatchedWS = sandbox.WebSocket as typeof FakeWebSocket;
+    const ws = new PatchedWS("wss://xxz-xyzw.hortorgames.com/agent?p=SECRET_TOKEN");
+    ws.send(new Uint8Array([0x70, 0x78, 0x01, 0x02, 0x03]).buffer);
+    ws.emitMessage('{"cmd":"hello_text"}');
+
+    const received: Array<{
+      dir: string;
+      url: string;
+      bytes: Uint8Array;
+      text?: string;
+    }> = [];
+    const tap = sandbox.__xyzwCmdTap as {
+      setListener: (fn: (entry: (typeof received)[number]) => void) => void;
+    };
+    tap.setListener((entry) => received.push(entry));
+    return received;
+  };
+
+  const disabled = runProbe(false);
+  assert.equal(disabled.length, 0);
+
+  const enabled = runProbe(true);
+  assert.equal(enabled.length, 2);
+  assert.equal(enabled[0]!.dir, "out");
+  assert.equal(enabled[0]!.url, "wss://xxz-xyzw.hortorgames.com/agent");
+  assert.deepEqual([...enabled[0]!.bytes], [0x70, 0x78, 0x01, 0x02, 0x03]);
+  assert.equal(enabled[1]!.dir, "in");
+  assert.equal(enabled[1]!.url, "wss://xxz-xyzw.hortorgames.com/agent");
+  assert.equal(enabled[1]!.text, '{"cmd":"hello_text"}');
+});

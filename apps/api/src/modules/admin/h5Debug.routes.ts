@@ -17,10 +17,12 @@ import { success } from "../../plugins/errorHandler.js";
 import { response } from "../auth/auth.routes.js";
 
 const MAX_RECORDS = 400;
-const MAX_DEPTH = 12;
-const MAX_ARRAY_ITEMS = 40;
-const MAX_OBJECT_KEYS = 80;
-const MAX_STRING_LEN = 1000;
+const MAX_DEPTH = 20;
+const MAX_ARRAY_ITEMS = 200;
+const MAX_OBJECT_KEYS = 400;
+const MAX_STRING_LEN = 4000;
+const MAX_SANITIZE_NODES = 15_000;
+const H5_DEBUG_POST_BODY_LIMIT = 1024 * 1024;
 
 const SENSITIVE_KEY_RE =
   /token|secret|password|cookie|session|auth|grant|sign(?!up|in)|openid|unionid|combuser|credential|accesskey|private|jwt|csrf/i;
@@ -31,8 +33,13 @@ function sanitizeDebugUrl(raw?: string): string | undefined {
   return clean ? clean.slice(0, 256) : undefined;
 }
 
-export function sanitizeDebugValue(value: unknown, depth = 0): unknown {
+export function sanitizeDebugValue(
+  value: unknown,
+  depth = 0,
+  budget: { nodes: number } = { nodes: 0 },
+): unknown {
   if (value === null || value === undefined) return value;
+  if (++budget.nodes > MAX_SANITIZE_NODES) return "[max-nodes]";
   if (typeof value === "boolean" || typeof value === "number") {
     return Number.isNaN(value) ? null : value;
   }
@@ -45,7 +52,7 @@ export function sanitizeDebugValue(value: unknown, depth = 0): unknown {
   if (Array.isArray(value)) {
     const out = value
       .slice(0, MAX_ARRAY_ITEMS)
-      .map((item) => sanitizeDebugValue(item, depth + 1));
+      .map((item) => sanitizeDebugValue(item, depth + 1, budget));
     if (value.length > MAX_ARRAY_ITEMS) {
       out.push(`(+${value.length - MAX_ARRAY_ITEMS} more)`);
     }
@@ -55,12 +62,16 @@ export function sanitizeDebugValue(value: unknown, depth = 0): unknown {
     const out: Record<string, unknown> = {};
     const keys = Object.keys(value as Record<string, unknown>);
     for (const key of keys.slice(0, MAX_OBJECT_KEYS)) {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") {
+        continue;
+      }
       if (SENSITIVE_KEY_RE.test(key)) {
         out[key] = "[REDACTED]";
       } else {
         out[key] = sanitizeDebugValue(
           (value as Record<string, unknown>)[key],
           depth + 1,
+          budget,
         );
       }
     }
@@ -70,6 +81,16 @@ export function sanitizeDebugValue(value: unknown, depth = 0): unknown {
     return out;
   }
   return String(value);
+}
+
+function sanitizeDebugEnvelope(
+  envelope: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!envelope) return undefined;
+  const sanitized = sanitizeDebugValue(envelope);
+  return sanitized && typeof sanitized === "object" && !Array.isArray(sanitized)
+    ? (sanitized as Record<string, unknown>)
+    : undefined;
 }
 
 function loadExistingCaptures(filePath: string | null): c.H5DebugCaptureRecord[] {
@@ -128,6 +149,7 @@ export function h5DebugRoutes(
   app.post(
     basePath,
     {
+      bodyLimit: H5_DEBUG_POST_BODY_LIMIT,
       config: {
         admin: true,
         rateLimit: { max: 120, timeWindow: "1 minute" },
@@ -150,15 +172,26 @@ export function h5DebugRoutes(
           roleId,
           capturedAt: entry.capturedAt,
           dir: entry.dir,
+          ...(entry.format !== undefined ? { format: entry.format } : {}),
           cmd: entry.cmd ?? null,
           seq: entry.seq ?? null,
           resp: entry.resp ?? null,
+          ...(entry.ack !== undefined ? { ack: entry.ack } : {}),
+          ...(entry.packetTime !== undefined
+            ? { packetTime: entry.packetTime }
+            : {}),
           code: entry.code ?? null,
           error: entry.error ?? null,
           compressed: entry.compressed,
           byteLength: entry.byteLength,
           url: sanitizeDebugUrl(entry.url),
           decodeError: entry.decodeError ?? null,
+          ...(entry.rawHexPreview !== undefined
+            ? { rawHexPreview: entry.rawHexPreview }
+            : {}),
+          ...(entry.envelope !== undefined
+            ? { envelope: sanitizeDebugEnvelope(entry.envelope) }
+            : {}),
           structure:
             entry.structure !== undefined
               ? sanitizeDebugValue(entry.structure)
@@ -214,6 +247,7 @@ export function h5DebugRoutes(
       const limit = req.query.limit ?? 50;
       const cmdQuery = req.query.cmd?.toLowerCase();
       const dirFilter = req.query.dir;
+      const textQuery = req.query.q?.toLowerCase();
 
       const matched: c.H5DebugCaptureRecord[] = [];
       for (let i = buffer.length - 1; i >= 0; i--) {
@@ -221,6 +255,17 @@ export function h5DebugRoutes(
         if (dirFilter && item.dir !== dirFilter) continue;
         if (cmdQuery && !(item.cmd ?? "").toLowerCase().includes(cmdQuery)) {
           continue;
+        }
+        if (textQuery) {
+          const hay = [
+            item.cmd ?? "",
+            item.error ?? "",
+            item.body !== undefined ? JSON.stringify(item.body) : "",
+            item.envelope !== undefined ? JSON.stringify(item.envelope) : "",
+          ]
+            .join("\n")
+            .toLowerCase();
+          if (!hay.includes(textQuery)) continue;
         }
         matched.push(item);
         if (matched.length >= limit) break;
