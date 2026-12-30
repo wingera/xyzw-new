@@ -48,44 +48,68 @@ test("h5 debug capture endpoints require admin with MFA, redact secrets, persist
   });
 
   const marker = key();
+  const largeBody: Record<string, unknown> = {
+    club: { legionId: 1001 },
+    accessToken: marker,
+    nested: { openId: "wx_secret_id", safeField: 42 },
+    members: Array.from({ length: 60 }, (_, idx) => ({
+      uid: 10_000 + idx,
+      note: "m".repeat(1200),
+    })),
+  };
+  for (let i = 0; i < 120; i++) {
+    largeBody[`attr_${i}`] = i;
+  }
   const samplePayload = {
     roleId: "role-123",
     entries: [
       {
         capturedAt: "2026-12-26T00:35:00.123Z",
         dir: "in" as const,
+        format: "pl" as const,
         cmd: "Club_GetInfoResp",
         seq: 54,
         resp: 51,
+        ack: 12,
+        packetTime: 1742068792116,
         code: 0,
-        compressed: false,
-        byteLength: 512,
+        compressed: true,
+        byteLength: 85_000,
         url: "wss://xxz-xyzw.hortorgames.com/agent?p=SECRET_TOKEN",
-        structure: { club: { siege: "object", accessToken: "string" } },
-        body: {
-          club: { legionId: 1001 },
-          accessToken: marker,
-          nested: { openId: "wx_secret_id", safeField: 42 },
+        envelope: {
+          cmd: "Club_GetInfoResp",
+          seq: 54,
+          resp: 51,
+          ack: 12,
+          time: 1742068792116,
+          roleToken: marker,
+          body: { legionId: 1001, uniqueSearchNeedle: "findme_xyzw_needle" },
         },
+        structure: { club: { siege: "object", accessToken: "string" } },
+        body: largeBody,
       },
     ],
   };
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(samplePayload), "utf8") > 70_000,
+    "payload should exceed default 64 KiB Fastify bodyLimit",
+  );
 
   // Regular user cannot read, post, or delete
   await normalUser.call("/admin/h5-debug/captures", 403, undefined, "GET");
   await normalUser.call("/admin/h5-debug/captures", 403, samplePayload, "POST");
   await normalUser.call("/admin/h5-debug/captures", 403, undefined, "DELETE");
 
-  // Admin can append captures
+  // Admin can append captures (>64 KiB) with full envelope metadata
   const posted = c.AppendH5DebugCapturesResponseSchema.parse(
     await admin.call("/admin/h5-debug/captures", 200, samplePayload, "POST"),
   );
   assert.deepEqual(posted, { accepted: 1, total: 1 });
 
-  // Admin can query captures and secrets are redacted + URL query stripped
+  // Admin can query captures by cmd/dir/q and secrets are redacted + URL query stripped
   const list = c.H5DebugCaptureListResponseSchema.parse(
     await admin.call(
-      "/admin/h5-debug/captures?cmd=club&dir=in",
+      "/admin/h5-debug/captures?cmd=club&dir=in&q=findme_xyzw_needle",
       200,
       undefined,
       "GET",
@@ -95,12 +119,19 @@ test("h5 debug capture endpoints require admin with MFA, redact secrets, persist
   assert.equal(list.items.length, 1);
   const item = list.items[0]!;
   assert.equal(item.cmd, "Club_GetInfoResp");
+  assert.equal(item.format, "pl");
+  assert.equal(item.ack, 12);
+  assert.equal(item.packetTime, 1742068792116);
   assert.equal(item.url, "wss://xxz-xyzw.hortorgames.com/agent");
-  assert.deepEqual(item.body, {
-    club: { legionId: 1001 },
-    accessToken: "[REDACTED]",
-    nested: { openId: "[REDACTED]", safeField: 42 },
-  });
+  const savedBody = item.body as Record<string, unknown>;
+  assert.deepEqual(savedBody.club, { legionId: 1001 });
+  assert.equal(savedBody.accessToken, "[REDACTED]");
+  assert.deepEqual(savedBody.nested, { openId: "[REDACTED]", safeField: 42 });
+  assert.equal(savedBody.attr_119, 119);
+  assert.equal((savedBody.members as unknown[]).length, 60);
+  assert.equal(savedBody.__truncatedKeys, undefined);
+  assert.equal(item.envelope?.roleToken, "[REDACTED]");
+  assert.equal(item.envelope?.ack, 12);
 
   // Persisted JSONL file contains sanitized data and zero secrets
   assert.equal(existsSync(jsonlPath), true);

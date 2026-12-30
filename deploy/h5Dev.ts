@@ -1542,6 +1542,7 @@ function preview(
       at: number;
       url: string;
       bytes: Uint8Array;
+      text?: string;
     };
     type TapListener = (entry: TapEntry) => void;
     const win = window as Window & {
@@ -1551,8 +1552,25 @@ function preview(
     if (win.__xyzwCmdTap || typeof win.WebSocket !== "function") return;
     let listener: TapListener | null = null;
     const earlyBuffer: TapEntry[] = [];
-    const MAX_EARLY_BUFFER = 80;
+    const MAX_EARLY_BUFFER = 120;
+    const textEncoder =
+      typeof TextEncoder === "function" ? new TextEncoder() : null;
     const shouldBufferEarly = () => {
+      // bridge.js isolates window.sessionStorage inside the H5 iframe, whereas
+      // the admin workbench writes the capture switch to the parent window.
+      try {
+        const hostWin =
+          window.parent && window.parent !== window
+            ? window.parent
+            : window.opener;
+        if (
+          hostWin?.sessionStorage?.getItem?.("xyzw:h5-debug-capturing") === "1"
+        ) {
+          return true;
+        }
+      } catch {
+        // Cross-origin host cannot expose sessionStorage.
+      }
       try {
         return window.sessionStorage?.getItem?.("xyzw:h5-debug-capturing") === "1";
       } catch {
@@ -1587,8 +1605,26 @@ function preview(
       if (!isTapActive()) return;
       const at = Date.now();
       const safeUrl = stripQuery(url);
-      if (raw instanceof ArrayBuffer) {
-        deliver({ dir, at, url: safeUrl, bytes: new Uint8Array(raw).slice() });
+      if (typeof raw === "string") {
+        deliver({
+          dir,
+          at,
+          url: safeUrl,
+          bytes: textEncoder ? textEncoder.encode(raw) : new Uint8Array(0),
+          text: raw,
+        });
+        return;
+      }
+      if (
+        raw instanceof ArrayBuffer ||
+        Object.prototype.toString.call(raw) === "[object ArrayBuffer]"
+      ) {
+        deliver({
+          dir,
+          at,
+          url: safeUrl,
+          bytes: new Uint8Array(raw as ArrayBuffer).slice(),
+        });
         return;
       }
       if (ArrayBuffer.isView(raw)) {
