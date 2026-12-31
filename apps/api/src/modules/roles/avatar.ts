@@ -15,6 +15,7 @@ const privateDomain =
 const avatarUrl = RoleSummarySchema.shape.avatarUrl.unwrap().unwrap();
 
 export function safeAvatarUrl(value: unknown) {
+  if (typeof value !== "string") return null;
   const input = avatarInput.safeParse(value);
   if (!input.success) return null;
   const url = URL.parse(input.data);

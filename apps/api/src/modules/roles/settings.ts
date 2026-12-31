@@ -1,7 +1,9 @@
-import { eq } from "drizzle-orm";
+import { eq, placeholder, sql } from "drizzle-orm";
 import {
+  RoleSettingsMetaSchema,
   RoleSettingsSchema,
   RoleSettingValuesSchema,
+  type RoleSettingValues,
   type RoleSettingsMeta,
   type UpdateRoleSettingsRequest,
 } from "@xyzw/contracts";
@@ -10,13 +12,49 @@ import { settings } from "../../db/schema/persistence.js";
 import type { Role } from "../../db/schema/roles.js";
 import { iso } from "../../plugins/auth.js";
 
-export function readSettings(db: Db, role: Pick<Role, "id" | "createdAt">) {
-  const row = db
-    .select()
+type SettingsOwner = Pick<Role, "id" | "createdAt">;
+const readers = new WeakMap<Db, ReturnType<typeof createReader>>();
+function createReader(db: Db) {
+  // Always read the live row, including uncommitted changes. Reuse only the
+  // validation of identical JSON. Pause/cooldown and versions are never cached.
+  const select = db
+    .select({
+      raw: sql<string>`${settings.values}`,
+      groupLabel: settings.groupLabel,
+      updatedAt: settings.updatedAt,
+      pausedUntil: settings.pausedUntil,
+      reconnectAfter: settings.reconnectAfter,
+    })
     .from(settings)
-    .where(eq(settings.roleId, role.id))
-    .get();
-  return settingsRecord(role.createdAt, row);
+    .where(eq(settings.roleId, placeholder("id")))
+    .prepare();
+  const validated = new Map<string, RoleSettingValues>();
+  return (role: SettingsOwner) => {
+    const row = select.get({ id: role.id });
+    const raw = row?.raw ?? "{}";
+    let values = validated.get(raw);
+    if (!values) {
+      const input: unknown = JSON.parse(raw);
+      const known = stripUnknownStoredValues(input ?? {});
+      values = RoleSettingValuesSchema.parse(known);
+      // Don't retain unrecognized legacy data or large inputs. All known
+      // fields are primitive, so callers get an independent shallow copy.
+      if (raw.length <= 16384 && known === input) {
+        if (validated.size >= 64) validated.delete(validated.keys().next().value!);
+        validated.set(raw, values);
+      }
+    }
+    const meta = RoleSettingsMetaSchema.parse(settingsMeta(role.createdAt, row));
+    return { ...meta, values: { ...values } };
+  };
+}
+export function readSettings(db: Db, role: SettingsOwner) {
+  let read = readers.get(db);
+  if (!read) {
+    read = createReader(db);
+    readers.set(db, read);
+  }
+  return read(role);
 }
 const KNOWN_SETTING_KEYS = new Set(Object.keys(RoleSettingValuesSchema.shape));
 

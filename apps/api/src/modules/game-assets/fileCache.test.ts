@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   chmodSync,
   mkdtempSync,
+  mkdirSync,
   readdirSync,
   rmSync,
   symlinkSync,
@@ -224,4 +225,64 @@ test("overlapping refreshes cannot roll a newly committed file back", async (t) 
   await assert.rejects(pending, /conflict/);
   assert.equal(slow.download("game", digest("new"))?.bytes.toString(), "new");
   assert.equal(readdirSync(join(catalog.root, "state/file-cache")).length, 1);
+});
+
+test("H5 reuses verified bytes but rejects replacement, stale versions and same-size corruption", async (t) => {
+  const catalog = createCatalog(t);
+  let body = "first";
+  const fetcher: typeof fetch = async (input) => String(input) === UPSTREAM_MANIFEST_URL
+    ? manifest()
+    : new Response(body, { headers });
+  const cache = new GameFileCache(catalog, true, fetcher, true);
+  const original = (await cache.refresh("game", "start")).files[0]!.cached!;
+  const first = cache.runtimeFile("game", original)!;
+  assert.equal(first.bytes?.toString(), body);
+  assert.equal(cache.runtimeFile("game", original)?.bytes, first.bytes);
+  assert.equal(cache.runtimeFile("game", original, first.etag)?.bytes, null);
+  cache.download("game", original.sha256)!.bytes.fill(0);
+  assert.equal(cache.runtimeFile("game", original)?.bytes?.toString(), body);
+
+  const path = join(catalog.root, "state/file-cache/game." + original.sha256 + ".jsc");
+  chmodSync(path, 0o600);
+  writeFileSync(path, "other");
+  assert.equal(cache.runtimeFile("game", original), undefined);
+  assert.equal(cache.runtimeFile("game", original, first.etag), undefined);
+  assert.equal(cache.runtimeIndex(), undefined);
+
+  const other = new AssetCatalog(catalog.root);
+  t.after(() => other.db.close());
+  const writer = new GameFileCache(other, true, fetcher);
+  body = "later";
+  const next = (await writer.refresh("game", "replace")).files[0]!.cached!;
+  assert.equal(cache.runtimeFile("game", original, first.etag), undefined);
+  assert.equal(cache.runtimeFile("game", next, first.etag)?.bytes?.toString(), body);
+  assert.equal(cache.runtimeFile("game", { ...next, version: "wrong" }), undefined);
+  assert.equal(cache.runtimeFile("game", { ...next, hash: "00000" }), undefined);
+  assert.equal(cache.runtimeFile("game", next)?.bytes?.toString(), body);
+});
+
+test("runtime byte eviction preserves verified 304s and reloads the next complete response", async (t) => {
+  const catalog = createCatalog(t);
+  const dir = join(catalog.root, "state/file-cache");
+  const file = Buffer.alloc(GAME_FILE_CACHE_MAX_BYTES / 2 + 1, 43);
+  const entry = {
+    bytes: file.length, version: "v1", hash: "123ab", sha256: digest(file),
+    updatedAt: new Date().toISOString(),
+  };
+  mkdirSync(dir);
+  for (const name of ["game", "main"]) {
+    writeFileSync(join(dir, name + "." + entry.sha256 + ".jsc"), file);
+    catalog.db.prepare("INSERT INTO file_cache VALUES (?,?)").run(name, JSON.stringify(entry));
+  }
+  const cache = new GameFileCache(catalog, false, undefined, true);
+  const first = cache.runtimeFile("game", entry)!;
+  const second = cache.runtimeFile("main", entry)!;
+  assert.ok(first.bytes?.equals(file) && second.bytes?.equals(file));
+  assert.equal(cache.runtimeFile("game", entry, first.etag)?.bytes, null);
+  const again = cache.runtimeFile("game", entry)!;
+  assert.notEqual(again.bytes, first.bytes);
+  assert.ok(again.bytes?.equals(file));
+  assert.deepEqual((await cache.inspect()).runtime, {
+    enabled: true, delivered: 3, revalidated: 1, missed: 0,
+  });
 });

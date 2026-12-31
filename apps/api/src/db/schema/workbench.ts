@@ -81,7 +81,10 @@ export const runs = sqliteTable(
     hasPush: integer("has_push", { mode: "boolean" }).notNull().default(false),
     pushLevel: integer("push_level"),
   },
-  (t) => [index("run_owner").on(t.userId, t.startedAt)],
+  (t) => [
+    index("run_owner").on(t.userId, t.startedAt),
+    index("run_owner_role_time").on(t.userId, t.roleId, t.startedAt, t.id),
+  ],
 );
 export const logs = sqliteTable(
   "task_logs",

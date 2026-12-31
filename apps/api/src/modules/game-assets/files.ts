@@ -151,14 +151,22 @@ export function parseJson(bytes: Buffer): unknown {
       keys.pop();
     } else if (ch === '"') {
       const start = i;
+      let escaped = false;
       while (++i < text.length && text[i] !== '"') {
-        if (text[i] === "\\") i++;
+        if (text[i] === "\\") {
+          escaped = true;
+          i++;
+        }
       }
       check(i < text.length);
       let j = i + 1;
       while (j < text.length && /\s/.test(text[j]!)) j++;
       if (text[j] === ":") {
-        const key: string = JSON.parse(text.slice(start, i + 1));
+        // Plain keys need no second JSON parser. Escaped spellings must still
+        // collide with the corresponding plain key in the same object.
+        const key: string = escaped
+          ? JSON.parse(text.slice(start, i + 1))
+          : text.slice(start + 1, i);
         const scope = keys.at(-1);
         check(
           scope &&

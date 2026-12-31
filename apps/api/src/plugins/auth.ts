@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, placeholder } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Env } from "../config/env.js";
@@ -48,24 +48,26 @@ export function createSessions(db: Db, env: Env) {
     digest(env.JWT_ACCESS_SECRET, "access:" + raw);
   const refreshHash = (raw: string) =>
     digest(env.JWT_REFRESH_SECRET, "refresh:" + raw);
+  // Reuse the query plan only. Revocation, suspension and expiry are read
+  // from the current transaction on every guard, including the body recheck.
+  const activeSession = db
+    .select({ session: sessions, user: users })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(
+      and(
+        eq(sessions.accessHash, placeholder("hash")),
+        eq(users.status, "active"),
+        isNull(sessions.revokedAt),
+        gt(sessions.accessUntil, placeholder("now")),
+        gt(sessions.expiresAt, placeholder("now")),
+      ),
+    )
+    .prepare();
   function current(req: FastifyRequest) {
     const raw = req.cookies[accessName];
     if (!raw) throw unauthorized();
-    const now = iso();
-    const row = db
-      .select({ session: sessions, user: users })
-      .from(sessions)
-      .innerJoin(users, eq(users.id, sessions.userId))
-      .where(
-        and(
-          eq(sessions.accessHash, accessHash(raw)),
-          eq(users.status, "active"),
-          isNull(sessions.revokedAt),
-          gt(sessions.accessUntil, now),
-          gt(sessions.expiresAt, now),
-        ),
-      )
-      .get();
+    const row = activeSession.get({ hash: accessHash(raw), now: iso() });
     if (!row) throw unauthorized();
     req.actorId = row.user.id;
     return { ...row, user: currentPlan(db, row.user) };

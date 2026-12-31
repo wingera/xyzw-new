@@ -1,0 +1,1 @@
+CREATE INDEX `run_owner_role_time` ON `task_runs` (`user_id`,`role_id`,`started_at`,`id`);

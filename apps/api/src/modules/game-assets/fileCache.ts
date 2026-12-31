@@ -56,7 +56,11 @@ type StagedFile = {
 // catalog's private SHA-256 references determine which files may be downloaded.
 export class GameFileCache {
   private busy = false;
-  private verified = new Map<GameFileCacheName, string>();
+  private readonly verified = new Map<GameFileCacheName, string>();
+  // Only the three named, opaque launcher files. Collectively retain at most
+  // one maximum-size file, independent of the number of windows or sessions.
+  private readonly bodies = new Map<GameFileCacheName, Buffer>();
+  private readonly readMetadata;
   private readonly delivery = { delivered: 0, revalidated: 0, missed: 0 };
 
   constructor(
@@ -64,15 +68,14 @@ export class GameFileCache {
     private readonly online: boolean,
     private readonly fetchImpl: typeof fetch = globalThis.fetch,
     private readonly h5Enabled = false,
-  ) {}
+  ) {
+    this.readMetadata = catalog.db.prepare<[string], { metadata: string }>(
+      "SELECT metadata FROM file_cache WHERE name=?",
+    );
+  }
 
   private metadata(name: GameFileCacheName) {
-    return this.catalog.db
-      .prepare<
-        [string],
-        { metadata: string }
-      >("SELECT metadata FROM file_cache WHERE name=?")
-      .get(name)?.metadata;
+    return this.readMetadata.get(name)?.metadata;
   }
 
   private entry(name: GameFileCacheName) {
@@ -92,14 +95,30 @@ export class GameFileCache {
     return bytes;
   }
 
-  private verify(name: GameFileCacheName, file: GameFileCacheEntry) {
+  private verify(name: GameFileCacheName, file: GameFileCacheEntry, needBody = false) {
     const path = folder + "/" + objectName(name, file.sha256);
-    const stamp =
-      file.sha256 + "/" + fingerprint(this.catalog.root, path, file.bytes);
-    if (this.verified.get(name) !== stamp) {
-      this.read(name, file);
-      this.verified.set(name, stamp);
+    const signature = () => file.sha256 + "/" + fingerprint(this.catalog.root, path, file.bytes);
+    const stamp = signature();
+    if (this.verified.get(name) === stamp) {
+      const bytes = this.bodies.get(name);
+      if (!needBody || bytes) return bytes;
     }
+    this.bodies.delete(name);
+    this.verified.delete(name);
+    const bytes = this.read(name, file);
+    check(signature() === stamp, "integrity");
+    this.verified.set(name, stamp);
+    if (this.h5Enabled) {
+      let size = bytes.length;
+      for (const body of this.bodies.values()) size += body.length;
+      for (const [key, body] of this.bodies) {
+        if (size <= GAME_FILE_CACHE_MAX_BYTES) break;
+        this.bodies.delete(key);
+        size -= body.length;
+      }
+      this.bodies.set(name, bytes);
+    }
+    return bytes;
   }
 
   // Only advertise verified local files. A broken/absent cache must never
@@ -142,7 +161,10 @@ export class GameFileCache {
         this.delivery.revalidated++;
         return { etag, bytes: null };
       }
-      const bytes = this.read(name, file);
+      // The route passes this read-only buffer straight to Fastify. Admin
+      // downloads still read and verify their own independent copy.
+      const bytes = this.verify(name, file, true);
+      check(bytes, "integrity");
       this.delivery.delivered++;
       return { etag, bytes };
     } catch {
