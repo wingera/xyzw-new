@@ -94,7 +94,7 @@ export function formatPowerDisplay(power: string | null | undefined): string {
 }
 
 /**
- * Formats integer power string into Monster-style Chinese units (兆 / 亿 / 万)
+ * Formats integer power string into Chinese units (亿 / 万)
  * using lossless BigInt division (2 decimal places for scaled units).
  */
 export function formatPowerCompact(
@@ -112,9 +112,6 @@ export function formatPowerCompact(
       const frac = String(scaled % 100n).padStart(2, "0");
       return `${whole.toString()}.${frac}${unit}`;
     };
-    if (val >= 1_000_000_000_000n) {
-      return formatScaled(1_000_000_000_000n, "兆");
-    }
     if (val >= 100_000_000n) {
       return formatScaled(100_000_000n, "亿");
     }

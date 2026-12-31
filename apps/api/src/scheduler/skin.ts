@@ -8,11 +8,12 @@ import { prepareSkinTeam } from "./skin/team.js";
 
 const entry = z.object({
   towerType: id.max(6),
-  actTowerLv: id.max(9),
+  actTowerLv: z.int().min(0).max(9),
   winCnt: z.int().min(0).max(8),
   fighting: z.boolean(),
   pass: z.boolean(),
-});
+}).refine((s) => s.actTowerLv !== 0 || (s.pass && !s.fighting && s.winCnt === 8),
+  { path: ["actTowerLv"] });
 const rewards = flags.nullish().transform((map) => map ?? {});
 const today = z.int().min(0).max(11);
 const tower = z.object({
@@ -27,20 +28,47 @@ const info = z.union([
   tower,
   z.object({ towerData: tower }).transform((t) => t.towerData),
 ]);
-const fightResult = z.object({
+// A defeat can end the run and clear the progress and opponent fields.
+// It can only stop this tower. A win needs independent evidence to advance.
+const outcome = z.object({
+  success: z.literal(true).optional(),
   todayUseTickCnt: today,
+  towerData: z.object({ towerType: entry.shape.towerType }),
+  battleData: z.object({
+    result: z.object({ isWin: z.literal([true, false, 0, 1]) }),
+  }),
+});
+const victory = z.object({
   towerData: entry,
   levelRewardMap: rewards,
   battleData: z.object({
     result: z.object({
-      isWin: z.boolean(),
-      accept: z.object({ ext: z.object({ curHP: z.number().nonnegative() }) }),
+      accept: z.object({ ext: z.object({ curHP: z.literal([0, 0n, "0"]) }) }),
     }),
   }),
 });
 type State = z.infer<typeof tower>;
 type Stage = z.infer<typeof entry>;
 export type SkinReservation = "event.skinEnable" | `event.skinFight.${number}.${number}.${number}`;
+
+// Never expose a game-supplied map key, value or exception through task logs.
+const fightFields = [
+  "success", "todayUseTickCnt", "towerData.towerType", "towerData.actTowerLv",
+  "towerData.winCnt", "towerData.fighting", "towerData.pass", "towerData",
+  "levelRewardMap", "battleData.result.isWin", "battleData.result.accept.ext.curHP",
+  "battleData.result.accept.ext", "battleData.result.accept", "battleData.result", "battleData",
+] as const;
+type FightField = (typeof fightFields)[number];
+function invalidField(error: z.ZodError): FightField | "回包结构" {
+  const path = error.issues[0]?.path;
+  return fightFields.find((name) =>
+    name.split(".").every((part, i) => path?.[i] === part)) ?? "回包结构";
+}
+export class SkinFightUnconfirmed extends Error {
+  constructor(type: number, level: number, field: FightField | "回包结构" | "进度回读") {
+    super(`换皮闯关第 ${type} 塔第 ${level} 关未确认（${field}），本关不重发`);
+  }
+}
 
 function unavailable(error: unknown): error is GameFailure {
   return error instanceof GameFailure && error.rejected &&
@@ -58,7 +86,7 @@ function inProgress(state: State) {
 function advanced(stage: Stage | undefined, type: number, level: number) {
   if (!stage || stage.towerType !== type || stage.winCnt !== level) return false;
   return level === 8
-    ? stage.pass && !stage.fighting && [8, 9].includes(stage.actTowerLv)
+    ? stage.pass && !stage.fighting && [0, 8, 9].includes(stage.actTowerLv)
     : !stage.pass && stage.fighting && stage.actTowerLv === level + 1;
 }
 
@@ -81,8 +109,9 @@ export async function runSkin(
     return next["event.skinEnable"] && slot === next["event.skinFormation"] &&
       day === gameDate() && Date.now() >= opens && Date.now() < closes;
   }
+  const query = () => send("towers_getinfo", { actId });
   const read = async () => {
-    const state = info.parse(await send("towers_getinfo", { actId }));
+    const state = info.parse(await query());
     if (state.actId !== actId) throw new Error("Skin event changed");
     return state;
   };
@@ -170,24 +199,34 @@ export async function runSkin(
       log("换皮闯关本关已尝试，等待新的服务端进度", "warn");
       return;
     }
-    const fight = fightResult.parse(await send("towers_fight", params));
-    const result = fight.battleData.result;
-    if (fight.todayUseTickCnt !== current.todayUseTickCnt ||
-        fight.towerData.towerType !== towerType)
-      throw new Error("Skin fight changed");
-    if (!result.isWin) {
+    const raw = await send("towers_fight", params);
+    const result = outcome.safeParse(raw);
+    if (!result.success)
+      throw new SkinFightUnconfirmed(towerType, level, invalidField(result.error));
+    if (result.data.todayUseTickCnt !== current.todayUseTickCnt)
+      throw new SkinFightUnconfirmed(towerType, level, "todayUseTickCnt");
+    if (result.data.towerData.towerType !== towerType)
+      throw new SkinFightUnconfirmed(towerType, level, "towerData.towerType");
+    if (!result.data.battleData.result.isWin) {
       log(`换皮闯关第 ${towerType} 塔第 ${level} 关未胜，本轮停止`);
       return;
     }
-    if (result.accept.ext.curHP !== 0 || !advanced(fight.towerData, towerType, level) ||
-        !fight.levelRewardMap[key])
-      throw new Error("Skin fight not confirmed");
-    const after = await read();
-    if (after.season !== season || after.todayUseTickCnt !== current.todayUseTickCnt ||
+    const fight = victory.safeParse(raw);
+    if (!fight.success)
+      throw new SkinFightUnconfirmed(towerType, level, invalidField(fight.error));
+    if (!advanced(fight.data.towerData, towerType, level))
+      throw new SkinFightUnconfirmed(towerType, level, "towerData");
+    if (!fight.data.levelRewardMap[key])
+      throw new SkinFightUnconfirmed(towerType, level, "levelRewardMap");
+    // Only a returned but inconsistent snapshot is local to this tower.
+    // Transport, cancellation and session failures still reach the scheduler.
+    const after = info.safeParse(await query()).data;
+    if (!after || after.actId !== actId || after.season !== season ||
+        after.todayUseTickCnt !== current.todayUseTickCnt ||
         after.useTickCnt !== current.useTickCnt || !after.levelRewardMap[key] ||
         !advanced(after.towerData[towerType], towerType, level) ||
-        (level === 8 ? !!inProgress(after) : inProgress(after)?.towerType !== towerType))
-      throw new Error("Skin level not confirmed");
+        Object.values(after.towerData).filter((s) => s.fighting).length !== Number(level < 8))
+      throw new SkinFightUnconfirmed(towerType, level, "进度回读");
     log(`换皮闯关第 ${towerType} 塔第 ${level} 关已回读确认`);
     if (level === 8) return;
     current = after;

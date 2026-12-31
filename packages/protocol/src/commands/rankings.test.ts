@@ -460,4 +460,213 @@ test("parseOpponentProfile validates roleId identity and extracts profile plus h
   assert.throws(() =>
     parseOpponentProfile({ roleInfo: { name: "无身份" } }, 21),
   );
+
+  // battleTeamSlot maps 0..4 to 1..5 while ignoring -1, and extracts fish artifact + pearl skill/slots
+  const slotted = parseOpponentProfile(
+    {
+      roleInfo: {
+        roleId: 21,
+        pearlMap: {
+          11: {
+            artifactId: 1304005,
+            skillId: 1033007,
+            slotMap: {
+              2: { colorId: 5 },
+              1: { colorId: 6 },
+              3: { colorId: 4 },
+            },
+          },
+          12: {
+            artifactId: 1204001,
+            slotMap: { 1: 6, 2: 6 },
+          },
+        },
+        heroes: {
+          101: {
+            heroId: 101,
+            battleTeamSlot: 0,
+            artifactId: 1304005,
+            pearlId: 11,
+          },
+          102: {
+            heroId: 102,
+            battleTeamSlot: 4,
+            artifactId: 1204001,
+            appendSkill: [
+              { skillId: 11015, active: true },
+              { skillId: 1033010, active: true },
+            ],
+          },
+          103: {
+            heroId: 103,
+            battleTeamSlot: -1,
+            artifactId: 0,
+            pearlId: 0,
+            appendSkill: [{ skillId: 11015 }],
+          },
+        },
+      },
+    },
+    21,
+  );
+  assert.equal(slotted.heroesById.get(101)?.slot, 1);
+  assert.equal(slotted.heroesById.get(101)?.artifactId, 1304005);
+  assert.equal(slotted.heroesById.get(101)?.pearlId, 11);
+  assert.equal(slotted.heroesById.get(101)?.pearlSkillId, 1033007);
+  assert.deepEqual(slotted.heroesById.get(101)?.pearlSlotColors, [6, 5, 4]);
+  assert.equal(slotted.heroesById.get(102)?.slot, 5);
+  assert.equal(slotted.heroesById.get(102)?.artifactId, 1204001);
+  assert.equal(slotted.heroesById.get(102)?.pearlId, 12);
+  assert.equal(slotted.heroesById.get(102)?.pearlSkillId, 1033010);
+  assert.deepEqual(slotted.heroesById.get(102)?.pearlSlotColors, [6, 6]);
+  assert.equal(slotted.heroesById.get(103)?.slot, undefined);
+  assert.equal(slotted.heroesById.get(103)?.artifactId, undefined);
+  assert.equal(slotted.heroesById.get(103)?.pearlId, undefined);
+  assert.equal(slotted.heroesById.get(103)?.pearlSkillId, undefined);
+
+  // Zero pearlId inside pearlMap values must not hide map key, explicit hero pearlId=0 must not steal via artifactId,
+  // duplicate artifactIds must not cross-contaminate, explicit skillId=0 must stay empty, inactive appendSkill & attrId=0 slots are ignored
+  const isolated = parseOpponentProfile(
+    {
+      roleInfo: {
+        roleId: 22,
+        pearlMap: {
+          1: {
+            pearlId: 0,
+            artifactId: 13045,
+            skillId: 1033018,
+            slotMap: {
+              1: { attrId: 52, colorId: 6 },
+              2: { attrId: 0, colorId: 5 },
+            },
+          },
+          2: {
+            pearlId: 0,
+            artifactId: 13045,
+            skillId: 1033014,
+            slotMap: { 1: { attrId: 52, colorId: 4 } },
+          },
+          3: {
+            pearlId: 0,
+            artifactId: 11215,
+            skillId: 0,
+            slotMap: { 1: { attrId: 52, colorId: 6 } },
+          },
+        },
+        heroes: {
+          101: {
+            heroId: 101,
+            battleTeamSlot: 0,
+            artifactId: 13045,
+            pearlId: 1,
+          },
+          102: {
+            heroId: 102,
+            battleTeamSlot: 1,
+            artifactId: 13045,
+            pearlId: 0,
+          },
+          103: {
+            heroId: 103,
+            battleTeamSlot: 2,
+            artifactId: 13045,
+          },
+          104: {
+            heroId: 104,
+            battleTeamSlot: 3,
+            artifactId: 11215,
+            pearlId: 3,
+            appendSkill: [{ skillId: 1033014, active: true }],
+          },
+          105: {
+            heroId: 105,
+            battleTeamSlot: 4,
+            artifactId: 11065,
+            pearlId: 0,
+            appendSkill: [{ skillId: 1033014, active: false }],
+          },
+        },
+      },
+    },
+    22,
+  );
+  assert.equal(isolated.heroesById.get(101)?.pearlId, 1);
+  assert.equal(isolated.heroesById.get(101)?.pearlSkillId, 1033018);
+  assert.deepEqual(isolated.heroesById.get(101)?.pearlSlotColors, [6]);
+  assert.equal(isolated.heroesById.get(102)?.pearlId, undefined);
+  assert.equal(isolated.heroesById.get(102)?.pearlSkillId, undefined);
+  assert.equal(isolated.heroesById.get(103)?.pearlId, undefined);
+  assert.equal(isolated.heroesById.get(103)?.pearlSkillId, undefined);
+  assert.equal(isolated.heroesById.get(104)?.pearlId, 3);
+  assert.equal(isolated.heroesById.get(104)?.pearlSkillId, undefined);
+  assert.deepEqual(isolated.heroesById.get(104)?.pearlSlotColors, [6]);
+  assert.equal(isolated.heroesById.get(105)?.pearlId, undefined);
+  assert.equal(isolated.heroesById.get(105)?.pearlSkillId, undefined);
+
+  // Skin extraction across parseOpponent, parseOpponentProfile, and parseDuel
+  const oppWithSkins = parseOpponent(
+    {
+      roleBattleTeam: {
+        roleId: "21",
+        battleTeam: {
+          0: { heroId: 101, skin: 10102 },
+          1: { heroId: 107, skin: -1 },
+          2: { heroId: 113, skin: 113 },
+        },
+      },
+      targetId: 21,
+    },
+    21,
+  );
+  assert.equal(oppWithSkins.heroes[0]?.skinId, 10102);
+  assert.equal(oppWithSkins.heroes[1]?.skinId, undefined);
+  assert.equal(oppWithSkins.heroes[2]?.skinId, undefined);
+
+  const profileWithSkins = parseOpponentProfile(
+    {
+      roleInfo: {
+        roleId: 21,
+        heroes: {
+          101: { heroId: 101, useSkin: 10109, skin: {} },
+          107: { heroId: 107, useSkin: 0, skin: {} },
+        },
+      },
+    },
+    21,
+  );
+  assert.equal(profileWithSkins.heroesById.get(101)?.skinId, 10109);
+  assert.equal(profileWithSkins.heroesById.get(107)?.skinId, undefined);
+
+  const duelWithTeams = parseDuel(
+    {
+      battleData: {
+        leftTeam: {
+          roleId: 1,
+          name: "甲",
+          team: {
+            0: { id: 110, index: 0, level: 6000, star: 30, skin: 11001 },
+            1: { id: 106, index: 1, level: 6000, star: 30, skin: -1 },
+          },
+        },
+        rightTeam: {
+          roleId: 2,
+          name: "乙",
+          team: {
+            0: { id: 107, index: 0, level: 6000, star: 30, skin: 10701 },
+          },
+        },
+        result: { isWin: true, round: 5 },
+      },
+    },
+    "1",
+    2,
+    "2026-12-31T00:00:00.000Z",
+  );
+  assert.deepEqual(duelWithTeams.duel.selfHeroes, [
+    { slot: 1, heroId: 110, level: 6000, star: 30, skinId: 11001 },
+    { slot: 2, heroId: 106, level: 6000, star: 30 },
+  ]);
+  assert.deepEqual(duelWithTeams.duel.opponentHeroes, [
+    { slot: 1, heroId: 107, level: 6000, star: 30, skinId: 10701 },
+  ]);
 });

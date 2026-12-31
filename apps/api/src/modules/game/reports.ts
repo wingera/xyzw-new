@@ -10,9 +10,11 @@ import {
   parseSaltPair,
   parseWarScores,
   parseClubAnnouncement,
+  parseCurrentClub,
   parseBattlefield,
   parseBattlefieldId,
   checkWarScope,
+  hasPeachRecordForDay,
   parsePeachPair,
   parsePeach,
   parseClubRoster,
@@ -44,11 +46,26 @@ function stableId(parts: unknown[]) {
 }
 export const shanghaiDay = (now = Date.now()) =>
   iso(now + 8 * 3600000).slice(0, 10);
+export function shanghaiWeekday(date: string) {
+  return new Date(Date.parse(date + "T00:00:00Z")).getUTCDay();
+}
 export function recentDay(weekday: 0 | 6, now = Date.now()) {
   const today = Date.parse(shanghaiDay(now));
   return iso(
     today - ((new Date(today).getUTCDay() + 7 - weekday) % 7) * 86400000,
   ).slice(0, 10);
+}
+const PEACH_NO_DATA_MESSAGE =
+  "游戏服务拒绝请求（出了点小问题，请尝试重启游戏解决）";
+function isPeachNoDataError(error: unknown) {
+  return (
+    error instanceof GameFailure &&
+    error.rejected &&
+    error.message === PEACH_NO_DATA_MESSAGE
+  );
+}
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 const object = z.record(z.string(), z.unknown());
 const entries = z
@@ -409,6 +426,7 @@ export async function syncWar(
 ) {
   const id = stableId([roleId, mode, date]);
   let sides: Pick<War, "own" | "opponent" | "opponentStatus" | "outcome">;
+  let legionInfoRaw: unknown;
   if (mode === "club_war") {
     const historical = date < shanghaiDay();
     const data = object.parse(
@@ -460,20 +478,66 @@ export async function syncWar(
     }
   } else {
     const day = date.slice(2).replaceAll("-", "");
-    const pair = parsePeachPair(
-      await send("legion_getpayloadtask"),
-      await send("legion_getpayloadrecord"),
-      day,
-    );
+    let task: unknown;
+    let record: unknown;
+    try {
+      task = await send("legion_getpayloadtask");
+      record = await send("legion_getpayloadrecord");
+    } catch (error) {
+      if (isPeachNoDataError(error)) return { count: 0 };
+      throw error;
+    }
+    let pair = parsePeachPair(task, record, day);
+    if (!pair && hasPeachRecordForDay(record, day)) {
+      legionInfoRaw = await send("legion_getinfo");
+      const currentClubId = parseCurrentClub(legionInfoRaw)?.clubId ?? null;
+      pair = parsePeachPair(task, record, day, currentClubId);
+    }
     if (!pair) return { count: 0 };
-    const kills = await send("legion_getpayloadkillrecord", { date: day });
+    let kills: unknown;
+    try {
+      kills = await send("legion_getpayloadkillrecord", { date: day });
+    } catch (error) {
+      if (isPeachNoDataError(error)) return { count: 0 };
+      throw error;
+    }
     checkWarScope(kills, date);
+    if (!isPlainObject(kills)) throw new Error("Invalid peach kill record");
+    const rawMap = kills.recordsMap;
+    if (
+      rawMap == null ||
+      (isPlainObject(rawMap) && Object.keys(rawMap).length === 0)
+    ) {
+      return { count: 0 };
+    }
+    if (isPlainObject(rawMap) && !Object.hasOwn(rawMap, pair.own)) {
+      if (legionInfoRaw === undefined) {
+        legionInfoRaw = await send("legion_getinfo").catch(() => undefined);
+      }
+      const currentClubId =
+        legionInfoRaw !== undefined
+          ? (parseCurrentClub(legionInfoRaw)?.clubId ?? null)
+          : null;
+      if (
+        currentClubId &&
+        currentClubId !== pair.enemy.id &&
+        Object.hasOwn(rawMap, currentClubId)
+      ) {
+        pair = { ...pair, own: currentClubId };
+      } else if (Object.hasOwn(rawMap, pair.enemy.id)) {
+        return { count: 0 };
+      }
+    }
     sides = parsePeach(kills, pair);
     if (!sides.own.memberCount) return { count: 0 };
   }
   if (!sides.own.name || sides.own.members.some((m) => !m.avatarUrl)) {
     try {
-      const roster = parseClubRoster(await send("legion_getinfo"));
+      const roster = parseClubRoster(
+        legionInfoRaw !== undefined
+          ? legionInfoRaw
+          : await send("legion_getinfo"),
+      );
       if (!sides.own.id || sides.own.id === roster.clubId) {
         const avatarMap = new Map(
           roster.items.map((item) => [item.playerId, safeAvatarUrl(item.avatarUrl)]),

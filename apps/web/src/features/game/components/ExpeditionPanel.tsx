@@ -48,7 +48,9 @@ import {
   SaltMapSnapshot,
   type SaltMapData,
 } from "@/features/game/components/SaltMapSnapshot";
+import { WeekdayDatePicker } from "@/features/game/components/war/WeekdayDatePicker";
 import {
+  getMostRecentShanghaiWeekday,
   getRecentShanghaiWeekdays,
   getTodayShanghaiDate,
 } from "@/features/game/reportCanvasExport";
@@ -108,12 +110,10 @@ export function ExpeditionPanel({ role }: ExpeditionPanelProps) {
 
   const [campaignTab, setCampaignTab] = useState<CampaignSubTab>("logs");
 
-  const [saltDate, setSaltDate] = useState("");
-  const [saltIncludeAnnouncements, setSaltIncludeAnnouncements] =
-    useState(false);
-  const [peachDate, setPeachDate] = useState("");
-  const [peachIncludeAnnouncements, setPeachIncludeAnnouncements] =
-    useState(false);
+  const [saltDate, setSaltDate] = useState(() => getMostRecentShanghaiWeekday(6));
+  const [saltIncludeAnnouncements, setSaltIncludeAnnouncements] = useState(false);
+  const [peachDate, setPeachDate] = useState(() => getMostRecentShanghaiWeekday(0));
+  const [peachIncludeAnnouncements, setPeachIncludeAnnouncements] = useState(false);
   const [apexRes, setApexRes] = useState<ActionResponse | null>(null);
   const [saltViewTab, setSaltViewTab] = useState<"live" | "map">("live");
   const [saltStandings, setSaltStandings] = useState<
@@ -741,13 +741,12 @@ export function ExpeditionPanel({ role }: ExpeditionPanelProps) {
             <p className="text-[12px] leading-5 text-[var(--ink-secondary)]">
               同步蟠桃园双方成员战报（留空默认最近周日）或同步/执行营地自动挑战与领奖。
             </p>
-            <Input
-              type="date"
-              max={todayShanghai}
+            <WeekdayDatePicker
+              weekday={0}
+              maxDate={todayShanghai}
               value={peachDate}
-              onChange={(e) => setPeachDate(e.target.value)}
-              aria-label="选择蟠桃日期"
-              className="font-mono text-xs"
+              onChange={setPeachDate}
+              ariaLabel="选择蟠桃周日日期"
             />
             <div className="flex flex-wrap items-center gap-1 text-[11px]">
               <span className="text-[var(--ink-muted)]">最近周日：</span>

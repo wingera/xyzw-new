@@ -15,8 +15,7 @@ import {
 import { remainingFreeAttempts } from "../modules/game/resources/freeAttempts.js";
 import { monthlyPeriod } from "../modules/game/monthly.js";
 import { readBatchBalances } from "../modules/game/resources.js";
-import { dataVersion, type Definitions } from "./automation/definitions.js";
-import { state } from "./dailyState.js";
+import { dataVersion, midnight, type Definitions } from "./automation/definitions.js";
 import { GameFailure } from "./gameFailure.js";
 import type { Settings } from "./shops.js";
 
@@ -231,9 +230,23 @@ export async function runProgress(
 }
 
 const gachaRule = z.object({
-  gachaFreeDay: z.array(z.int().min(1).max(7)).min(1).max(7),
+  gachaFreeDay: z.array(z.int().min(1).max(7)).min(1).max(7)
+    .refine((days) => new Set(days).size === days.length),
   gachaFreeNum: z.literal(1),
 });
+const gachaStats = z.object({ "gacha:free": uint.optional() });
+const gachaProfile = z.object({
+  role: z.object({
+    dailyTask: z.object({ dailyTime: uint.positive() }),
+    statistics: gachaStats,
+    statisticsTime: gachaStats.optional(),
+  }),
+});
+export class GachaUnconfirmed extends Error {
+  constructor() {
+    super("免费扭蛋抽取后未能确认当日记录，今日不再尝试");
+  }
+}
 const WEEKDAY_NAMES = ["", "一", "二", "三", "四", "五", "六", "日"] as const;
 
 function parseGachaConstant(raw: unknown) {
@@ -258,6 +271,10 @@ export async function runFreeGacha(
   log: (message: string, level?: "warn") => void,
   definitions: Definitions,
 ): Promise<"done" | "skipped"> {
+  const day = gameDate();
+  const start = midnight(day) / 1000;
+  if (stamp < start || stamp > Date.now() / 1000 + 300 ||
+      weekday !== new Date(Date.now() + 28800000).getUTCDay()) return "skipped";
   const version = dataVersion.safeParse(
     await send("system_getdatabundlever"),
   ).data;
@@ -266,8 +283,8 @@ export async function runFreeGacha(
     return "skipped";
   }
   const rules = await definitions(version.dataBundleVer).catch(() => undefined);
-  if (!rules) {
-    log("未能读取游戏配置表，跳过免费扭蛋", "warn");
+  if (!rules || rules.COMMIT_ID !== version.dataBundleVer) {
+    log("未能核实同版游戏配置，跳过免费扭蛋", "warn");
     return "skipped";
   }
   const active = parseGachaConstant(rules.GachaConstant);
@@ -289,32 +306,36 @@ export async function runFreeGacha(
     );
     return "skipped";
   }
-  const available = (ts: number | undefined) => (ts ?? 0) < stamp;
-  const before = z
-    .object({ role: state })
-    .parse(await send("role_getroleinfo")).role;
-  if (
-    !before.statistics ||
-    before.dailyTask?.dailyTime !== stamp ||
-    !available(before.statistics["gacha:free"]) ||
-    !available(before.statisticsTime?.["gacha:free"]) ||
-    !settings()["event.gachaWorkshop"] ||
-    !reserve()
-  )
+  const read = async () => gachaProfile.safeParse(await send("role_getroleinfo")).data?.role;
+  const before = await read();
+  if (!before || before.dailyTask.dailyTime !== stamp || gameDate() !== day) {
+    log("未核实当日免费扭蛋进度，已跳过", "warn");
     return "skipped";
-  await send("gacha_drawreward", { num: 1, isGroup: false });
-  const after = z
-    .object({ role: state })
-    .parse(await send("role_getroleinfo")).role;
-  const nowSec = Date.now() / 1000;
-  const maxAllowed = Math.min(stamp + 86400, nowSec + 300);
-  const statAt = after.statistics?.["gacha:free"];
-  const timeAt = after.statisticsTime?.["gacha:free"];
-  const confirmed =
-    (statAt !== undefined && statAt >= stamp && statAt <= maxAllowed) ||
-    (timeAt !== undefined && timeAt >= stamp && timeAt <= maxAllowed);
-  if (after.dailyTask?.dailyTime !== stamp || !confirmed)
-    throw Error("Free gacha not confirmed");
+  }
+  const value = before.statistics["gacha:free"];
+  const time = before.statisticsTime?.["gacha:free"];
+  // Sparse maps omit unused counters. A positive counter without a dated
+  // reset is ambiguous, even when it is numerically below a Unix timestamp.
+  if ((value ?? 0) >= start || (time ?? 0) >= start) {
+    log("今日免费扭蛋已有抽取记录，已跳过");
+    return "skipped";
+  }
+  if ((value === undefined && !before.statisticsTime) ||
+      (value && value < 1_000_000_000 && (time ?? 0) < 1_000_000_000)) {
+    log("免费扭蛋次数缺少可核实的日期，已跳过", "warn");
+    return "skipped";
+  }
+  if (!settings()["event.gachaWorkshop"] || !reserve()) return "skipped";
+  const ack = z.object({ success: z.literal(true).optional() }).safeParse(
+    await send("gacha_drawreward", { num: 1, isGroup: false }),
+  );
+  const after = await read();
+  const confirmed = [after?.statistics["gacha:free"], after?.statisticsTime?.["gacha:free"]]
+    .some((at) => at !== undefined && at >= stamp && at < start + 86400 &&
+      at <= Date.now() / 1000 + 300);
+  if (!ack.success || after?.dailyTask.dailyTime !== stamp || gameDate() !== day || !confirmed)
+    throw new GachaUnconfirmed();
+  log("免费扭蛋已抽取 1 次，已回读确认");
   return "done";
 }
 

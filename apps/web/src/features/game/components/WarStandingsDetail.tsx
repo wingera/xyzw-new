@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ImageDown, RefreshCw, Search, Shield, Users } from "lucide-react";
+import { ImageDown, Search } from "lucide-react";
 import type { z } from "zod";
-import type { WarReportSchema } from "@xyzw/contracts";
-import { UnorderedHeroGrid } from "@/features/game/components/LineupFormationBoard";
+import type { PeachTeam, WarReportSchema } from "@xyzw/contracts";
 import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -11,6 +10,12 @@ import { Tabs } from "@/components/ui/Tabs";
 import { fetchPeachLineup } from "@/features/game/api";
 import { exportWarReportPng } from "@/features/game/reportCanvasExport";
 import { PeachDuelSeries } from "./DuelSeriesControls";
+import {
+  PeachAutoLineupBar,
+  PeachInlineLineupCell,
+  PeachLineupSpotlightCard,
+  usePeachAutoLineups,
+} from "./war/PeachOpponentLineupViews";
 import { WarMemberAvatar } from "./war/WarMemberAvatar";
 import { WarTopRankComparisonPanel } from "./war/WarTopRankComparisonPanel";
 import {
@@ -19,7 +24,6 @@ import {
   createPeachLineupController,
   formatAllianceHint,
   formatKillDeathRatio,
-  formatLosslessPower,
   formatShanghaiDateTime,
   formatWarAnnouncementSummary,
   formatWarOutcome,
@@ -202,8 +206,11 @@ function MemberTable({
   mode,
   allowPeachLineupQuery,
   lineupLoading,
+  batchLineupLoading,
+  lineupsByMember,
   activeLineupMemberId,
   onQueryPeachLineup,
+  onInspectPeachLineup,
 }: {
   label: string;
   members: MemberRow[];
@@ -212,8 +219,11 @@ function MemberTable({
   mode: WarReportDetail["mode"];
   allowPeachLineupQuery: boolean;
   lineupLoading: boolean;
+  batchLineupLoading?: boolean;
+  lineupsByMember?: Record<string, PeachTeam | null>;
   activeLineupMemberId: string | null;
   onQueryPeachLineup?: (member: MemberRow) => void;
+  onInspectPeachLineup?: (member: MemberRow, team: PeachTeam) => void;
 }) {
   const hasDeaths = members.some((m) => m.deaths !== undefined);
   const hasBuildings = members.some((m) => m.buildings !== undefined);
@@ -347,24 +357,21 @@ function MemberTable({
                     )}
                     {allowPeachLineupQuery && (
                       <td className="px-2.5 py-2 text-right font-sans">
-                        {canQueryThisMember ? (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            disabled={lineupLoading}
-                            onClick={() => onQueryPeachLineup?.(m)}
-                          >
-                            <Users className="h-3 w-3" />
-                            {lineupLoading && isActiveMember
-                              ? "查询中..."
-                              : "查询当前阵容"}
-                          </Button>
-                        ) : (
-                          <span className="text-[10px] text-[var(--ink-muted)]">
-                            不可查
-                          </span>
-                        )}
+                        <PeachInlineLineupCell
+                          memberId={m.id}
+                          canQuery={canQueryThisMember}
+                          hasEntry={Boolean(
+                            m.id &&
+                              lineupsByMember &&
+                              Object.hasOwn(lineupsByMember, m.id)
+                          )}
+                          team={m.id ? lineupsByMember?.[m.id] : undefined}
+                          batchLoading={Boolean(batchLineupLoading)}
+                          singleLoading={lineupLoading}
+                          isActiveMember={isActiveMember}
+                          onQuery={() => onQueryPeachLineup?.(m)}
+                          onInspect={(team) => onInspectPeachLineup?.(m, team)}
+                        />
                       </td>
                     )}
                   </tr>
@@ -395,9 +402,34 @@ export function WarStandingsDetail({
   const [queriedMemberName, setQueriedMemberName] = useState<string | null>(
     null
   );
+  const [inspectedLineup, setInspectedLineup] = useState<{
+    memberId: string;
+    memberName: string;
+    team: PeachTeam;
+    checkedAt: string;
+  } | null>(null);
   const [lineupState, setLineupState] = useState<PeachLineupState>(() =>
     createEmptyPeachLineupState(report.roleId, report.id, report.updatedAt)
   );
+
+  const allowPeachLineupQuery =
+    !roleMismatch && report.mode === "peach" && Boolean(report.opponent);
+  const opponentMemberIds = useMemo(
+    () =>
+      (report.opponent?.members ?? [])
+        .map((m) => m.id)
+        .filter((id): id is string => typeof id === "string"),
+    [report.opponent]
+  );
+  const autoLineups = usePeachAutoLineups({
+    enabled: allowPeachLineupQuery,
+    roleId: report.roleId,
+    reportId: report.id,
+    updatedAt: report.updatedAt,
+    memberIds: opponentMemberIds,
+  });
+  const setAutoMemberTeamRef = useRef(autoLineups.setMemberTeam);
+  setAutoMemberTeamRef.current = autoLineups.setMemberTeam;
 
   const lineupCtrlRef = useRef<PeachLineupController | null>(null);
 
@@ -409,6 +441,7 @@ export function WarStandingsDetail({
     );
     setLineupState(emptyState);
     setQueriedMemberName(null);
+    setInspectedLineup(null);
 
     if (roleMismatch) {
       lineupCtrlRef.current = null;
@@ -423,6 +456,9 @@ export function WarStandingsDetail({
       onStateChange: (next) => {
         if (isLineupStateForReport(next, report)) {
           setLineupState(next);
+          if (next.data) {
+            setAutoMemberTeamRef.current(next.data.memberId, next.data.team);
+          }
         }
       },
     });
@@ -452,8 +488,6 @@ export function WarStandingsDetail({
     : null;
 
   const effectiveSide: SideView = !hasOpponent && side !== "own" ? "own" : side;
-  const allowPeachLineupQuery =
-    report.mode === "peach" && Boolean(report.opponent);
   const outcomeMeta =
     report.mode === "peach" ? formatWarOutcome(report.outcome) : null;
   const announcementSummary = formatWarAnnouncementSummary(report);
@@ -462,11 +496,13 @@ export function WarStandingsDetail({
     setSide(nextSide);
     lineupCtrlRef.current?.clear();
     setQueriedMemberName(null);
+    setInspectedLineup(null);
   };
 
   const handleRefreshReport = () => {
     lineupCtrlRef.current?.clear();
     setQueriedMemberName(null);
+    setInspectedLineup(null);
     onRefreshReport?.();
   };
 
@@ -478,11 +514,24 @@ export function WarStandingsDetail({
     ) {
       return;
     }
+    setInspectedLineup(null);
     setQueriedMemberName(member.name ?? member.id);
     void lineupCtrlRef.current?.query({
       reportId: report.id,
       expectedUpdatedAt: report.updatedAt,
       memberId: member.id,
+    });
+  };
+
+  const handleInspectPeachLineup = (member: MemberRow, team: PeachTeam) => {
+    if (!member.id) return;
+    lineupCtrlRef.current?.clear();
+    setQueriedMemberName(null);
+    setInspectedLineup({
+      memberId: member.id,
+      memberName: member.name ?? member.id,
+      team,
+      checkedAt: autoLineups.checkedAt ?? report.updatedAt,
     });
   };
 
@@ -549,99 +598,36 @@ export function WarStandingsDetail({
         )}
       </div>
 
-      {/* Peach opponent current lineup result / error box */}
-      {allowPeachLineupQuery &&
-        (effectiveLineupState.loading ||
-          effectiveLineupState.error ||
-          effectiveLineupState.data) && (
-          <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Shield className="h-4 w-4 text-[var(--accent-primary)]" />
-                <span className="font-semibold text-[var(--ink-primary)]">
-                  对手当前阵容
-                </span>
-                <Badge tone="accent">当前阵容（实时）</Badge>
-                {effectiveLineupState.activeMemberId && (
-                  <span className="font-mono text-[11px] text-[var(--ink-secondary)]">
-                    {effectiveQueriedMemberName ??
-                      effectiveLineupState.activeMemberId}{" "}
-                    (#
-                    {effectiveLineupState.activeMemberId})
-                  </span>
-                )}
-              </div>
-              {!effectiveLineupState.loading && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    lineupCtrlRef.current?.clear();
-                    setQueriedMemberName(null);
-                  }}
-                  className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
-                >
-                  清除结果
-                </button>
-              )}
-            </div>
-
-            {effectiveLineupState.loading ? (
-              <div className="py-2 text-xs text-[var(--ink-muted)]">
-                正在连接游戏服查询该对手当前阵容（可能顶号，请勿重复点击）...
-              </div>
-            ) : effectiveLineupState.error ? (
-              <Alert tone="danger">
-                <div className="space-y-2">
-                  <p>{effectiveLineupState.error}</p>
-                  {effectiveLineupState.staleReport && onRefreshReport && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={handleRefreshReport}
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      重新读取战报
-                    </Button>
-                  )}
-                </div>
-              </Alert>
-            ) : effectiveLineupState.data ? (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
-                  <span>
-                    查询时间：
-                    {formatShanghaiDateTime(
-                      effectiveLineupState.data.checkedAt
-                    )}
-                  </span>
-                  <span>来源：实时当前阵容（非比赛当日历史）</span>
-                </div>
-                {effectiveLineupState.data.team === null ? (
-                  <Alert tone="warn">
-                    无法确认该对手的当前阵容（服务端返回空或未核实到可用阵容数据）。
-                  </Alert>
-                ) : (
-                  <div className="space-y-2 rounded-[10px] bg-[var(--surface-panel)] p-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] text-[var(--ink-secondary)]">
-                        阵容战力（无损十进制）：
-                      </span>
-                      <span className="font-mono text-[13px] font-semibold text-[var(--accent-primary)] tabular-nums">
-                        {formatLosslessPower(
-                          effectiveLineupState.data.team.teamPower
-                        )}
-                      </span>
-                    </div>
-                    <UnorderedHeroGrid
-                      heroIds={effectiveLineupState.data.team.heroes}
-                    />
-                  </div>
-                )}
-              </div>
-            ) : null}
-          </div>
-        )}
+      {/* Peach opponent auto-query bar + spotlight card */}
+      {allowPeachLineupQuery && (
+        <>
+          <PeachAutoLineupBar
+            autoState={autoLineups}
+            onRefreshReport={onRefreshReport ? handleRefreshReport : undefined}
+          />
+          <PeachLineupSpotlightCard
+            roleId={report.roleId}
+            lineupState={effectiveLineupState}
+            queriedMemberName={effectiveQueriedMemberName}
+            inspected={inspectedLineup}
+            onClear={() => {
+              lineupCtrlRef.current?.clear();
+              setQueriedMemberName(null);
+              setInspectedLineup(null);
+            }}
+            onRefreshSingle={() => {
+              const targetId =
+                effectiveLineupState.activeMemberId ??
+                inspectedLineup?.memberId;
+              const targetMember = report.opponent?.members.find(
+                (m) => m.id === targetId
+              );
+              if (targetMember) handleQueryPeachLineup(targetMember);
+            }}
+            onRefreshReport={onRefreshReport ? handleRefreshReport : undefined}
+          />
+        </>
+      )}
 
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -715,8 +701,15 @@ export function WarStandingsDetail({
             mode={report.mode}
             allowPeachLineupQuery={allowPeachLineupQuery}
             lineupLoading={effectiveLineupState.loading}
-            activeLineupMemberId={effectiveLineupState.activeMemberId}
+            batchLineupLoading={autoLineups.loading}
+            lineupsByMember={autoLineups.byMember}
+            activeLineupMemberId={
+              effectiveLineupState.activeMemberId ??
+              inspectedLineup?.memberId ??
+              null
+            }
             onQueryPeachLineup={handleQueryPeachLineup}
+            onInspectPeachLineup={handleInspectPeachLineup}
           />
         </div>
       ) : effectiveSide === "opponent" && report.opponent ? (
@@ -728,8 +721,15 @@ export function WarStandingsDetail({
           mode={report.mode}
           allowPeachLineupQuery={allowPeachLineupQuery}
           lineupLoading={effectiveLineupState.loading}
-          activeLineupMemberId={effectiveLineupState.activeMemberId}
+          batchLineupLoading={autoLineups.loading}
+          lineupsByMember={autoLineups.byMember}
+          activeLineupMemberId={
+            effectiveLineupState.activeMemberId ??
+            inspectedLineup?.memberId ??
+            null
+          }
           onQueryPeachLineup={handleQueryPeachLineup}
+          onInspectPeachLineup={handleInspectPeachLineup}
         />
       ) : (
         <MemberTable

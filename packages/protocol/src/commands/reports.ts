@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseDuelTeamHeroes } from "./heroAppearance.js";
 
 const uint = z.union([
   z.int().nonnegative(),
@@ -18,9 +19,15 @@ const id = z.union([
     .transform(String),
 ]);
 const name = z.string().trim().min(1).max(100);
+const optionalRosterName = z
+  .string()
+  .trim()
+  .max(100)
+  .nullish()
+  .transform((v) => (v ? v : undefined));
 const roster = z.object({
   roleId: id.optional(),
-  name: name.optional(),
+  name: optionalRosterName,
   headImg: z.string().max(1024).nullish(),
   headUrl: z.string().max(1024).nullish(),
   avatar: z.string().max(1024).nullish(),
@@ -36,10 +43,10 @@ const salt = roster
   .refine((row) => row.roleId || row.name);
 const peach = roster
   .extend({
-    roleInfo: roster.optional(),
-    killCnt: uint,
-    reviveCnt: uint.optional(),
-    mCKCnt: uint.optional(),
+    roleInfo: roster.nullish(),
+    killCnt: uint.nullish().transform((v) => v ?? 0),
+    reviveCnt: uint.nullish().transform((v) => v ?? undefined),
+    mCKCnt: uint.nullish().transform((v) => v ?? undefined),
   })
   .refine(
     (row) =>
@@ -192,27 +199,59 @@ export function parseSaltOpponent(
 ) {
   return parseSaltPair(data, own)?.opponent ?? null;
 }
-export function parsePeachPair(task: unknown, record: unknown, day: string) {
+export function hasPeachRecordForDay(record: unknown, day: string) {
+  const { enemyLegionMap } = z
+    .object({
+      enemyLegionMap: z.record(z.string(), z.unknown()).nullish(),
+    })
+    .parse(record);
+  if (!enemyLegionMap || !Object.hasOwn(enemyLegionMap, day)) return false;
+  const rawEnemy = enemyLegionMap[day];
+  if (rawEnemy == null) return false;
+  const enemy = z
+    .object({ id: z.union([id, z.literal(0), z.literal("0")]) })
+    .parse(rawEnemy);
+  return enemy.id !== 0 && enemy.id !== "0";
+}
+export function parsePeachPair(
+  task: unknown,
+  record: unknown,
+  day: string,
+  fallbackOwnClubId?: string | null,
+) {
   const rawOwn = z
-    .object({ firstLegionId: z.union([id, z.literal(-1), z.literal(0)]) })
+    .object({
+      firstLegionId: z.union([id, z.int().nonpositive()]).nullish(),
+    })
     .parse(task).firstLegionId;
-  if (rawOwn === -1 || rawOwn === 0) return null;
-  const own = rawOwn;
   const { enemyLegionMap, result } = z
     .object({
-      enemyLegionMap: z.record(z.string(), z.unknown()),
+      enemyLegionMap: z.record(z.string(), z.unknown()).nullish(),
       result: z.record(z.string(), z.unknown()).nullish(),
     })
     .parse(record);
-  if (!Object.hasOwn(enemyLegionMap, day)) return null;
+  if (!enemyLegionMap || !Object.hasOwn(enemyLegionMap, day)) return null;
+  const rawEnemy = enemyLegionMap[day];
+  if (rawEnemy == null) return null;
   const enemy = z
-    .object({ id, name: name.optional() })
-    .parse(enemyLegionMap[day]);
+    .object({
+      id: z.union([id, z.literal(0), z.literal("0")]),
+      name: optionalRosterName,
+    })
+    .parse(rawEnemy);
+  if (enemy.id === 0 || enemy.id === "0") return null;
+  const own =
+    typeof rawOwn === "string"
+      ? rawOwn
+      : fallbackOwnClubId
+        ? id.parse(fallbackOwnClubId)
+        : null;
+  if (!own) return null;
   if (enemy.id === own) throw new Error("Invalid club pair");
   const won = result?.[day];
   return {
     own,
-    enemy,
+    enemy: { id: enemy.id, ...(enemy.name ? { name: enemy.name } : {}) },
     outcome:
       typeof won === "boolean"
         ? won
@@ -231,7 +270,7 @@ export function parsePeach(
   function side(club: string, label: string | null, optional = false) {
     const entry = recordsMap[club];
     const rows =
-      optional && entry === undefined
+      optional && (entry === undefined || entry === null)
         ? []
         : z.array(peach).max(500).parse(entry);
     const { sum, ...team } = totals(
@@ -507,6 +546,7 @@ const duelTeam = side.extend({
   headImg: rawDuelAvatar,
   headUrl: rawDuelAvatar,
   avatarUrl: rawDuelAvatar,
+  team: z.unknown().optional(),
 });
 const duelSide = duelTeam.extend({
   teamInfo: z.unknown().optional(),
@@ -694,6 +734,12 @@ export function parseDuel(
     battle.accept?.headUrl,
     battle.accept?.avatarUrl,
   );
+  const selfHeroes = parseDuelTeamHeroes(
+    battle.leftTeam?.team ?? battle.sponsor?.team,
+  );
+  const opponentHeroes = parseDuelTeamHeroes(
+    battle.rightTeam?.team ?? battle.accept?.team,
+  );
   return {
     opponentName,
     opponentServer:
@@ -724,6 +770,8 @@ export function parseDuel(
         null,
       ...(selfAvatarUrl ? { selfAvatarUrl } : {}),
       ...(opponentAvatarUrl ? { opponentAvatarUrl } : {}),
+      ...(selfHeroes ? { selfHeroes } : {}),
+      ...(opponentHeroes ? { opponentHeroes } : {}),
       selfDefeated: ownSurv.defeated,
       opponentDefeated: otherSurv.defeated,
       timeSource: timestamp ? "game" : "observed",

@@ -591,6 +591,7 @@ export const commands = {
       bottleType: z.literal(0),
       includeHero: z.literal(true),
       includeHeroDetail: z.literal(true),
+      includePearl: z.literal(true).optional(),
     }),
     response,
   },

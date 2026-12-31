@@ -3,8 +3,10 @@ import test, { type TestContext } from "node:test";
 import { commands } from "@xyzw/protocol";
 import { RoleSettingValuesSchema } from "@xyzw/contracts";
 import type { Send } from "../../modules/game/actions.js";
+import { automationFixture } from "../../test/automation.js";
+import { daily } from "../daily.js";
 import { GameFailure } from "../gameFailure.js";
-import { runSkin, type SkinReservation } from "../skin.js";
+import { runSkin, SkinFightUnconfirmed, type SkinReservation } from "../skin.js";
 import { skinEvent } from "./event.js";
 import type { Rules } from "../automation/definitions.js";
 
@@ -326,4 +328,135 @@ test("skin aborts before a new start when a verified manual run appeared during 
   await h.run();
   assert.deepEqual(h.writes(), []);
   assert.equal(h.attempts.size, 0);
+});
+
+test("an explicit defeat can clear the stage and omit HP, without another write", async (t) => {
+  const h = setup(t);
+  h.resume();
+  h.model.lose = true;
+  h.model.hooks.towers_fight = () => ({
+    todayUseTickCnt: 1, towerData: { towerType: 5, actTowerLv: 0 },
+    battleData: { result: { isWin: false } },
+  });
+  await h.run();
+  assert.match(h.messages.at(-1)!, /第 3 关未胜/);
+  await h.run();
+  assert.deepEqual(h.writes(), ["towers_fight"]);
+  assert.equal(h.calls.filter((c) => c === "towers_getinfo").length, 2);
+});
+
+test("an explicit numeric loss still has to belong to this tower and attempt", async (t) => {
+  const h = setup(t);
+  h.resume();
+  h.model.lose = true;
+  const reply = {
+    todayUseTickCnt: 2, towerData: { towerType: 5 }, battleData: { result: { isWin: 0 } },
+  };
+  h.model.hooks.towers_fight = () => reply;
+  await assert.rejects(h.run(), /todayUseTickCnt/);
+  h.resume(5, 3);
+  reply.todayUseTickCnt = 1;
+  reply.towerData.towerType = 3;
+  await assert.rejects(h.run(), /towerData.towerType/);
+  h.resume(5, 4);
+  reply.towerData.towerType = 5;
+  await h.run();
+  assert.match(h.messages.at(-1)!, /第 5 关未胜/);
+});
+
+test("a malformed readback is scoped to the tower, a disconnected readback is fatal", async (t) => {
+  const h = setup(t);
+  h.resume();
+  let reads = 0;
+  h.model.hooks.towers_getinfo = (body) => {
+    if (++reads === 2) return { towerData: null };
+    if (reads === 4) throw new GameFailure("等待游戏回包时连接断开");
+    return body;
+  };
+  await assert.rejects(h.run(), SkinFightUnconfirmed);
+  await assert.rejects(h.run(), GameFailure);
+  assert.deepEqual(h.writes(), ["towers_fight", "towers_fight"]);
+  assert.ok(h.attempts.has("event.skinFight.5.1.3"));
+  assert.ok(h.attempts.has("event.skinFight.5.1.4"));
+});
+
+for (const curHP of ["0", 0n]) {
+  test("terminal zero level requires eight wins and an independently cleared tower with " +
+    typeof curHP + " HP", async (t) => {
+    const h = setup(t);
+    h.resume(5, 7);
+    h.model.hooks.towers_fight = () => {
+      h.state.towerData[5]!.actTowerLv = 0;
+      return {
+        todayUseTickCnt: 1, towerData: h.state.towerData[5], levelRewardMap: { 5008: true },
+        battleData: { result: { isWin: 1, accept: { ext: { curHP } } } },
+      };
+    };
+    await h.run();
+    assert.match(h.messages.at(-1)!, /第 8 关已回读确认/);
+    assert.equal(h.calls.at(-1), "towers_getinfo");
+    assert.deepEqual(h.writes(), ["towers_fight"]);
+  });
+}
+
+for (const bad of ["isWin", "curHP", "actTowerLv", "levelRewardMap", "success"] as const) {
+  test("invalid victory reports only safe fields and never repeats the fight: " + bad, async (t) => {
+    const h = setup(t);
+    h.resume();
+    h.model.hooks.towers_fight = () => ({
+      success: bad !== "success", todayUseTickCnt: 1,
+      towerData: { ...h.state.towerData[5], actTowerLv: bad === "actTowerLv" ? 0 : 4 },
+      levelRewardMap: bad === "levelRewardMap" ? { PRIVATE_MARKER: true } : { 5003: true },
+      battleData: { result: {
+        isWin: bad === "isWin" ? "false" : true,
+        accept: { ext: { curHP: bad === "curHP" ? "PRIVATE_MARKER" : 0 } },
+      } },
+    });
+    await assert.rejects(h.run(), (err) => {
+      assert.ok(err instanceof SkinFightUnconfirmed);
+      assert.ok(err.message.includes(bad));
+      assert.ok(!err.message.includes("PRIVATE_MARKER"));
+      return true;
+    });
+    h.resume();
+    await h.run();
+    assert.deepEqual(h.writes(), ["towers_fight"]);
+    assert.equal(h.attempts.size, 1);
+  });
+}
+
+test("a bad fight isolates only the tower, reports partial failure and leaves later daily tasks enabled", async (t) => {
+  const f = automationFixture(t, "2026-12-29T08:00:00+08:00");
+  const settings = RoleSettingValuesSchema.parse({
+    "event.skinEnable": true, "event.reserveMatchGold": true, "event.gachaWorkshop": true,
+  });
+  const rules = { ...config(), GachaConstant: f.rules.GachaConstant };
+  const calls: string[] = [];
+  const send: Send = async (cmd) => {
+    calls.push(cmd);
+    if (cmd === "role_getroleinfo") return { role: structuredClone(f.actor) };
+    if (cmd === "system_getdatabundlever") return { dataBundleVer: rules.COMMIT_ID };
+    if (cmd === "gacha_drawreward") {
+      f.actor.statisticsTime["gacha:free"] = Math.floor(Date.now() / 1000);
+      return {};
+    }
+    if (cmd === "towers_getinfo") return {
+      actId, season: 41, todayUseTickCnt: 1, useTickCnt: 0, towerData: { 5: stage(5, 2, true) },
+    };
+    if (cmd === "towers_fight") return {
+      todayUseTickCnt: 1, towerData: stage(5, 3, true), levelRewardMap: { 5003: true },
+      battleData: { result: { isWin: true, accept: { ext: {} } } },
+    };
+    if (cmd === "pkroom_getfightroominfo") return { roomInfo: null };
+    assert.fail(cmd);
+  };
+  const run = () => daily(f.db, f.role.id, () => settings, send,
+    (message) => f.logs.push(message), undefined, async () => rules);
+  assert.match((await run())!, /部分失败.*第 5 塔第 3 关.*curHP/);
+  assert.ok(f.logs.some((m) => m.includes("继续其余任务")));
+  assert.ok(calls.indexOf("gacha_drawreward") < calls.indexOf("towers_fight"));
+  assert.ok(calls.indexOf("pkroom_getfightroominfo") > calls.indexOf("towers_fight"));
+  await run();
+  for (const cmd of ["towers_fight", "gacha_drawreward"])
+    assert.equal(calls.filter((c) => c === cmd).length, 1);
 });

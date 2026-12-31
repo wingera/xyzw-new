@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseCampTeam, parseCampRoster } from "./camp.js";
+import { parseCampTeam, parsePeachTeam, parseCampRoster } from "./camp.js";
 
 test("B1 camp roster retains counters, nulls and tier without raw profiles", () => {
   const rows = {
@@ -78,4 +78,51 @@ test("B1 team power preserves large integers, rejects ambiguous hero and owner i
     { 5: 1 },
   ])
     assert.throws(() => parseCampTeam(team(rows), 42));
+
+  // Real Role_GetTargetTeamResp shape: teamInfo.team with roleId, power, and untrusted redQuenchCnt
+  const liveResp = {
+    teamInfo: {
+      roleId: 337016382,
+      power: 12833420420,
+      team: {
+        0: { id: 110, power: 2808870010, redQuenchCnt: 0 },
+        1: { id: 106, power: 3027110067, redQuenchCnt: 0 },
+        2: { id: 109, power: 2214049679, redQuenchCnt: 0 },
+      },
+    },
+    serverId: 18221,
+  };
+  assert.deepEqual(parseCampTeam(liveResp, 337016382), {
+    heroes: [106, 109, 110],
+    teamPower: "8050029756",
+  });
+  assert.deepEqual(parsePeachTeam(liveResp, 337016382), {
+    heroes: [106, 109, 110],
+    teamPower: "8050029756",
+    slots: [
+      { heroId: 106, slot: 2 },
+      { heroId: 109, slot: 3 },
+      { heroId: 110, slot: 1 },
+    ],
+  });
+  // Falls back to teamInfo.power when per-hero powers are all zero and never trusts fake redQuenchCnt
+  assert.deepEqual(
+    parsePeachTeam(
+      {
+        teamInfo: {
+          roleId: 440462810,
+          power: 859759506,
+          team: { 0: { id: 101, power: 0, redQuenchCnt: 0 } },
+        },
+      },
+      440462810,
+    ),
+    {
+      heroes: [101],
+      teamPower: "859759506",
+      slots: [{ heroId: 101, slot: 1 }],
+    },
+  );
+  // Mismatched teamInfo.roleId still returns null
+  assert.equal(parsePeachTeam(liveResp, 999999), null);
 });

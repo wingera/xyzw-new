@@ -21,11 +21,11 @@ import { signup } from "./signup.js";
 import { runTowerSteps } from "./schedules/tower.js";
 import { fallbackBuy, shopClub, shopKeys, type ReadOptions } from "./shops.js";
 import {
-  runDailyArena, runFishPointExchange, runFreeFishing, runFreeGacha, runLegacy, legacyLocked,
+  GachaUnconfirmed, runDailyArena, runFishPointExchange, runFreeFishing, runFreeGacha, runLegacy, legacyLocked,
   runMatch, runProgress,
 } from "./progress.js";
 import { genieKeys, runGenie } from "./genie.js";
-import { runSkin, type SkinReservation } from "./skin.js";
+import { runSkin, SkinFightUnconfirmed, type SkinReservation } from "./skin.js";
 import { runStay, stayKeys } from "./stay.js";
 import { GameFailure, unavailableReward } from "./gameFailure.js";
 import { readAssets } from "../modules/game/resources.js";
@@ -158,6 +158,8 @@ export async function daily(
       }
       const isolated = error instanceof BenefitUnconfirmed ||
         error instanceof ChestDenied || error instanceof JarDenied ||
+        (key === "event.skinEnable" && error instanceof SkinFightUnconfirmed) ||
+        (key === "event.gachaWorkshop" && error instanceof GachaUnconfirmed) ||
         (key === "daily.arena" && error instanceof InvalidArenaArea);
       if (current)
         recordDailyOutcome(
@@ -205,6 +207,21 @@ export async function daily(
       return claimed ? undefined : SKIPPED;
     }, !!current, false);
   }
+  // An unrelated claim timeout can close the game socket. Check the free
+  // draw before the long batch instead of trying writes on a broken session.
+  await run(
+    "event.gachaWorkshop",
+    async () => {
+      if (attempted(db, id, "event.gachaWorkshop", day)) return ALREADY;
+      const result = await runFreeGacha(
+        send, settings, current!.dailyTime, new Date(Date.now() + 28800000).getUTCDay(),
+        () => reserve("event.gachaWorkshop"), log, definitions,
+      );
+      return result === "skipped" ? SKIPPED : undefined;
+    },
+    !!stats && available(stats["gacha:free"]) && available(times?.["gacha:free"]),
+    false,
+  );
   await run("living.refillJarClock", async () =>
     (await refillJar(db, id, { send, settings, day, log }, wait)) ? undefined : SKIPPED,
     !!current, false,
@@ -648,23 +665,6 @@ export async function daily(
     "event.reserveMatchGold",
     () => runMatch(send, settings, current!.dailyTime, reserve, log),
     !!current,
-    false,
-  );
-  await run(
-    "event.gachaWorkshop",
-    async () =>
-      (await runFreeGacha(
-        send,
-        settings,
-        current!.dailyTime,
-        weekday,
-        () => reserve("event.gachaWorkshop"),
-        log,
-        definitions,
-      )) === "skipped"
-        ? SKIPPED
-        : undefined,
-    !!stats && available(stats["gacha:free"]) && available(times?.["gacha:free"]),
     false,
   );
   await run(

@@ -5,6 +5,7 @@ import {
   formatHeroLabel,
   formatWeaponLabel,
   getHeroInfo,
+  getHeroSkinName,
   getLineupType,
   getPearlSkillName,
   getPearlSlotColor,
@@ -12,7 +13,10 @@ import {
   type HeroFaction,
 } from "@xyzw/shared";
 import { Badge } from "@/components/ui/Badge";
-import { getHeroAvatarUrl } from "@/features/game/constants/heroAvatars";
+import {
+  HeroSkinPortrait,
+  formatCompactSkinTag,
+} from "@/features/game/components/hero/HeroSkinPortrait";
 export {
   CorsAvatarImage,
   OpponentFormationBoard,
@@ -187,7 +191,8 @@ export function TeamFormationGrid({
           const info = getHeroInfo(hero.heroId);
           const style = getFactionStyle(hero.heroId);
           const displayName = info?.name ?? `武将 #${hero.heroId}`;
-          const avatarUrl = getHeroAvatarUrl(hero.heroId);
+          const skinName = getHeroSkinName(hero.skinId, hero.heroId);
+          const compactSkin = formatCompactSkinTag(skinName, displayName);
           const fishName = hero.fish
             ? formatFishLabel(hero.fish, { includeId: false })
             : null;
@@ -196,47 +201,58 @@ export function TeamFormationGrid({
               ? getPearlSkillName(hero.pearls.skillId)
               : null;
           const slotDots = getPearlSlotEntries(hero.pearls?.slotMap);
+          const metaSummary = [
+            hero.growth?.level !== undefined ? `Lv.${hero.growth.level}` : null,
+            fishName ? `鱼灵：${fishName}` : null,
+            pearlSkillName ? `鱼珠：${pearlSkillName}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
 
           return (
             <div
               key={`${pos}-${hero.heroId}`}
               className="grid min-w-0 gap-[5px] text-center"
             >
-              <div
-                title={formatHeroLabel(hero.heroId)}
-                className="relative grid aspect-square w-full place-items-center overflow-hidden rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-tinted)] dark:border-[var(--border-subtle)] dark:bg-[var(--surface-canvas)]"
-              >
-                {avatarUrl ? (
-                  <img
-                    src={avatarUrl}
-                    alt={displayName}
-                    loading="lazy"
-                    className="h-full w-full object-contain p-[4px]"
-                  />
-                ) : (
-                  <span
-                    className={`select-none tracking-tight font-bold ${
-                      compact ? "text-[13px] sm:text-[15px]" : "text-[14px] sm:text-[16px]"
-                    } ${style.monogram}`}
-                  >
-                    {getHeroMonogram(displayName)}
+              <HeroSkinPortrait
+                heroId={hero.heroId}
+                heroName={displayName}
+                skinId={hero.skinId}
+                className="aspect-square w-full rounded-[10px]"
+                imageClassName="h-full w-full object-contain p-[4px]"
+                fallbackClassName={`${style.surface} ${style.border}`}
+                monogramClassName={`select-none tracking-tight font-bold ${
+                  compact ? "text-[13px] sm:text-[15px]" : "text-[14px] sm:text-[16px]"
+                } ${style.monogram}`}
+                monogramText={getHeroMonogram(displayName)}
+                metaSummary={metaSummary || undefined}
+                slotBadge={
+                  <span className="pointer-events-none absolute top-0 left-0 rounded-br-[5px] bg-[var(--accent-primary)] px-[4px] py-[1px] text-[9px] leading-[14px] text-white tabular-nums">
+                    {displaySlotNumber}号
                   </span>
-                )}
-                <span className="absolute top-0 left-0 rounded-br-[5px] bg-[var(--accent-primary)] px-[4px] py-[1px] text-[9px] leading-[14px] text-white tabular-nums">
-                  {displaySlotNumber}号
-                </span>
-                <span className="absolute inset-x-0 bottom-0 bg-[rgba(22,47,35,0.78)] px-[2px] py-[1px] font-mono text-[9.5px] leading-[14px] text-white tabular-nums">
-                  #{hero.heroId}
-                </span>
-              </div>
+                }
+                bottomOverlay={
+                  <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-[rgba(22,47,35,0.78)] px-[2px] py-[1px] font-mono text-[9.5px] leading-[14px] text-white tabular-nums">
+                    #{hero.heroId}
+                  </span>
+                }
+              />
 
               <div className="w-full min-w-0 space-y-0.5">
                 <div
                   className="truncate text-[12px] font-semibold leading-[16px] text-[var(--ink-primary)] dark:text-[var(--ink-primary)]"
-                  title={formatHeroLabel(hero.heroId)}
+                  title={skinName ? `${formatHeroLabel(hero.heroId)} · ${skinName}` : formatHeroLabel(hero.heroId)}
                 >
                   {displayName}
                 </div>
+                {compactSkin && (
+                  <div
+                    title={skinName ?? undefined}
+                    className="mx-auto max-w-full truncate rounded-full bg-[var(--accent-primary-soft)] px-1.5 py-[1px] text-[9.5px] font-medium leading-[13px] text-[var(--accent-primary)]"
+                  >
+                    {compactSkin}
+                  </div>
+                )}
 
                 {(fishName || hero.pearls) && (
                   <div className="space-y-0.5 text-[11px] leading-[15px] text-[var(--ink-muted)] dark:text-[var(--ink-muted)]">
@@ -414,34 +430,24 @@ export function UnorderedHeroGrid({
           const info = getHeroInfo(heroId);
           const style = getFactionStyle(heroId);
           const shortName = info?.name ?? `武将 #${heroId}`;
-          const avatarUrl = getHeroAvatarUrl(heroId);
           return (
             <div
               key={heroId}
-              title={formatHeroLabel(heroId)}
               className="flex min-w-0 flex-col items-center gap-1 text-center"
             >
-              <div
-                className={`relative flex aspect-square w-full flex-col items-center justify-center overflow-hidden rounded-[11px] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] ${
-                  avatarUrl ? "" : `${style.surface} ${style.border}`
-                }`}
-              >
-                {avatarUrl ? (
-                  <img
-                    src={avatarUrl}
-                    alt={shortName}
-                    loading="lazy"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <span className={`text-[13px] font-bold sm:text-[15px] ${style.monogram}`}>
-                    {getHeroMonogram(shortName)}
+              <HeroSkinPortrait
+                heroId={heroId}
+                heroName={shortName}
+                className="aspect-square w-full rounded-[11px]"
+                fallbackClassName={`${style.surface} ${style.border}`}
+                monogramClassName={`text-[13px] font-bold sm:text-[15px] ${style.monogram}`}
+                monogramText={getHeroMonogram(shortName)}
+                bottomOverlay={
+                  <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-[var(--ink-primary)]/78 px-1 py-0.5 font-mono text-[9px] font-medium leading-[12px] text-white/95 tabular-nums">
+                    #{heroId}
                   </span>
-                )}
-                <span className="absolute inset-x-0 bottom-0 bg-[var(--ink-primary)]/78 px-1 py-0.5 font-mono text-[9px] font-medium leading-[12px] text-white/95 tabular-nums">
-                  #{heroId}
-                </span>
-              </div>
+                }
+              />
               <span className="w-full truncate text-[11px] font-semibold leading-[15px] text-[var(--ink-primary)]">
                 {shortName}
               </span>

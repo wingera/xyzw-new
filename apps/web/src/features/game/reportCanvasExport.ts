@@ -19,6 +19,78 @@ export function getTodayShanghaiDate(now: Date = new Date()): string {
   return SHANGHAI_FORMATTER.format(now);
 }
 
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function parseIsoDateUtc(dateStr: string): Date | null {
+  const match = ISO_DATE_RE.exec(dateStr.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return dt;
+}
+
+function formatUtcIsoDate(dt: Date): string {
+  const yyyy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/** Return 0 (Sunday) through 6 (Saturday) for a valid YYYY-MM-DD civil date, or null. */
+export function getIsoDateWeekday(dateStr: string): number | null {
+  const dt = parseIsoDateUtc(dateStr);
+  return dt ? dt.getUTCDay() : null;
+}
+
+/** Check whether a valid YYYY-MM-DD civil date falls on targetWeekday (0 = Sunday, 6 = Saturday). */
+export function isIsoDateWeekday(
+  dateStr: string,
+  targetWeekday: number
+): boolean {
+  return getIsoDateWeekday(dateStr) === targetWeekday;
+}
+
+/**
+ * Return the most recent `count` occurrences (inclusive of `todayDate`) of a weekday
+ * (0 = Sunday, 6 = Saturday), newest first. If `todayDate` has not reached `targetWeekday`
+ * this week, the newest result is last week's occurrence.
+ */
+export function getRecentWeekdaysFromDate(
+  todayDate: string,
+  targetWeekday: number,
+  count = 4
+): string[] {
+  const baseUtc = parseIsoDateUtc(todayDate) ?? parseIsoDateUtc(getTodayShanghaiDate())!;
+  const currentDow = baseUtc.getUTCDay();
+  const daysBack = (currentDow - targetWeekday + 7) % 7;
+  const results: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const dt = new Date(baseUtc.getTime() - (daysBack + i * 7) * 86_400_000);
+    results.push(formatUtcIsoDate(dt));
+  }
+  return results;
+}
+
+/**
+ * Return the most recent single date (inclusive of `todayShanghai`) matching `targetWeekday`
+ * (0 = Sunday, 6 = Saturday).
+ */
+export function getMostRecentShanghaiWeekday(
+  targetWeekday: 0 | 6,
+  todayShanghai: string = getTodayShanghaiDate()
+): string {
+  return getRecentWeekdaysFromDate(todayShanghai, targetWeekday, 1)[0]!;
+}
+
 /**
  * Return the most recent `count` occurrences (inclusive of today) of a weekday
  * in Asia/Shanghai (0 = Sunday, 6 = Saturday), newest first.
@@ -28,20 +100,7 @@ export function getRecentShanghaiWeekdays(
   count = 4,
   now: Date = new Date()
 ): string[] {
-  const todayStr = getTodayShanghaiDate(now);
-  const [y, m, d] = todayStr.split("-").map(Number);
-  const baseUtc = new Date(Date.UTC(y!, (m ?? 1) - 1, d!));
-  const currentDow = baseUtc.getUTCDay();
-  const daysBack = (currentDow - targetWeekday + 7) % 7;
-  const results: string[] = [];
-  for (let i = 0; i < count; i += 1) {
-    const dt = new Date(baseUtc.getTime() - (daysBack + i * 7) * 86_400_000);
-    const yyyy = dt.getUTCFullYear();
-    const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
-    const dd = String(dt.getUTCDate()).padStart(2, "0");
-    results.push(`${yyyy}-${mm}-${dd}`);
-  }
-  return results;
+  return getRecentWeekdaysFromDate(getTodayShanghaiDate(now), targetWeekday, count);
 }
 
 export interface MonthlyWarSummaryRow {

@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import type { ReportListItem } from "@/features/game/api";
 import {
   aggregateMonthlyWarReports,
+  getMostRecentShanghaiWeekday,
   getRecentShanghaiWeekdays,
   getTodayShanghaiDate,
+  isIsoDateWeekday,
 } from "./reportCanvasExport";
+import { buildWeekdayCalendarCells } from "./components/war/WeekdayDatePicker";
 
 test("getTodayShanghaiDate and getRecentShanghaiWeekdays compute exact Shanghai dates", () => {
   // 2026-12-14T15:00:00Z is 2026-12-14 23:00 in Asia/Shanghai (Monday)
@@ -24,6 +27,35 @@ test("getTodayShanghaiDate and getRecentShanghaiWeekdays compute exact Shanghai 
   assert.deepEqual(getRecentShanghaiWeekdays(0, 2, mon), [
     "2026-12-13",
     "2026-12-06",
+  ]);
+
+  // Saturday auto-selection: returns last Saturday if Saturday not arrived yet, or today if Saturday
+  assert.equal(getMostRecentShanghaiWeekday(6, "2026-12-30"), "2026-12-26");
+  assert.equal(getMostRecentShanghaiWeekday(6, "2026-12-26"), "2026-12-26");
+  assert.equal(getMostRecentShanghaiWeekday(6, "2026-12-27"), "2026-12-26");
+
+  // Sunday auto-selection: returns most recent Sunday (inclusive of Sunday)
+  assert.equal(getMostRecentShanghaiWeekday(0, "2026-12-30"), "2026-12-27");
+  assert.equal(getMostRecentShanghaiWeekday(0, "2026-12-27"), "2026-12-27");
+  assert.equal(getMostRecentShanghaiWeekday(0, "2026-12-26"), "2026-12-20");
+
+  // Weekday validation & calendar cells strictly restrict to target weekday <= maxDate
+  assert.equal(isIsoDateWeekday("2026-12-26", 6), true);
+  assert.equal(isIsoDateWeekday("2026-12-27", 6), false);
+  assert.equal(isIsoDateWeekday("2026-12-27", 0), true);
+  assert.equal(isIsoDateWeekday("2026-02-29", 0), false);
+
+  const satCells = buildWeekdayCalendarCells(2026, 12, 6, "2026-12-25");
+  const enabledSats = satCells.filter((c) => c.enabled).map((c) => c.date);
+  assert.deepEqual(enabledSats, ["2026-12-05", "2026-12-12", "2026-12-19"]);
+
+  const sunCells = buildWeekdayCalendarCells(2026, 12, 0, "2026-12-30");
+  const enabledSuns = sunCells.filter((c) => c.enabled).map((c) => c.date);
+  assert.deepEqual(enabledSuns, [
+    "2026-12-06",
+    "2026-12-13",
+    "2026-12-20",
+    "2026-12-27",
   ]);
 });
 

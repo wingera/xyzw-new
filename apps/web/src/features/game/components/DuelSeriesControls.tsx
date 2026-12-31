@@ -149,12 +149,16 @@ export function DuelSeriesControls({
   control,
   disabled,
   peach = false,
+  hideCountInput = false,
+  targetIdFilter,
   includeChildrenInCapture = false,
   children,
 }: {
   control: Controls;
   disabled?: boolean;
   peach?: boolean;
+  hideCountInput?: boolean;
+  targetIdFilter?: number;
   includeChildrenInCapture?: boolean;
   children?: ReactNode;
 }) {
@@ -184,7 +188,11 @@ export function DuelSeriesControls({
   const selection = series?.selection;
   const stats = series ? computeDuelSeriesStats(series) : null;
   const showSeries = Boolean(
-    series && (active || peach === (selection?.source === "peach"))
+    series &&
+      (active || peach === (selection?.source === "peach")) &&
+      (targetIdFilter === undefined ||
+        (selection?.source === "player" &&
+          selection.targetId === targetIdFilter))
   );
 
   const handleExportScreenshot = async () => {
@@ -242,7 +250,7 @@ export function DuelSeriesControls({
 
   return (
     <div className="min-w-0 space-y-2.5 text-[13px]">
-      {!peach && (
+      {!peach && !hideCountInput && (
         <label className="flex items-center gap-3">
           <span className="shrink-0">切磋次数</span>
           <input

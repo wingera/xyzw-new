@@ -78,9 +78,13 @@ test("4 read-only queries validate contracts, null vs 0, dates, and large-intege
   assert.equal(formatNullableInteger(0), "0");
   assert.equal(formatNullableInteger(null), "未知");
 
-  // 2. salt/groups: future date rejected; valid history & live with 0 vs null scores
-  const futureDate = buildSaltGroupsRequest("2026-12-22", "2026-12-21");
+  // 2. salt/groups: future date and non-Saturday rejected; valid Saturday accepted
+  const futureDate = buildSaltGroupsRequest("2026-12-26", "2026-12-25");
   assert.equal(futureDate.ok, false);
+  const nonSaturday = buildSaltGroupsRequest("2026-12-20", "2026-12-21");
+  assert.equal(nonSaturday.ok, false);
+  const validSaturday = buildSaltGroupsRequest("2026-12-19", "2026-12-21");
+  assert.equal(validSaturday.ok, true);
 
   const saltRes = validateSaltGroupsResponse(
     {

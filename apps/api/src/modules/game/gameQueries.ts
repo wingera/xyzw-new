@@ -233,10 +233,20 @@ export async function peachLive(
     checkWarScope(data, date);
     return data;
   };
-  const pair = parsePeachField(
-    await read("legion_getpayloadtask"),
-    await read("legion_getpayloadbf"),
-  );
+  const task = await read("legion_getpayloadtask");
+  const field = await read("legion_getpayloadbf");
+  const rawFirst =
+    task && typeof task === "object" && !Array.isArray(task)
+      ? (task as Record<string, unknown>).firstLegionId
+      : undefined;
+  const hasPositiveTaskClub =
+    (typeof rawFirst === "number" && Number.isInteger(rawFirst) && rawFirst > 0) ||
+    (typeof rawFirst === "bigint" && rawFirst > 0n) ||
+    (typeof rawFirst === "string" && /^[1-9]\d{0,31}$/.test(rawFirst));
+  const fallbackClubId = hasPositiveTaskClub
+    ? null
+    : (parseCurrentClub(await read("legion_getinfo"))?.clubId ?? null);
+  const pair = parsePeachField(task, field, fallbackClubId);
   const waiting = () =>
     PeachLiveSchema.parse({
       roleId,
@@ -248,6 +258,17 @@ export async function peachLive(
   const data = await read("legion_getpayloadkillrecord", {
     date: date.slice(2).replaceAll("-", ""),
   });
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const rawMap = (data as Record<string, unknown>).recordsMap;
+    if (
+      rawMap == null ||
+      (typeof rawMap === "object" &&
+        !Array.isArray(rawMap) &&
+        Object.keys(rawMap).length === 0)
+    ) {
+      return waiting();
+    }
+  }
   const { own, opponent } = parsePeach(data, pair);
   if (!own.memberCount || !opponent) return waiting();
   own.name = pair.ownName;

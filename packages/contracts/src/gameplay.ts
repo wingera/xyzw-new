@@ -74,6 +74,7 @@ export const TeamSnapshotSchema = z.strictObject({
       z.strictObject({
         position: z.int().min(0).max(5),
         heroId: z.int().positive(),
+        skinId: z.int().positive().optional(),
         growth: z.strictObject({ level: z.int().min(1).max(6000), order: z.int().min(0).max(19) }).optional(),
         gearFingerprint: z.string().regex(/^[0-9a-f]{64}$/).optional(),
         loadout: z.strictObject({ fish: z.int().positive().nullable(), pearlId: z.int().positive().nullable() }).optional(),

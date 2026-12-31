@@ -34,7 +34,11 @@ import {
   type SaltGroups,
 } from "@/features/game/gameQueries";
 import { formatPowerCompact, formatPowerDisplay } from "@/features/game/rankings";
-import { getTodayShanghaiDate } from "@/features/game/reportCanvasExport";
+import {
+  getMostRecentShanghaiWeekday,
+  getTodayShanghaiDate,
+} from "@/features/game/reportCanvasExport";
+import { WeekdayDatePicker } from "@/features/game/components/war/WeekdayDatePicker";
 import {
   ALLIANCE_BADGE_CLASS,
   ALLIANCE_INFERENCE_DISCLAIMER,
@@ -452,7 +456,8 @@ export function SaltGroupsCard({
 }) {
   const dateInputId = useId();
   const effectiveToday = todayShanghai ?? getTodayShanghaiDate();
-  const [date, setDate] = useState(initialData?.date ?? effectiveToday);
+  const latestSaturday = getMostRecentShanghaiWeekday(6, effectiveToday);
+  const [date, setDate] = useState(initialData?.date ?? latestSaturday);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<SaltGroups | null>(initialData ?? null);
@@ -527,18 +532,18 @@ export function SaltGroupsCard({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor={dateInputId} className="sr-only">
-            选择盐场分组查询上海日期
+            选择盐场分组查询上海周六日期
           </label>
-          <Input
+          <WeekdayDatePicker
             id={dateInputId}
-            type="date"
-            max={effectiveToday}
+            weekday={6}
+            maxDate={effectiveToday}
             value={date}
-            onChange={(e) => {
-              setDate(e.target.value);
+            onChange={(next) => {
+              setDate(next);
               setError(null);
             }}
-            className="h-8 w-40 font-mono text-xs"
+            ariaLabel="选择盐场分组查询周六日期"
           />
           <Button
             type="button"
@@ -557,7 +562,7 @@ export function SaltGroupsCard({
 
       {!matchedData ? (
         <div className="rounded-[10px] bg-[var(--surface-fill)]/45 p-4 text-center text-[12px] text-[var(--ink-muted)]">
-          选择上海日期（不晚于 {effectiveToday}）后点击「查盐场分组」；赛季分与当场分严格分栏，0 与未知分开展示。
+          仅限周六（已自动选中最近周六 {latestSaturday}，若本周六未到则显示上周六），点击「查盐场分组」查询；赛季分与当场分严格分栏，0 与未知分开展示。
         </div>
       ) : (
         <div className="space-y-2.5">

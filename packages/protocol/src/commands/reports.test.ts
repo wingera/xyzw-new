@@ -37,6 +37,27 @@ test("salt and peach standings retain counters and discard unrelated fields", ()
     null,
   );
   assert.equal(
+    parsePeachPair({ firstLegionId: -2 }, {}, "261213"),
+    null,
+  );
+  assert.equal(
+    parsePeachPair(
+      { firstLegionId: -2 },
+      { enemyLegionMap: { "261213": { id: 22, name: "" } } },
+      "261213",
+    ),
+    null,
+  );
+  assert.deepEqual(
+    parsePeachPair(
+      { firstLegionId: -2 },
+      { enemyLegionMap: { "261213": { id: 22, name: "" } }, result: { "261213": true } },
+      "261213",
+      "11",
+    ),
+    { own: "11", enemy: { id: "22" }, outcome: "win" },
+  );
+  assert.equal(
     parsePeachPair({ firstLegionId: 11 }, { enemyLegionMap: {} }, "261213"),
     null,
   );
@@ -49,16 +70,21 @@ test("salt and peach standings retain counters and discard unrelated fields", ()
   const sides = parsePeach(
     {
       recordsMap: {
-        11: [{ roleId: 101, killCnt: 6, mCKCnt: 3 }],
+        11: [
+          { roleId: 101, killCnt: 6, mCKCnt: 3 },
+          { roleInfo: { roleId: 102, name: "" }, killCnt: undefined },
+        ],
         22: [{ name: "T", killCnt: 0, reviveCnt: 2 }],
       },
     },
     pair,
   );
   assert.equal(sides.own.members[0]?.streak, 3);
+  assert.equal(sides.own.members[1]?.kills, 0);
+  assert.equal(sides.own.members[1]?.name, null);
   assert.equal(sides.opponent?.revives, 2);
   const ownOnly = parsePeach(
-    { recordsMap: { 11: [{ roleId: 101, killCnt: 1, mCKCnt: 0 }] } },
+    { recordsMap: { 11: [{ roleId: 101, killCnt: 1, mCKCnt: 0 }], 22: null } },
     pair,
   );
   assert.equal(ownOnly.opponent, null);

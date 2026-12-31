@@ -1,11 +1,15 @@
 import type { SparringSideSummary } from "@xyzw/contracts";
 import {
   formatHeroLabel,
+  getHeroSkinName,
   getLineupType,
   resolveHeroDisplayName,
 } from "@xyzw/shared";
 import { Badge } from "@/components/ui/Badge";
-import { getHeroAvatarUrl } from "@/features/game/constants/heroAvatars";
+import {
+  HeroSkinPortrait,
+  formatCompactSkinTag,
+} from "@/features/game/components/hero/HeroSkinPortrait";
 import {
   formatPowerCompact,
   formatPowerDisplay,
@@ -35,6 +39,7 @@ export interface SparringFormationHero extends HeroCultivationFields {
   name?: string | null;
   level?: number;
   power?: string;
+  skinId?: number;
 }
 
 /**
@@ -69,48 +74,57 @@ export function SparringFormationArena({
     const shortName = resolveHeroDisplayName(hero.heroId, hero.name ?? undefined, {
       includeId: false,
     });
-    const avatarUrl = getHeroAvatarUrl(hero.heroId);
+    const skinName = getHeroSkinName(hero.skinId, hero.heroId);
+    const compactSkin = formatCompactSkinTag(skinName, shortName);
     const isSelf = side === "self";
+    const metaSummary = [
+      hero.level !== undefined ? `Lv.${hero.level}` : null,
+      hero.redQuench !== undefined ? `${hero.redQuench}红` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
 
     return (
       <div
         key={`${side}-${hero.slot}-${hero.heroId}`}
-        title={formatHeroLabel(hero.heroId)}
+        title={skinName ? `${formatHeroLabel(hero.heroId)} · ${skinName}` : formatHeroLabel(hero.heroId)}
         className="flex min-w-0 flex-col items-center gap-0.5 text-center"
       >
         <span className="max-w-full truncate text-[10px] font-bold text-[var(--ink-secondary)] dark:text-[var(--ink-primary)]">
           {shortName}
         </span>
-        <div
-          className={`relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border bg-white dark:bg-[var(--surface-panel)] ${
-            avatarUrl
-              ? isSelf
-                ? "border-[var(--border-strong)] dark:border-[var(--accent-primary)]/40"
-                : "border-[var(--status-danger)]/30 dark:border-[var(--status-danger)]/40"
-              : `${style.surface} ${style.border}`
+        <HeroSkinPortrait
+          heroId={hero.heroId}
+          heroName={shortName}
+          skinId={hero.skinId}
+          avatarTone={side}
+          className={`h-11 w-11 rounded-[10px] ${
+            isSelf
+              ? "border-[var(--border-strong)] dark:border-[var(--accent-primary)]/40"
+              : "border-[var(--status-danger)]/30 dark:border-[var(--status-danger)]/40"
           }`}
-        >
-          {avatarUrl ? (
-            <img
-              src={avatarUrl}
-              alt={shortName}
-              loading="lazy"
-              data-avatar-tone={side}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <span className={`text-[12px] font-bold ${style.monogram}`}>
-              {getHeroMonogram(shortName)}
+          fallbackClassName={`${style.surface} ${style.border}`}
+          monogramClassName={`text-[12px] font-bold ${style.monogram}`}
+          monogramText={getHeroMonogram(shortName)}
+          metaSummary={metaSummary || undefined}
+          slotBadge={
+            <span
+              className={`pointer-events-none absolute right-0.5 bottom-0.5 rounded-full px-1 py-0 font-mono text-[8px] font-bold leading-[12px] text-white tabular-nums ${
+                isSelf ? "bg-[var(--accent-primary)]" : "bg-[var(--status-danger)]"
+              }`}
+            >
+              {hero.slot}号
             </span>
-          )}
+          }
+        />
+        {compactSkin && (
           <span
-            className={`absolute right-0.5 bottom-0.5 rounded-full px-1 py-0 font-mono text-[8px] font-bold leading-[12px] text-white tabular-nums ${
-              isSelf ? "bg-[var(--accent-primary)]" : "bg-[var(--status-danger)]"
-            }`}
+            title={skinName ?? undefined}
+            className="max-w-[58px] truncate rounded-full bg-[var(--accent-primary-soft)] px-1 py-[1px] text-[8.5px] font-medium leading-[11px] text-[var(--accent-primary)]"
           >
-            {hero.slot}号
+            {compactSkin}
           </span>
-        </div>
+        )}
         {hero.level !== undefined && (
           <span className="font-mono text-[9px] leading-tight text-[var(--ink-secondary)] tabular-nums dark:text-[var(--ink-muted)]">
             Lv.{hero.level}

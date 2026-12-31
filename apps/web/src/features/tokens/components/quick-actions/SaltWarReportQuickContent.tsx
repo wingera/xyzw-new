@@ -9,7 +9,8 @@ import { useRoleActionMutation } from "@/features/game/api";
 import { SaltGroupsCard } from "@/features/game/components/GameReadQueriesPanel";
 import { WarMonthlyReportView } from "@/features/game/components/WarMonthlyReportView";
 import {
-  getRecentShanghaiWeekdays,
+  getMostRecentShanghaiWeekday,
+  getRecentWeekdaysFromDate,
   getTodayShanghaiDate,
 } from "@/features/game/reportCanvasExport";
 import {
@@ -23,8 +24,12 @@ import {
 } from "./QuickReportListSection";
 
 export function SaltWarReportContent({ role, onClose }: QuickActionProps) {
+  const todayShanghai = getTodayShanghaiDate();
+  const recentSaturdays = getRecentWeekdaysFromDate(todayShanghai, 6, 4);
   const [viewTab, setViewTab] = useState<"list" | "monthly" | "groups">("list");
-  const [date, setDate] = useState("");
+  const [date, setDate] = useState(() =>
+    getMostRecentShanghaiWeekday(6, todayShanghai)
+  );
   const [includeAnnouncements, setIncludeAnnouncements] = useState(false);
   const [monthlyMonth, setMonthlyMonth] = useState<string>(() =>
     getTodayShanghaiDate().slice(0, 7)
@@ -86,7 +91,7 @@ export function SaltWarReportContent({ role, onClose }: QuickActionProps) {
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="date"
-              max={getTodayShanghaiDate()}
+              max={todayShanghai}
               value={date}
               onChange={(e) => setDate(e.target.value)}
               aria-label="战报日期"
@@ -109,7 +114,7 @@ export function SaltWarReportContent({ role, onClose }: QuickActionProps) {
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-1">
             <span className="text-white/75">最近周六：</span>
-            {getRecentShanghaiWeekdays(6, 4).map((d) => (
+            {recentSaturdays.map((d) => (
               <button
                 key={d}
                 type="button"

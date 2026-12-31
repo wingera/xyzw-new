@@ -11,7 +11,7 @@ import {
 } from "./automation/definitions.js";
 import { runAutomation } from "./automation/runner.js";
 import { randomUUID } from "node:crypto";
-import { scheduledSettings, type ScheduleScope } from "./schedules/plan.js";
+import { scheduledMessage, scheduledSettings, type ScheduleScope } from "./schedules/plan.js";
 import { isNull, and, eq, isNotNull, count, desc } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type {
@@ -367,11 +367,8 @@ export function createScheduler(
         failure = "游戏协议未配置";
         return;
       }
-      if (scope) {
-        const keys = [...scope.keys];
-        if (scope.extras) keys.push("日常附加任务");
-        if (keys.length) log(job, "本轮定时项 " + keys.join("、"));
-      }
+      const message = scope && scheduledMessage(scope);
+      if (message) log(job, message);
       const connected = connectGame(current);
       connection(userId, id);
       await connected;

@@ -186,6 +186,7 @@ export const PEARL_SKILL_DICT: Readonly<Record<number, PearlSkillCatalogEntry>> 
     1033015: { id: 1033015, name: "仁心" },
     1033016: { id: 1033016, name: "游龙" },
     1033017: { id: 1033017, name: "回元" },
+    1033018: { id: 1033018, name: "安澜" },
   };
 
 /** 鱼灵字典（fishId / artifactId 前 4 位 -> 名称） */
@@ -211,6 +212,11 @@ export const FISH_DICT: Readonly<Record<number, FishCatalogEntry>> = {
   1119: { id: 1119, name: "公琴心" },
   1120: { id: 1120, name: "母琴心" },
   1121: { id: 1121, name: "回响" },
+  1122: { id: 1122, name: "惊雷" },
+  1123: { id: 1123, name: "月华" },
+  1124: { id: 1124, name: "破阵" },
+  1125: { id: 1125, name: "公乘风" },
+  1126: { id: 1126, name: "母乘风" },
 
   1201: { id: 1201, name: "龙鱼·幽影" },
   1202: { id: 1202, name: "龙鱼·青龙" },
@@ -233,6 +239,7 @@ export const FISH_DICT: Readonly<Record<number, FishCatalogEntry>> = {
   1219: { id: 1219, name: "龙鱼·国色" },
   1220: { id: 1220, name: "龙鱼·天公" },
   1221: { id: 1221, name: "龙鱼·远见" },
+  1222: { id: 1222, name: "龙鱼·奇袭" },
 
   1301: { id: 1301, name: "月尾" },
   1302: { id: 1302, name: "焰神" },
