@@ -38,14 +38,16 @@ import {
   resolveHeroDisplayName,
 } from "@xyzw/shared";
 
-test("HERO_DICT ports all 63 heroes and resolves names with unambiguous IDs", () => {
-  assert.equal(Object.keys(HERO_DICT).length, 63);
+test("HERO_DICT resolves all 64 official heroes and distinguishes same-name IDs", () => {
+  assert.equal(Object.keys(HERO_DICT).length, 64);
   assert.deepEqual(getHeroInfo(101), { id: 101, name: "司马懿", faction: "魏国" });
   assert.equal(getHeroName(107), "吕布");
   assert.equal(getHeroName(314), "孟获");
   // Same-name heroes across tiers remain distinguishable via ID
   assert.equal(formatHeroLabel(117), "典韦 (#117)");
   assert.equal(formatHeroLabel(203), "典韦 (#203)");
+  assert.deepEqual(getHeroInfo(122), { id: 122, name: "张辽", faction: "魏国" });
+  assert.equal(formatHeroLabel(213), "张辽 (#213)");
   assert.equal(formatHeroLabel(107, { includeId: false }), "吕布");
   assert.equal(formatHeroLabel(999), "武将 #999");
   assert.equal(getHeroName(0), null);
@@ -58,17 +60,25 @@ test("HERO_DICT ports all 63 heroes and resolves names with unambiguous IDs", ()
   assert.equal(resolveHeroDisplayName(999, undefined), "武将 #999");
 });
 
-test("FISH_DICT ports all 75 fish spirits and supports both fishId and artifactId prefixes", () => {
+test("FISH_DICT uses the 75 official fish names for both base and full IDs", () => {
   assert.equal(Object.keys(FISH_DICT).length, 75);
   assert.equal(getFishName(1101), "黄金锦鲤");
   assert.equal(getFishName(1121), "回响");
   assert.equal(getFishName(1122), "惊雷");
-  assert.equal(getFishName(1125), "公乘风");
-  assert.equal(getFishName(1126), "母乘风");
+  for (const [id, name] of [
+    [1106, "同心"], [1108, "协力"], [1111, "铁血"], [1113, "丹心"],
+    [1116, "剑胆"], [1119, "琴心"], [1125, "乘风"],
+  ] as const) {
+    assert.equal(getFishName(id), name + "♂");
+    assert.equal(getFishName(id + 1), name + "♀");
+  }
   assert.equal(getFishName(1201), "龙鱼·幽影");
   assert.equal(getFishName(1221), "龙鱼·远见");
   assert.equal(getFishName(1222), "龙鱼·奇袭");
   assert.equal(getFishName(1304), "赤羽");
+  assert.equal(getFishName(1404), "诅咒花鳅");
+  assert.equal(getFishName("14105"), "粒突箱豚");
+  assert.equal(formatFishLabel(1404005), "诅咒花鳅 (#1404005)");
   assert.equal(getFishName(1412), "蓝心胖头");
   assert.equal(getFishName(1506), "长鳍镰");
   assert.equal(getFishName(1604), "箱豚鱼");
@@ -79,6 +89,20 @@ test("FISH_DICT ports all 75 fish spirits and supports both fishId and artifactI
   assert.equal(formatFishLabel(1304005), "赤羽 (#1304005)");
   assert.equal(formatFishLabel(1304, { includeId: false }), "赤羽");
   assert.equal(formatFishLabel(33), "鱼灵 #33");
+});
+
+test("only confirmed seasonal item IDs display seasonal names", () => {
+  assert.deepEqual(getFishInfo("250102011"), { id: 1101, name: "末路·黄金锦鲤" });
+  assert.equal(getFishName(250102075), "末路·同心♀");
+  assert.equal(getFishName(1215), "龙鱼·古锭");
+  assert.equal(getFishName(12155), "龙鱼·古锭");
+  for (let star = 1; star <= 5; star += 1) {
+    assert.equal(getFishName(250103150 + star), "末路·古锭");
+  }
+  assert.equal(formatFishLabel(250104055), "末路·千年笛 (#250104055)");
+  assert.equal(getFishName(250103150), null);
+  assert.equal(getFishName(250103156), null);
+  assert.equal(getFishName(250103171), null);
 });
 
 test("PEARL_SKILL_DICT and PEARL_SLOT_COLOR_DICT map pearl skills and wash colors", () => {
@@ -133,9 +157,12 @@ test("WEAPON_DICT, LEGACY_TIER_DICT, LEGION_TECH_NAME, and LINEUP_RULES resolve 
   assert.equal(getLineupType([301, 302]), "其他");
 });
 
-test("heroSkins catalog maps all 167 skins and 63 default hero standees with cross-hero guard", () => {
+test("heroSkins maps 167 appearances and all 64 default hero standees with cross-hero guard", () => {
   assert.equal(HERO_SKIN_COUNT, 167);
-  assert.equal(HERO_DEFAULT_ASSET_COUNT, 63);
+  assert.equal(HERO_DEFAULT_ASSET_COUNT, 64);
+  for (const id of Object.keys(HERO_DICT)) assert.ok(getHeroBodyUrl(Number(id)), id);
+  assert.equal(getHeroBodyUrl(122), getHeroSkinInfo(12201, 122)?.bodyUrl);
+  assert.notEqual(getHeroBodyUrl(122), getHeroBodyUrl(213));
 
   const mechaSima = getHeroSkinInfo(10101, 101);
   assert.ok(mechaSima);

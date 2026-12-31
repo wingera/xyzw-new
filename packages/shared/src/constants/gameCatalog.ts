@@ -45,7 +45,7 @@ export interface FormatCatalogLabelOptions {
   readonly includeId?: boolean;
 }
 
-/** 武将字典（移植自参考仓库 HeroList.js） */
+/** 官方配置 94cad：HeroConf、LanguageConf。 */
 export const HERO_DICT: Readonly<Record<number, HeroCatalogEntry>> = {
   101: { id: 101, name: "司马懿", faction: "魏国" },
   102: { id: 102, name: "郭嘉", faction: "魏国" },
@@ -68,6 +68,7 @@ export const HERO_DICT: Readonly<Record<number, HeroCatalogEntry>> = {
   119: { id: 119, name: "大乔", faction: "吴国" },
   120: { id: 120, name: "张角", faction: "群雄" },
   121: { id: 121, name: "鲁肃", faction: "吴国" },
+  122: { id: 122, name: "张辽", faction: "魏国" },
   201: { id: 201, name: "徐晃", faction: "魏国" },
   202: { id: 202, name: "荀彧", faction: "魏国" },
   203: { id: 203, name: "典韦", faction: "魏国" },
@@ -172,7 +173,7 @@ export const LINEUP_RULES: readonly LineupRule[] = [
   },
 ];
 
-/** 鱼珠技能字典（skillId -> 名称） */
+/** 官方配置 94cad：pearlSkillPoolConf.id 对应 SkillSchemeConf.skillName。 */
 export const PEARL_SKILL_DICT: Readonly<Record<number, PearlSkillCatalogEntry>> =
   {
     1033007: { id: 1033007, name: "碎盾" },
@@ -189,34 +190,34 @@ export const PEARL_SKILL_DICT: Readonly<Record<number, PearlSkillCatalogEntry>> 
     1033018: { id: 1033018, name: "安澜" },
   };
 
-/** 鱼灵字典（fishId / artifactId 前 4 位 -> 名称） */
+/** 官方配置 94cad：按 ArtifactConf.artifactId 归并各星级的 ItemConf 中文名称。 */
 export const FISH_DICT: Readonly<Record<number, FishCatalogEntry>> = {
   1101: { id: 1101, name: "黄金锦鲤" },
   1102: { id: 1102, name: "利刃" },
   1103: { id: 1103, name: "惊涛" },
   1104: { id: 1104, name: "骇浪" },
   1105: { id: 1105, name: "星驰" },
-  1106: { id: 1106, name: "公同心" },
-  1107: { id: 1107, name: "母同心" },
-  1108: { id: 1108, name: "公协力" },
-  1109: { id: 1109, name: "母协力" },
+  1106: { id: 1106, name: "同心♂" },
+  1107: { id: 1107, name: "同心♀" },
+  1108: { id: 1108, name: "协力♂" },
+  1109: { id: 1109, name: "协力♀" },
   1110: { id: 1110, name: "月光" },
-  1111: { id: 1111, name: "公铁血" },
-  1112: { id: 1112, name: "母铁血" },
-  1113: { id: 1113, name: "公丹心" },
-  1114: { id: 1114, name: "母丹心" },
+  1111: { id: 1111, name: "铁血♂" },
+  1112: { id: 1112, name: "铁血♀" },
+  1113: { id: 1113, name: "丹心♂" },
+  1114: { id: 1114, name: "丹心♀" },
   1115: { id: 1115, name: "巨灵" },
-  1116: { id: 1116, name: "公剑胆" },
-  1117: { id: 1117, name: "母剑胆" },
+  1116: { id: 1116, name: "剑胆♂" },
+  1117: { id: 1117, name: "剑胆♀" },
   1118: { id: 1118, name: "璇玑" },
-  1119: { id: 1119, name: "公琴心" },
-  1120: { id: 1120, name: "母琴心" },
+  1119: { id: 1119, name: "琴心♂" },
+  1120: { id: 1120, name: "琴心♀" },
   1121: { id: 1121, name: "回响" },
   1122: { id: 1122, name: "惊雷" },
   1123: { id: 1123, name: "月华" },
   1124: { id: 1124, name: "破阵" },
-  1125: { id: 1125, name: "公乘风" },
-  1126: { id: 1126, name: "母乘风" },
+  1125: { id: 1125, name: "乘风♂" },
+  1126: { id: 1126, name: "乘风♀" },
 
   1201: { id: 1201, name: "龙鱼·幽影" },
   1202: { id: 1202, name: "龙鱼·青龙" },
@@ -250,13 +251,13 @@ export const FISH_DICT: Readonly<Record<number, FishCatalogEntry>> = {
   1401: { id: 1401, name: "四带胡椒" },
   1402: { id: 1402, name: "鬼狮子鱼" },
   1403: { id: 1403, name: "黑斑雀鲷" },
-  1404: { id: 1404, name: "诅咒花椒" },
+  1404: { id: 1404, name: "诅咒花鳅" },
   1405: { id: 1405, name: "九斑刺豚" },
   1406: { id: 1406, name: "魔鬼刺镰" },
   1407: { id: 1407, name: "黄背刺鲷" },
   1408: { id: 1408, name: "黑鳍刺鲷" },
   1409: { id: 1409, name: "长棘刺鲷" },
-  1410: { id: 1410, name: "粒突箱鲀" },
+  1410: { id: 1410, name: "粒突箱豚" },
   1411: { id: 1411, name: "大跳跳鱼" },
   1412: { id: 1412, name: "蓝心胖头" },
 
@@ -271,6 +272,44 @@ export const FISH_DICT: Readonly<Record<number, FishCatalogEntry>> = {
   1602: { id: 1602, name: "青刺鲷" },
   1603: { id: 1603, name: "跳跳鱼" },
   1604: { id: 1604, name: "箱豚鱼" },
+};
+
+// SeasonArtifactConf 的星级 ID 去掉最后一位后分组。普通与赛季鱼灵共用
+// artifactId，但 ItemConf 中的名称不同，不能仅凭四位 ID 推断赛季。
+const SEASON_FISH_BY_GROUP: Readonly<Record<number, FishCatalogEntry>> = {
+  25010201: { id: 1101, name: "末路·黄金锦鲤" },
+  25010202: { id: 1102, name: "末路·利刃" },
+  25010203: { id: 1103, name: "末路·惊涛" },
+  25010204: { id: 1104, name: "末路·骇浪" },
+  25010205: { id: 1105, name: "末路·星驰" },
+  25010206: { id: 1106, name: "末路·同心♂" },
+  25010207: { id: 1107, name: "末路·同心♀" },
+  25010208: { id: 1108, name: "末路·协力♂" },
+  25010209: { id: 1109, name: "末路·协力♀" },
+  25010210: { id: 1110, name: "末路·月光" },
+  25010211: { id: 1111, name: "末路·铁血♂" },
+  25010212: { id: 1112, name: "末路·铁血♀" },
+  25010301: { id: 1201, name: "末路·幽影" },
+  25010302: { id: 1202, name: "末路·青龙" },
+  25010303: { id: 1203, name: "末路·火镰" },
+  25010304: { id: 1204, name: "末路·无双" },
+  25010305: { id: 1205, name: "末路·永霜" },
+  25010306: { id: 1206, name: "末路·八卦" },
+  25010307: { id: 1207, name: "末路·紫电" },
+  25010308: { id: 1208, name: "末路·青囊" },
+  25010309: { id: 1209, name: "末路·洛神" },
+  25010310: { id: 1210, name: "末路·机神" },
+  25010311: { id: 1211, name: "末路·霸王" },
+  25010312: { id: 1212, name: "末路·蚀骨" },
+  25010313: { id: 1213, name: "末路·坚盾" },
+  25010314: { id: 1214, name: "末路·麒麟" },
+  25010315: { id: 1215, name: "末路·古锭" },
+  25010316: { id: 1216, name: "末路·义从" },
+  25010401: { id: 1301, name: "末路·月尾" },
+  25010402: { id: 1302, name: "末路·焰神" },
+  25010403: { id: 1303, name: "末路·红蝶" },
+  25010404: { id: 1304, name: "末路·赤羽" },
+  25010405: { id: 1305, name: "末路·千年笛" },
 };
 
 /** 鱼珠 / 淬炼洗练颜色字典 */
@@ -582,7 +621,7 @@ export function resolveHeroDisplayName(
 }
 
 /**
- * 查询鱼灵信息：支持 4 位鱼灵 ID（如 1304）以及带前缀的完整 artifactId（如 1304001）。
+ * 识别四位鱼灵 ID、普通或赛季星级 ID，也兼容以四位鱼灵 ID 开头的实例编号。
  */
 export function getFishInfo(
   fishOrArtifactId: number | string | null | undefined,
@@ -591,6 +630,11 @@ export function getFishInfo(
   if (id === null) return null;
   const direct = FISH_DICT[id];
   if (direct) return direct;
+  const star = id % 10;
+  if (star >= 1 && star <= 5) {
+    const seasonal = SEASON_FISH_BY_GROUP[Math.floor(id / 10)];
+    if (seasonal) return seasonal;
+  }
   if (id >= 10000) {
     const prefix = Number(String(id).slice(0, 4));
     return FISH_DICT[prefix] ?? null;
