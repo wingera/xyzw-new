@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase } from "../../db/client.js";
-import { paused } from "./settings.js";
+import { paused, readSettings, writeSettings } from "./settings.js";
 import { z } from "zod";
 import {
   createStubProtocolAdapter,
@@ -391,4 +391,44 @@ test("a failed restore rolls back both roles and timers, successful restore surv
     { items: [] },
   );
   await second.app.close();
+});
+
+test("validated settings see same-version updates, rollback, expiry and deletion without sharing mutable values", async (t) => {
+  const db = openDatabase(":memory:");
+  const a = await fixture(t, undefined, { db })();
+  await a.call("register", 200, account());
+  const role = c.RoleSummarySchema.parse(
+    await a.call("/roles", 200, { name: "read", server: "1", rawToken: key() }),
+  );
+  const initial = readSettings(db, role);
+  const setting = "daily.loginOnce";
+  const change = !initial.values[setting];
+  const written = writeSettings(db, role, { values: { [setting]: change } });
+  const record = readSettings(db, role);
+  assert.deepEqual(record, written);
+  record.values[setting] = !change;
+  assert.equal(readSettings(db, role).values[setting], change);
+
+  const update = db.$client.prepare("UPDATE role_settings SET settings=? WHERE role_id=?");
+  assert.throws(() => db.transaction(() => {
+    update.run(JSON.stringify(initial.values), role.id);
+    const edited = readSettings(db, role);
+    assert.equal(edited.updatedAt, written.updatedAt);
+    assert.equal(edited.values[setting], !change);
+    throw new Error("rollback");
+  }), /rollback/);
+  assert.deepEqual(readSettings(db, role), written);
+  update.run(JSON.stringify({ [setting]: "false" }), role.id);
+  assert.throws(() => readSettings(db, role), z.ZodError);
+  update.run(JSON.stringify({ ...written.values, obsolete: "ignore" }), role.id);
+  assert.deepEqual(readSettings(db, role), written);
+  const end = Date.now() + 10_000;
+  t.mock.timers.enable({ apis: ["Date"], now: end - 1 });
+  const expires = new Date(end).toISOString();
+  db.$client.prepare("UPDATE role_settings SET reconnect_after=? WHERE role_id=?").run(expires, role.id);
+  assert.equal(readSettings(db, role).reconnectAfter, expires);
+  t.mock.timers.tick(1);
+  assert.equal(readSettings(db, role).reconnectAfter, null);
+  db.$client.prepare("DELETE FROM role_settings WHERE role_id=?").run(role.id);
+  assert.deepEqual(readSettings(db, role), initial);
 });

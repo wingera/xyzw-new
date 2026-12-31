@@ -19,10 +19,9 @@ export function installMaintenance(app: FastifyInstance, db: Db) {
     })
     .onConflictDoNothing()
     .run();
+  const state = db.select().from(maintenance).where(eq(maintenance.id, "global")).prepare();
   function read() {
-    return MaintenanceConfigSchema.parse(
-      db.select().from(maintenance).where(eq(maintenance.id, "global")).get(),
-    );
+    return MaintenanceConfigSchema.parse(state.get());
   }
   app.addHook("preHandler", async (req) => {
     const route = req.routeOptions.url;

@@ -17,6 +17,8 @@ import {
   count,
   inArray,
   or,
+  placeholder,
+  type Placeholder,
 } from "drizzle-orm";
 import type { Db } from "../../db/client.js";
 import { roles, type Role } from "../../db/schema/roles.js";
@@ -122,13 +124,13 @@ export function roleRoutes(
     asc(roles.createdAt),
     asc(roles.id),
   ];
-  function summaries(
-    userId: string,
+  function summaryQuery(
+    userId: string | Placeholder,
     id?: string,
     trash = false,
-    page?: { limit: number; offset: number } | { ids: string[] },
+    ids?: string[],
   ) {
-    const query = db
+    return db
       .select({
         role: roles,
         scannedId: scannedRoles.gameRoleId,
@@ -150,14 +152,17 @@ export function roleRoutes(
           eq(roles.userId, userId),
           id ? eq(roles.id, id) : undefined,
           trash ? isNotNull(roles.deletedAt) : isNull(roles.deletedAt),
-          page && "ids" in page ? inArray(roles.id, page.ids) : undefined,
+          ids ? inArray(roles.id, ids) : undefined,
         ),
       )
       .orderBy(...(trash ? [desc(roles.deletedAt)] : ordered));
-    return page && "limit" in page
-      ? query.limit(page.limit).offset(page.offset).all()
-      : query.all();
   }
+  const activeList = summaryQuery(placeholder("owner")).prepare();
+  const activePage = summaryQuery(placeholder("owner"))
+    .limit(placeholder("limit")).offset(placeholder("offset")).prepare();
+  const activeCount = db.select({ total: count() }).from(roles)
+    .where(and(eq(roles.userId, placeholder("owner")), isNull(roles.deletedAt)))
+    .prepare();
   function searchRoleIds(userId: string, keyword: string) {
     const candidates = db
       .select({
@@ -183,7 +188,8 @@ export function roleRoutes(
       return gameRoleId?.toLowerCase().includes(keyword) ? [role.id] : [];
     });
   }
-  type SummaryRow = ReturnType<typeof summaries>[number];
+  type SummaryRow = ReturnType<typeof activeList.all>[number];
+  const summaryFields = c.RoleSummarySchema.omit({ lastResources: true });
   function toListItem(row: SummaryRow) {
     return {
       ...toSummary(row),
@@ -191,19 +197,21 @@ export function roleRoutes(
     };
   }
   function toSummary({ role, scannedId, scannedServerId, sample }: Omit<SummaryRow, "meta">) {
-    return c.RoleSummarySchema.parse({
+    const fields = summaryFields.parse({
       ...role,
       gameRoleId: displayGameRoleId(key, role, scannedId),
       serverId: scannedServerId ?? undefined,
       avatarUrl: safeAvatarUrl(role.avatarUrl),
-      lastResources: lastResources(sample),
       tokenMasked: "********",
       connectionState: adapter.getStatus(role.id),
       lastActiveAt: null,
     });
+    // lastResources validates the 23-item snapshot and handles invalid legacy
+    // samples. The enclosing response schema checks the complete wire object.
+    return { ...fields, lastResources: lastResources(sample) };
   }
   function summary({ userId, id }: Pick<Role, "userId" | "id">) {
-    const [row] = summaries(userId, id);
+    const row = summaryQuery(userId, id).get();
     if (!row) throw missing();
     return toSummary(row);
   }
@@ -240,25 +248,17 @@ export function roleRoutes(
     async (req) => {
       const owner = identity(req).user.id;
       if (!Object.keys(req.query).length)
-        return success(req, { items: summaries(owner).map(toListItem) });
+        return success(req, { items: activeList.all({ owner }).map(toListItem) });
       const keyword = req.query.q?.toLowerCase();
       const page = Number(req.query.page ?? 1);
       const pageSize = Number(req.query.pageSize ?? 50);
       const offset = (page - 1) * pageSize;
       const result = db.transaction(() => {
         const matches = keyword ? searchRoleIds(owner, keyword) : undefined;
-        const total =
-          matches?.length ??
-          db
-            .select({ total: count() })
-            .from(roles)
-            .where(and(eq(roles.userId, owner), isNull(roles.deletedAt)))
-            .get()!.total;
-        const pageSelection = matches
-          ? { ids: matches.slice(offset, offset + pageSize) }
-          : { limit: pageSize, offset };
-        const rows =
-          offset < total ? summaries(owner, undefined, false, pageSelection) : [];
+        const total = matches?.length ?? activeCount.get({ owner })!.total;
+        const rows = offset >= total ? [] : matches
+          ? summaryQuery(owner, undefined, false, matches.slice(offset, offset + pageSize)).all()
+          : activePage.all({ owner, limit: pageSize, offset });
         return {
           items: rows.map(toListItem),
           pagination: {
@@ -470,7 +470,7 @@ export function roleRoutes(
     { schema: { response: response(c.RoleTrashSchema) } },
     async (req) =>
       success(req, {
-        items: summaries(identity(req).user.id, undefined, true).map((row) => ({
+        items: summaryQuery(identity(req).user.id, undefined, true).all().map((row) => ({
           ...toSummary(row),
           deletedAt: row.role.deletedAt!,
           remainingDays: null,
@@ -490,7 +490,7 @@ export function roleRoutes(
         id = req.params.roleId;
       const restored = db.transaction(
         () => {
-          const [row] = summaries(owner, id, true);
+          const row = summaryQuery(owner, id, true).get();
           if (!row) throw missing();
           const gameId = row.scannedId ?? row.role.gameRoleId;
           const duplicate = db

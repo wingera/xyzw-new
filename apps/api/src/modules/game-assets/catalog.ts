@@ -33,6 +33,9 @@ const staleMs = 120_000;
 // or loading any account secrets. Only metadata and fixed SQL live here.
 export class AssetCatalog {
   readonly db: Database.Database;
+  private readonly readControl;
+  private readonly readRelease;
+  private readonly readGrants;
   constructor(readonly root: string) {
     directory(root, "objects", true, 0o750);
     for (const sub of ["releases", "staging", "state", "sources", "quarantine"])
@@ -82,6 +85,16 @@ export class AssetCatalog {
           "ALTER TABLE control ADD COLUMN variantsEnabled INTEGER NOT NULL DEFAULT 0",
         );
       }
+      this.readControl = this.db.prepare<[], Control>("SELECT * FROM control WHERE id=1");
+      this.readRelease = this.db.prepare<[string], Release>("SELECT * FROM releases WHERE id=?");
+      this.readGrants = this.db.prepare<
+        [string, number, number],
+        Pick<Release, "expires" | "source" | "approval"> & { bytes: number }
+      >(`SELECT refs.bytes, releases.expires, releases.source, releases.approval
+         FROM refs JOIN releases ON releases.id=refs.releaseId JOIN control ON control.id=1
+         WHERE refs.name=? AND releases.expires>? AND control.enabled=1
+         AND (?=0 OR control.variantsEnabled=1) AND releases.status='published'
+         ORDER BY releases.expires DESC`);
       this.recover();
     } catch (error) {
       this.db.close();
@@ -92,9 +105,7 @@ export class AssetCatalog {
     return this.db.transaction(fn).immediate();
   }
   control() {
-    return this.db
-      .prepare<[], Control>("SELECT * FROM control WHERE id=1")
-      .get()!;
+    return this.readControl.get()!;
   }
   update(
     control: Control,
@@ -124,9 +135,7 @@ export class AssetCatalog {
       .run(Date.now(), action, target, requestId ?? null);
   }
   release(id: string) {
-    return this.db
-      .prepare<[string], Release>("SELECT * FROM releases WHERE id=?")
-      .get(id);
+    return this.readRelease.get(id);
   }
   used(id: string) {
     // A release ID is immutable even after cleanup and on case-insensitive disks.
@@ -165,19 +174,7 @@ export class AssetCatalog {
     for (const ref of refs) add.run(row.id, ref.name, ref.bytes, ref.origin);
   }
   grants(name: string) {
-    const requireVariants = name.endsWith(".ktx2")
-      ? "AND control.variantsEnabled=1"
-      : "";
-    return this.db
-      .prepare<
-        [string, number],
-        Pick<Release, "expires" | "source" | "approval"> & { bytes: number }
-      >(
-        `SELECT refs.bytes, releases.expires, releases.source, releases.approval FROM refs JOIN releases ON releases.id=refs.releaseId
-       JOIN control ON control.id=1 WHERE control.enabled=1 ${requireVariants} AND refs.name=?
-       AND releases.status='published' AND releases.expires>? ORDER BY releases.expires DESC`,
-      )
-      .all(name, Date.now());
+    return this.readGrants.all(name, Date.now(), Number(name.endsWith(".ktx2")));
   }
   setStatus(id: string, status: Release["status"]) {
     this.db.prepare("UPDATE releases SET status=? WHERE id=?").run(status, id);

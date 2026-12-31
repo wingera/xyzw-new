@@ -44,6 +44,35 @@ export type Rules = z.infer<typeof config> & {
   bookStages?: () => Promise<unknown>;
 };
 export type Definitions = (version: string) => Promise<Rules>;
+// Only loader-owned JSON snapshots may share derived data. The same version
+// from a different loader (or a later reload) has a distinct object identity.
+const snapshots = new WeakSet<Rules>();
+function freezeJson(root: unknown) {
+  const pending: unknown[] = [root];
+  while (pending.length) {
+    const item = pending.pop();
+    if (!item || typeof item !== "object" || Object.isFrozen(item)) continue;
+    Object.freeze(item);
+    for (const value of Object.values(item)) {
+      if (value && typeof value === "object") pending.push(value);
+    }
+  }
+}
+export function ruleView<K extends keyof Rules, T extends object>(
+  fields: K[],
+  build: (rules: Pick<Rules, K>) => T,
+) {
+  const views = new WeakMap<Rules, T>();
+  return (rules: Rules) => {
+    if (!snapshots.has(rules)) return build(rules);
+    const existing = views.get(rules);
+    if (existing) return existing;
+    const view = build(rules);
+    for (const field of fields) freezeJson(rules[field]);
+    views.set(rules, view);
+    return view;
+  };
+}
 export function automationDefinitions(
   transport: WechatTransport = secureTransport,
 ): Definitions {
@@ -55,7 +84,7 @@ export function automationDefinitions(
     if (parsed.COMMIT_ID !== version) throw Error("Rules version mismatch");
     // Secondary tables are version-bound and loaded only for opted-in roles.
     let stages: Promise<unknown> | undefined;
-    return {
+    const rules = Object.freeze({
       ...parsed,
       bookStages: () =>
         (stages ??= readGameTable(version, "config_ap", transport)
@@ -64,7 +93,9 @@ export function automationDefinitions(
             stages = undefined;
             throw error;
           })),
-    };
+    });
+    snapshots.add(rules);
+    return rules;
   }
   return async (version) => {
     dataVersion.shape.dataBundleVer.parse(version);
@@ -113,7 +144,7 @@ export function table<T extends { id: number }>(
     .parse(source);
   return Object.entries(entries).map(([key, raw]) => {
     const value = schema.parse(raw);
-    z.literal(Number(key)).parse(value.id);
+    if (value.id !== Number(key)) z.literal(Number(key)).parse(value.id);
     return value;
   });
 }

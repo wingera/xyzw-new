@@ -1,4 +1,5 @@
-import type { FastifyInstance } from "fastify";
+import { Readable } from "node:stream";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import * as c from "@xyzw/contracts";
@@ -6,6 +7,7 @@ import { accountRateLimit } from "../../plugins/security.js";
 import {
   ApiError,
   conflict,
+  meta,
   missing,
   success,
 } from "../../plugins/errorHandler.js";
@@ -186,6 +188,25 @@ export function gameAssetRoutes(
     },
   );
 
+  // publishedIndex rechecks the current release, approval, target and file
+  // fingerprint before every hit. It replaces the index on any mapping change.
+  // Cache only the encoded public portion, never the request ID or timestamp.
+  const indexResponse = response(c.GameAssetIndexSchema);
+  const encoded = new WeakMap<c.GameAssetIndex, Buffer>();
+  function sendIndex(req: FastifyRequest, reply: FastifyReply, index: c.GameAssetIndex) {
+    let prefix = encoded.get(index);
+    const metadata = c.ResponseMetaSchema.encode(meta(req));
+    if (!prefix) {
+      // The store has already parsed this exact release with GameAssetIndexSchema.
+      // The only projection it may apply is removing optional variants.
+      prefix = Buffer.from('{"ok":true,"data":' + JSON.stringify(index) + ',"meta":');
+      encoded.set(index, prefix);
+    }
+    const suffix = Buffer.from(JSON.stringify(metadata) + "}");
+    return reply.type("application/json; charset=utf-8")
+      .header("Content-Length", prefix.length + suffix.length)
+      .send(Readable.from([prefix, suffix]));
+  }
   app.get(
     "/api/v1/game-assets/index",
     {
@@ -193,7 +214,7 @@ export function gameAssetRoutes(
       schema: {
         querystring: c.GameAssetIndexRequestSchema,
         response: {
-          ...response(c.GameAssetIndexSchema),
+          ...indexResponse,
           304: z.unknown().meta({ type: "null", description: "已复核当前发布版本，无正文" }),
         },
       },
@@ -207,7 +228,7 @@ export function gameAssetRoutes(
         if (req.headers["if-none-match"] === active.etag)
           return reply.code(304).send(undefined);
       }
-      return success(req, active.index);
+      return sendIndex(req, reply, active.index);
     },
   );
   // Nginx discards client headers and sends the bytes from its internal alias.

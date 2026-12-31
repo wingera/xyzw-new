@@ -16,6 +16,7 @@ import { h5File, h5Login, uploadH5File } from "../../test/h5.js";
 import { readEnv } from "../../config/env.js";
 import { UPSTREAM_MANIFEST_URL, UPSTREAM_REMOTE_BASE } from "./remoteSync.js";
 import { digest } from "./files.js";
+import { canonicalIndex } from "./manifest.js";
 
 const base = "/admin/game-assets";
 const indexUrl =
@@ -521,4 +522,35 @@ test("admin cancellation ends only the pending batch and the same source can be 
     c.GameAssetIndexSchema.parse(active.json().data).releaseId,
     "sample-1",
   );
+});
+
+test("cached index preserves the contract, HEAD and distinct metadata across concurrent clients", async (t) => {
+  const { a, sample, open, post } = await setup(t);
+  await open();
+  const url = indexUrl + "&revalidate=1";
+  const envelope = c.createSuccessSchema(c.GameAssetIndexSchema);
+  const responses = await Promise.all(Array.from({ length: 8 }, () => a.app.inject({ url })));
+  const ids = new Set<string>();
+  for (const result of responses) {
+    assert.equal(result.statusCode, 200);
+    const parsed = envelope.parse(result.json());
+    assert.equal(result.body, JSON.stringify(parsed));
+    assert.equal(Number(result.headers["content-length"]), result.rawPayload.length);
+    assert.match(String(result.headers["content-type"]), /^application\/json; charset=utf-8$/);
+    assert.deepEqual(parsed.data, canonicalIndex(sample.a));
+    ids.add(parsed.meta.requestId);
+  }
+  assert.equal(ids.size, responses.length);
+  const first = responses[0]!;
+  const head = await a.app.inject({ method: "HEAD", url });
+  assert.equal(head.statusCode, 200);
+  assert.equal(head.body, "");
+  assert.equal(head.headers["content-length"], first.headers["content-length"]);
+  await post("/mapping", { revision: 3, variantsEnabled: true });
+  const changed = await a.app.inject({
+    url, headers: { "if-none-match": String(first.headers.etag) },
+  });
+  assert.equal(changed.statusCode, 200);
+  assert.notEqual(changed.headers.etag, first.headers.etag);
+  assert.deepEqual(envelope.parse(changed.json()).data, canonicalIndex(sample.a));
 });

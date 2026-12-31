@@ -12,7 +12,7 @@ import {
 import { runAutomation } from "./automation/runner.js";
 import { randomUUID } from "node:crypto";
 import { scheduledMessage, scheduledSettings, type ScheduleScope } from "./schedules/plan.js";
-import { isNull, and, eq, isNotNull, count, desc } from "drizzle-orm";
+import { isNull, and, eq, isNotNull, count, desc, placeholder } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type {
   GameModuleKey,
@@ -187,20 +187,19 @@ export function createScheduler(
     );
     windowTimer.unref();
   }
+  const activeRole = db
+    .select({ role: roles })
+    .from(roles)
+    .innerJoin(users, eq(users.id, roles.userId))
+    .where(and(
+      eq(roles.userId, placeholder("userId")),
+      eq(roles.id, placeholder("id")),
+      isNull(roles.deletedAt),
+      eq(users.status, "active"),
+    ))
+    .prepare();
   function role(userId: string, id: string) {
-    const row = db
-      .select({ role: roles })
-      .from(roles)
-      .innerJoin(users, eq(users.id, roles.userId))
-      .where(
-        and(
-          eq(roles.userId, userId),
-          eq(roles.id, id),
-          isNull(roles.deletedAt),
-          eq(users.status, "active"),
-        ),
-      )
-      .get();
+    const row = activeRole.get({ userId, id });
     if (!row) throw missing();
     return row.role;
   }
@@ -670,18 +669,17 @@ export function createScheduler(
     return { ...values, roleId, roleName: current.name };
   }
   type ScheduleOwner = Pick<Role, "id" | "userId" | "autoTaskEnabled">;
+  type ScheduleConfig = typeof configs.$inferSelect;
+  const configByRole = db.select().from(configs)
+    .where(eq(configs.roleId, placeholder("roleId"))).prepare();
+  function inSync(role: ScheduleOwner, config: ScheduleConfig | null | undefined) {
+    return config?.enabled === role.autoTaskEnabled &&
+      (!config.enabled || config.enabledModules.length > 0);
+  }
   // Run in the role writer's transaction. Cron timers may only change after commit.
   function syncConfig(current: ScheduleOwner) {
-    const config = db
-      .select()
-      .from(configs)
-      .where(eq(configs.roleId, current.id))
-      .get();
-    if (
-      config?.enabled === current.autoTaskEnabled &&
-      (!config.enabled || config.enabledModules.length)
-    )
-      return;
+    const config = configByRole.get({ roleId: current.id });
+    if (inSync(current, config)) return;
     const next: typeof configs.$inferInsert = {
       roleId: current.id,
       enabled: current.autoTaskEnabled,
@@ -704,12 +702,10 @@ export function createScheduler(
       .run();
   }
   function roleChanged(current: ScheduleOwner) {
-    const config = db
-      .select()
-      .from(configs)
-      .where(eq(configs.roleId, current.id))
-      .get();
-    if (!config) return;
+    const config = configByRole.get({ roleId: current.id });
+    if (config) applyConfig(current, config);
+  }
+  function applyConfig(current: ScheduleOwner, config: ScheduleConfig) {
     schedule(current.id, config);
     if (!config.enabled && jobs.get(current.id)?.run.trigger === "schedule")
       stop(current.id);
@@ -735,17 +731,21 @@ export function createScheduler(
       "服务重启，任务已中止",
     );
   }
-  for (const role of db
+  // Most roles already have a usable plan. Only repairs need a second read.
+  for (const { role, config } of db
     .select({
-      id: roles.id,
-      userId: roles.userId,
-      autoTaskEnabled: roles.autoTaskEnabled,
+      role: { id: roles.id, userId: roles.userId, autoTaskEnabled: roles.autoTaskEnabled },
+      config: configs,
     })
     .from(roles)
+    .leftJoin(configs, eq(configs.roleId, roles.id))
     .where(isNull(roles.deletedAt))
     .all()) {
-    syncConfig(role);
-    roleChanged(role);
+    if (config && inSync(role, config)) applyConfig(role, config);
+    else {
+      syncConfig(role);
+      roleChanged(role);
+    }
   }
   sysSchedules.apply();
   app.addHook("onClose", async () => {

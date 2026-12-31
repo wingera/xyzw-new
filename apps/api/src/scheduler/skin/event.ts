@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Send } from "../../modules/game/actions.js";
 import { shanghaiDay } from "../../modules/game/reports.js";
-import { dataVersion, id, table, type Definitions, type Rules } from "../automation/definitions.js";
+import { dataVersion, id, ruleView, table, type Definitions, type Rules } from "../automation/definitions.js";
 
 const hours = z.object({
   actMultiTowerDailyStartTime: z.int().min(0).max(23),
@@ -10,6 +10,9 @@ const hours = z.object({
 const festival = z.object({
   id, actType: z.int(), start: z.int(), end: z.int(), parameters: z.unknown(),
 });
+const currentFestival = z.array(festival).length(1);
+const activityId = z.int().min(1_000_000).max(9_999_999);
+const attempts = z.tuple([id.max(60), id.max(10), z.literal(1)]);
 const towerType = id.max(6);
 const schedule = z.object({
   id, actId: id, actDay: z.tuple([id, id]),
@@ -18,35 +21,44 @@ const schedule = z.object({
 const display = z.object({ id, actId: id, towerType, maxRewardLevel: id });
 const dayMs = 86_400_000;
 const midnight = (at: number) => Date.parse(shanghaiDay(at) + "T00:00:00+08:00");
+const festivals = ruleView(["ActFestivalConf"], (rules) =>
+  table(rules.ActFestivalConf, festival, 4096).filter((row) => row.actType === 19),
+);
+const schedules = ruleView(["ActMultiTowerScheduleConf"], (rules) =>
+  table(rules.ActMultiTowerScheduleConf, schedule, 2048),
+);
+const displays = ruleView(["ActMultiTowerShowConf"], (rules) =>
+  table(rules.ActMultiTowerShowConf, display, 2048),
+);
 
 export function skinEvent(rules: Rules, now: number) {
   // The event suffix is not constant. Only the current festival and its own
   // schedule can authorize a tower, including the all-towers final day.
-  const events = table(rules.ActFestivalConf, festival, 4096).filter(
-    (row) => row.actType === 19 && row.start * 1000 <= now && (row.end + 1) * 1000 > now,
+  const events = festivals(rules).filter(
+    (row) => row.start * 1000 <= now && (row.end + 1) * 1000 > now,
   );
   if (!events.length) return;
-  const event = z.array(festival).length(1).parse(events)[0]!;
-  const actId = z.int().min(1_000_000).max(9_999_999).parse(event.id);
-  const [total, paid] = z.tuple([id.max(60), id.max(10), z.literal(1)]).parse(event.parameters);
+  const event = currentFestival.parse(events)[0]!;
+  const actId = activityId.parse(event.id);
+  const [total, paid] = attempts.parse(event.parameters);
   const today = midnight(now);
   const day = (today - midnight(event.start * 1000)) / dayMs + 1;
   const window = hours.parse(rules.ConstantConf);
   const opens = Math.max(event.start * 1000, today + window.actMultiTowerDailyStartTime * 3600000);
   const closes = Math.min((event.end + 1) * 1000, today + window.actMultiTowerDailyEndTime * 3600000);
-  const rows = table(rules.ActMultiTowerScheduleConf, schedule, 2048)
+  const rows = schedules(rules)
     .filter((r) => r.actId === actId && r.actDay[0] <= day && day <= r.actDay[1]);
   const targets = rows[0]?.openTowerType;
   if (rows.length !== 1 || !targets || new Set(targets).size !== targets.length)
     throw new Error("Unverified tower schedule");
-  const towers = table(rules.ActMultiTowerShowConf, display, 2048)
+  const towers = displays(rules)
     .filter((r) => r.actId === actId);
   for (const type of targets) {
     const matches = towers.filter((r) => r.towerType === type);
     if (matches.length !== 1 || matches[0]?.maxRewardLevel !== 8)
       throw new Error("Unverified tower levels");
   }
-  return { actId, targets, total, daily: paid + 1, opens, closes };
+  return { actId, targets: [...targets], total, daily: paid + 1, opens, closes };
 }
 
 export async function readSkinEvent(

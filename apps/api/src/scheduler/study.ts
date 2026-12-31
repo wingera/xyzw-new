@@ -1,9 +1,9 @@
 import {
   dataVersion,
+  ruleView,
   table,
   id,
   type Definitions,
-  type Rules,
 } from "./automation/definitions.js";
 import { z } from "zod";
 import { setTimeout as delay } from "node:timers/promises";
@@ -76,7 +76,7 @@ const legacyWording = new Map<number, [string, string]>([
   [397, ["金币与挂机奖励", "金币「招募令」与挂机奖励"]],
 ]);
 
-export function quizTable(rules: Rules) {
+export const quizTable = ruleView(["StudyRewardConf", "StudyConf"], (rules) => {
   const rewards = table(rules.StudyRewardConf, reward, 256).filter(
     (row) => row.actId === 1,
   );
@@ -89,7 +89,7 @@ export function quizTable(rules: Rules) {
   )
     throw Error("Unknown quiz thresholds");
   const questions = table(rules.StudyConf, question, 10000);
-  const byId = new Map<number, { texts: Set<string>; answer: 1 | 2 }>();
+  const byId = new Map<number, { readonly texts: readonly string[]; readonly answer: 1 | 2 }>();
   const byText = new Map<string, number>();
   const aliases = new Map<string, number>();
   for (const row of questions) {
@@ -100,7 +100,9 @@ export function quizTable(rules: Rules) {
       if (!text || byText.has(text)) throw Error("Ambiguous quiz text");
       byText.set(text, row.id);
     }
-    byId.set(row.id, { texts, answer: row.correctOption });
+    byId.set(row.id, Object.freeze({
+      texts: Object.freeze([...texts]), answer: row.correctOption,
+    }));
     const wording = legacyWording.get(row.id);
     if (wording && main.includes(wording[0])) {
       const alias = main.replaceAll(...wording);
@@ -108,14 +110,16 @@ export function quizTable(rules: Rules) {
     }
   }
   const ids = [...byId.keys()];
-  return {
-    byId,
-    byText,
-    aliases,
+  // Keep the maps private. A question lookup cannot modify the answer or
+  // accepted wording seen by another role using the same snapshot.
+  return Object.freeze({
+    lookup: (id: number) => byId.get(id),
+    known: (text: string) => byText.has(text),
+    alias: (text: string) => aliases.get(text),
     min: Math.min(...ids),
     max: Math.max(...ids),
-  };
-}
+  });
+});
 
 export function resolveQuiz(
   questions: ReadonlyArray<{ id: number; question: string }>,
@@ -129,12 +133,12 @@ export function resolveQuiz(
     const text = questionKey(q.question);
     if (!text || seen.has(text)) return { error: "题干为空或重复" };
     seen.add(text);
-    const entry = official?.byId.get(q.id);
+    const entry = official?.lookup(q.id);
     if (official && entry) {
-      if (!entry.texts.has(text)) {
+      if (!entry.texts.includes(text)) {
         if (
-          official.byText.has(text) ||
-          official.aliases.get(text) !== q.id ||
+          official.known(text) ||
+          official.alias(text) !== q.id ||
           answers.get(text) !== entry.answer
         )
           return { error: `题号和同版题干不一致（题号 ${q.id}）` };
@@ -152,8 +156,8 @@ export function resolveQuiz(
     // Never cover up an internal hole or reassign another official ID.
     if (
       official &&
-      (official.byText.has(text) ||
-        official.aliases.has(text) ||
+      (official.known(text) ||
+        official.alias(text) !== undefined ||
         (q.id >= official.min && q.id <= official.max))
     )
       return { error: "同版题号与题干无法对应" };
