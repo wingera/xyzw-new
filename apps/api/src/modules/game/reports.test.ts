@@ -263,3 +263,76 @@ test("apex exposes only distinct team counts per round", async (t) => {
   );
   assert.deepEqual(result.apex, { rounds: [{ scheduleId: 4, picks: 2 }] });
 });
+
+test("peach sync resolves own club via legion_getinfo when firstLegionId is negative and handles empty recordsMap cleanly", async (t) => {
+  let firstLegionId: number | null = -2;
+  let recordReply: Record<string, unknown> = {
+    enemyLegionMap: { "261220": { id: 20, name: "客队" } },
+    result: { "261220": true },
+  };
+  let killReply: Record<string, unknown> = {
+    recordsMap: {
+      10: [{ roleInfo: { roleId: 7, name: "甲" }, killCnt: 3, reviveCnt: 1 }],
+      20: [{ roleInfo: { roleId: 9, name: "乙" } }],
+    },
+  };
+  const calls: string[] = [];
+  const adapter: GameProtocolAdapter = {
+    ...createStubProtocolAdapter(),
+    getStatus: () => "disconnected",
+    async sendCommand(_, request) {
+      calls.push(request.command);
+      switch (request.command) {
+        case "legion_getpayloadtask":
+          return { ok: true, command: request.command, data: { firstLegionId } };
+        case "legion_getpayloadrecord":
+          return { ok: true, command: request.command, data: recordReply };
+        case "legion_getinfo":
+          return {
+            ok: true,
+            command: request.command,
+            data: { info: { id: 10, name: "主队", members: {} } },
+          };
+        case "legion_getpayloadkillrecord":
+          return { ok: true, command: request.command, data: killReply };
+        default:
+          throw new Error("Unexpected command: " + request.command);
+      }
+    },
+  };
+  const client = await fixture(t, undefined, { adapter })();
+  await client.call("register", 200, account());
+  const { id } = c.RoleSummarySchema.parse(
+    await client.call("/roles", 200, { name: "P", server: "1", rawToken: key() }),
+  );
+  const path = "/game/roles/" + id + "/actions";
+  const synced = c.ActionResponseSchema.parse(
+    await client.call(path, 200, { actionId: "peach", date: "2026-12-20" }),
+  );
+  assert.equal(synced.count, 1);
+  const detail = c.WarReportSchema.parse(
+    await client.call("/game/battle-reports/" + synced.reportId, 200, undefined, "GET"),
+  );
+  assert.equal(detail.own.id, "10");
+  assert.equal(detail.own.name, "主队");
+  assert.equal(detail.opponent?.id, "20");
+  assert.equal(detail.opponent?.kills, 0);
+  assert.equal(calls.filter((cmd) => cmd === "legion_getinfo").length, 1);
+
+  // Empty recordsMap returns 0 cleanly without 502
+  killReply = { recordsMap: {} };
+  const emptyKills = c.ActionResponseSchema.parse(
+    await client.call(path, 200, { actionId: "peach", date: "2026-12-20" }),
+  );
+  assert.equal(emptyKills.count, 0);
+
+  // Missing enemyLegionMap + negative firstLegionId returns 0 cleanly without legion_getinfo
+  calls.length = 0;
+  firstLegionId = -2;
+  recordReply = {};
+  const noMatch = c.ActionResponseSchema.parse(
+    await client.call(path, 200, { actionId: "peach", date: "2026-12-27" }),
+  );
+  assert.equal(noMatch.count, 0);
+  assert.equal(calls.includes("legion_getinfo"), false);
+});

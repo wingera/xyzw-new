@@ -11,6 +11,7 @@ import {
   formatDefeatedCount,
   formatDuelResult,
   formatDuelTimeSource,
+  formatPowerCompact,
   formatPowerDisplay,
   formatRankDisplay,
   formatRankingError,
@@ -177,6 +178,14 @@ test("B4 display formatters preserve 0 vs null, lossless power, tower progress, 
   assert.equal(formatPowerDisplay("9007199254741003"), "9007199254741003");
   assert.equal(formatPowerDisplay("0"), "0");
   assert.equal(formatPowerDisplay(null), "未知");
+
+  assert.equal(formatPowerCompact("1500000000000"), "15000.00亿");
+  assert.equal(formatPowerCompact("12833420420"), "128.33亿");
+  assert.equal(formatPowerCompact("859759506"), "8.60亿");
+  assert.equal(formatPowerCompact("125000"), "12.50万");
+  assert.equal(formatPowerCompact("9999"), "9999");
+  assert.equal(formatPowerCompact("0"), "0");
+  assert.equal(formatPowerCompact(null), "未知");
 
   assert.equal(
     formatTowerProgress({ towerId: 0, chapter: 1, floor: 1 }),

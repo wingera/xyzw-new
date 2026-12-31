@@ -24,6 +24,7 @@ async function setup(t: TestContext) {
     battlefield: true,
     opponentFailure: false,
     historyScore: {} as Record<string, unknown>,
+    rankProfile: null as unknown,
   };
   const adapter: GameProtocolAdapter = {
     ...createStubProtocolAdapter(),
@@ -88,6 +89,11 @@ async function setup(t: TestContext) {
               },
             },
           };
+          break;
+        case "rank_getroleinfo":
+          if (state.rankProfile === null) throw Error("unexpected command");
+          assert.equal(payload?.includePearl, true);
+          data = state.rankProfile;
           break;
         case "legionwar_getdetails":
           data = {
@@ -392,6 +398,124 @@ test("B3 HTTP current peach team is bound to report version, role and opponent, 
     updated,
   );
   assert.equal(trace.filter((x) => x === "role_gettargetteam").length, 2);
+
+  // Batch /peach/lineups queries opponent members over a single WS connection with teamInfo shape
+  const batchPath = base + "/peach/lineups";
+  state.targetId = 9;
+  const connectBefore = trace.filter((x) => x === "connect").length;
+  const batch = c.PeachLineupsSchema.parse(
+    await a.call(batchPath, 200, {
+      reportId: updated.id,
+      expectedUpdatedAt: updated.updatedAt,
+    }),
+  );
+  assert.equal(batch.items.length, 1);
+  assert.equal(batch.items[0]?.memberId, "9");
+  assert.deepEqual(batch.items[0]?.team, {
+    heroes: [101, 117],
+    teamPower: "9007199254741003",
+  });
+  assert.equal(
+    trace.filter((x) => x === "connect").length,
+    connectBefore + 1,
+  );
+
+  // Enriches real red quench, four saints, fish artifact & pearl from rank_getroleinfo when available
+  state.rankProfile = {
+    roleId: 9,
+    roleInfo: {
+      roleId: 9,
+      power: "12833420420",
+      pearlMap: {
+        11: {
+          artifactId: 1304005,
+          skillId: 1033007,
+          slotMap: { 1: { colorId: 6 }, 2: { colorId: 5 } },
+        },
+      },
+      heroes: {
+        117: {
+          heroId: 117,
+          battleTeamSlot: 0,
+          level: 5000,
+          star: 30,
+          artifactId: 1304005,
+          pearlId: 11,
+          equipment: {
+            1: { quenches: { 1: { colorId: 6 }, 2: { colorId: 6 }, 3: { colorId: 5 } } },
+            2: { curQuenchId: 1, quenches: { 1: { colorId: 1 } }, quenches2: { 1: { colorId: 6 } } },
+          },
+          hB: { active: true, order: 18 },
+        },
+        101: {
+          heroId: 101,
+          battleTeamSlot: 1,
+          level: 4000,
+          equipment: { 1: { quenches: { 1: { colorId: 6 } } } },
+          hB: { active: false, order: 0 },
+        },
+      },
+    },
+  };
+  const enriched = c.PeachLineupsSchema.parse(
+    await a.call(batchPath, 200, {
+      reportId: updated.id,
+      expectedUpdatedAt: updated.updatedAt,
+    }),
+  );
+  assert.deepEqual(enriched.items[0]?.team, {
+    heroes: [101, 117],
+    teamPower: "9007199254741003",
+    heroDetails: [
+      {
+        heroId: 117,
+        slot: 1,
+        level: 5000,
+        star: 30,
+        redQuench: 3,
+        quenchHoles: 4,
+        holyBeastActive: true,
+        holyBeastLevel: 18,
+        holyBeastStars: 2,
+        artifactId: 1304005,
+        pearlId: 11,
+        pearlSkillId: 1033007,
+        pearlSlotColors: [6, 5],
+      },
+      {
+        heroId: 101,
+        slot: 2,
+        level: 4000,
+        redQuench: 1,
+        quenchHoles: 1,
+        holyBeastActive: false,
+        holyBeastLevel: 0,
+        holyBeastStars: 0,
+      },
+    ],
+    heroRedQuenches: [1, 3],
+    redQuenchTotal: 4,
+    holyBeastCount: 1,
+  });
+
+  // Mismatched rank_getroleinfo identity is discarded without fabricating zero red quenches
+  state.rankProfile = { roleId: 999, roleInfo: { roleId: 999, heroes: {} } };
+  const degraded = c.PeachLineupSchema.parse(await a.call(path, 200, body));
+  assert.deepEqual(degraded.team, {
+    heroes: [101, 117],
+    teamPower: "9007199254741003",
+  });
+  state.rankProfile = null;
+
+  await a.call(batchPath, 404, {
+    reportId: updated.id,
+    expectedUpdatedAt: updated.updatedAt,
+    memberIds: ["7"],
+  });
+  await a.call(batchPath, 409, {
+    reportId: updated.id,
+    expectedUpdatedAt: first.updatedAt,
+  });
 });
 test("B3 live announcement queries only requested clubs on current scoreboard and does not write history", async (t) => {
   const { a, b, guest, base, reports, trace, state } = await setup(t);

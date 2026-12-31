@@ -79,7 +79,7 @@ export function checkWarScope(
   battlefieldId?: string,
 ) {
   const echo = readField(data, ["date"]);
-  if (echo != null) {
+  if (echo != null && echo !== "") {
     const value = z
       .union([z.string(), z.int().nonnegative().transform(String)])
       .parse(echo);
@@ -124,12 +124,21 @@ export function parseWarScores(data: unknown) {
   return scores;
 }
 
-export function parsePeachField(task: unknown, data: unknown) {
+export function parsePeachField(
+  task: unknown,
+  data: unknown,
+  fallbackOwnClubId?: string | null,
+) {
   const teams = boundedRows(club, 2)
     .parse(readField(data, ["legions"]))
     .map(parseClub);
   if (!teams.length) return null;
-  const own = gameId.parse(readField(task, ["firstLegionId"]));
+  const parsedOwn = gameId.safeParse(readField(task, ["firstLegionId"]));
+  const own = parsedOwn.success
+    ? parsedOwn.data
+    : fallbackOwnClubId
+      ? gameId.parse(fallbackOwnClubId)
+      : gameId.parse(readField(task, ["firstLegionId"]));
   const home = teams.find((t) => t.clubId === own);
   if (!home) throw new Error("No home club in peach field");
   if (teams.length < 2) return null;

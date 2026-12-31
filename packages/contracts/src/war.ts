@@ -65,6 +65,43 @@ export const WarDateSchema = z.strictObject({
   opponentAlliance: AllianceHintSchema.nullable(),
 });
 export type WarDate = z.infer<typeof WarDateSchema>;
+export const PeachHeroDetailSchema = z.strictObject({
+  heroId: z.int().positive(),
+  slot: z.int().min(1).max(5).optional(),
+  level: count.optional(),
+  star: count.optional(),
+  power: z
+    .string()
+    .regex(/^\d{1,41}$/)
+    .optional(),
+  skinId: z.int().positive().optional(),
+  redQuench: count.optional(),
+  quenchHoles: count.optional(),
+  holyBeastActive: z.boolean().optional(),
+  holyBeastLevel: count.optional(),
+  holyBeastStars: count.optional(),
+  artifactId: z.int().positive().optional(),
+  pearlId: z.int().positive().optional(),
+  pearlSkillId: z.int().positive().optional(),
+  pearlSlotColors: z.array(z.int().min(1).max(6)).max(12).optional(),
+});
+export type PeachHeroDetail = z.infer<typeof PeachHeroDetailSchema>;
+export const PeachTeamSchema = z.strictObject({
+  heroes: z
+    .array(z.int().positive())
+    .min(1)
+    .max(5)
+    .refine((ids) => new Set(ids).size === ids.length),
+  teamPower: z
+    .string()
+    .regex(/^\d{1,41}$/)
+    .nullable(),
+  heroDetails: z.array(PeachHeroDetailSchema).min(1).max(5).optional(),
+  heroRedQuenches: z.array(count).min(1).max(5).optional(),
+  redQuenchTotal: count.nullable().optional(),
+  holyBeastCount: count.nullable().optional(),
+});
+export type PeachTeam = z.infer<typeof PeachTeamSchema>;
 export const PeachLineupRequestSchema = z.strictObject({
   reportId: z.uuid(),
   expectedUpdatedAt: z.iso.datetime(),
@@ -80,21 +117,35 @@ export const PeachLineupSchema = z.strictObject({
   memberId: PeachLineupRequestSchema.shape.memberId,
   checkedAt: z.iso.datetime(),
   source: z.literal("current"),
-  team: z
-    .strictObject({
-      heroes: z
-        .array(z.int().positive())
-        .min(1)
-        .max(5)
-        .refine((ids) => new Set(ids).size === ids.length),
-      teamPower: z
-        .string()
-        .regex(/^\d{1,41}$/)
-        .nullable(),
-    })
-    .nullable(),
+  team: PeachTeamSchema.nullable(),
 });
 export type PeachLineup = z.infer<typeof PeachLineupSchema>;
+export const PeachLineupsRequestSchema = z.strictObject({
+  reportId: z.uuid(),
+  expectedUpdatedAt: z.iso.datetime(),
+  memberIds: z
+    .array(PeachLineupRequestSchema.shape.memberId)
+    .min(1)
+    .max(50)
+    .refine((ids) => new Set(ids).size === ids.length)
+    .optional(),
+});
+export type PeachLineupsRequest = z.infer<typeof PeachLineupsRequestSchema>;
+export const PeachLineupsSchema = z.strictObject({
+  roleId: z.uuid(),
+  reportId: z.uuid(),
+  checkedAt: z.iso.datetime(),
+  source: z.literal("current"),
+  items: z
+    .array(
+      z.strictObject({
+        memberId: PeachLineupRequestSchema.shape.memberId,
+        team: PeachTeamSchema.nullable(),
+      }),
+    )
+    .max(50),
+});
+export type PeachLineups = z.infer<typeof PeachLineupsSchema>;
 const gameClubId = z.string().regex(/^[1-9]\d{0,31}$/);
 export const SaltAlliancesRequestSchema = z.strictObject({
   clubIds: z

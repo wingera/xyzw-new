@@ -89,6 +89,7 @@ test("role-bound live reads require login, CSRF and strict bodies before connect
   ])
     await read("/camp/records", body, 400);
   await read("/salt/groups", { date: "2026-12-21" }, 400);
+  await read("/salt/groups", { date: "2026-12-20" }, 400);
   await read("/salt/groups", { date: "2026-02-29" }, 400);
   assert.equal(state.connections, 0);
 });
@@ -306,6 +307,14 @@ test("live peach accepts exactly one opponent on the Shanghai date without stori
   assert.equal(result.opponent.revives, 1);
   assert.deepEqual(calls.at(-1)?.payload, { date: "261220" });
   assert.ok(!trace().includes("legion_getpayloadrecord"));
+
+  // Negative firstLegionId falls back to legion_getinfo clubId cleanly
+  replies.legion_getpayloadtask = { firstLegionId: -2 };
+  replies.legion_getinfo = { info: { id: 10, name: "A" } };
+  const fallbackResult = await query();
+  assert.ok(fallbackResult.status === "available");
+  assert.equal(fallbackResult.own.id, "10");
+  replies.legion_getpayloadtask = { firstLegionId: "10" };
   replies.legion_getpayloadbf = { legions: [{ id: 20 }, { id: 30 }] };
   await read("/peach/live", {}, 502);
   replies.legion_getpayloadbf = {

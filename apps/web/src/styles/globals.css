@@ -914,6 +914,110 @@
   animation: xyzw-mfa-progress 1620ms linear 220ms both;
 }
 
+@keyframes xyzw-popover-grow {
+  from {
+    scale: 0.94;
+  }
+}
+
+@keyframes xyzw-popover-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.xyzw-weekday-popover {
+  transform-origin: top left;
+}
+
+@supports (position-area: block-end) {
+  .xyzw-weekday-popover {
+    inset: auto;
+    margin: 6px 0 0 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+.xyzw-weekday-popover:is(:popover-open, .\:popover-open) {
+  animation: xyzw-popover-fade 140ms ease-out both;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .xyzw-weekday-popover:is(:popover-open, .\:popover-open) {
+    animation:
+      xyzw-popover-grow 240ms linear(0, 0.45 15%, 1.04 42%, 0.99 68%, 1) both,
+      xyzw-popover-fade 140ms ease-out both;
+  }
+}
+
+/* Native top-layer hero skin hovercard & spotlight modal */
+.xyzw-skin-hovercard {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px) scale(0.96);
+}
+
+.xyzw-skin-hovercard:is(:popover-open, .\:popover-open) {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  .xyzw-skin-hovercard:is(:popover-open, .\:popover-open) {
+    opacity: 0;
+    transform: translateY(6px) scale(0.95);
+  }
+}
+
+.xyzw-skin-dialog {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  max-width: min(92vw, 340px);
+  width: 100%;
+  margin: auto;
+  overflow: visible;
+  opacity: 0;
+  transform: translateY(8px) scale(0.96);
+}
+
+.xyzw-skin-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.xyzw-skin-dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  .xyzw-skin-dialog[open] {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+}
+
+.xyzw-skin-dialog::backdrop {
+  background-color: rgba(11, 14, 20, 0.56);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .xyzw-skin-hovercard,
+  .xyzw-skin-dialog {
+    transition: opacity 160ms ease-out, transform 180ms ease-out, display 180ms, overlay 180ms;
+    transition-behavior: allow-discrete;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .xyzw-mfa-overlay-in,
   .xyzw-mfa-crest-in,

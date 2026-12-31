@@ -17,6 +17,7 @@ import {
 import { ApiClientError } from "@/lib/api-client";
 import { isAbortError } from "./campPreview";
 import { isTimeoutError } from "./campStrategy";
+import { isIsoDateWeekday } from "./reportCanvasExport";
 
 export type {
   CampRecords,
@@ -289,12 +290,18 @@ export function buildSaltGroupsRequest(
   const trimmed = date.trim();
   const parsed = SaltGroupsRequestSchema.safeParse({ date: trimmed });
   if (!parsed.success) {
-    return { ok: false, error: "请选择有效的上海日期（YYYY-MM-DD）。" };
+    return { ok: false, error: "请选择有效的上海周六日期（YYYY-MM-DD）。" };
   }
   if (parsed.data.date > todayShanghai) {
     return {
       ok: false,
       error: `查询日期（${parsed.data.date}）不能晚于上海今日（${todayShanghai}）。`,
+    };
+  }
+  if (!isIsoDateWeekday(parsed.data.date, 6)) {
+    return {
+      ok: false,
+      error: `盐场分组查询仅限周六（${parsed.data.date} 不是周六，如本周六未到请选择上周六）。`,
     };
   }
   return { ok: true, request: parsed.data };

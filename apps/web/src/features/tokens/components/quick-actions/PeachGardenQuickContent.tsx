@@ -7,9 +7,11 @@ import { ApiClientError } from "@/lib/api-client";
 import { useAutoFetch } from "@/lib/useAutoFetch";
 import { useRoleActionMutation } from "@/features/game/api";
 import { PeachLiveCard } from "@/features/game/components/GameReadQueriesPanel";
+import { WeekdayDatePicker } from "@/features/game/components/war/WeekdayDatePicker";
 import { WarMonthlyReportView } from "@/features/game/components/WarMonthlyReportView";
 import {
-  getRecentShanghaiWeekdays,
+  getMostRecentShanghaiWeekday,
+  getRecentWeekdaysFromDate,
   getTodayShanghaiDate,
 } from "@/features/game/reportCanvasExport";
 import {
@@ -23,8 +25,12 @@ import {
 } from "./QuickReportListSection";
 
 export function PeachGardenContent({ role, onClose }: QuickActionProps) {
+  const todayShanghai = getTodayShanghaiDate();
+  const recentSundays = getRecentWeekdaysFromDate(todayShanghai, 0, 4);
   const [viewTab, setViewTab] = useState<"list" | "monthly" | "live">("list");
-  const [date, setDate] = useState("");
+  const [date, setDate] = useState(() =>
+    getMostRecentShanghaiWeekday(0, todayShanghai)
+  );
   const [includeAnnouncements, setIncludeAnnouncements] = useState(false);
   const [monthlyMonth, setMonthlyMonth] = useState<string>(() =>
     getTodayShanghaiDate().slice(0, 7)
@@ -84,13 +90,13 @@ export function PeachGardenContent({ role, onClose }: QuickActionProps) {
             </h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="date"
-              max={getTodayShanghaiDate()}
+            <WeekdayDatePicker
+              weekday={0}
+              maxDate={todayShanghai}
               value={date}
-              onChange={(e) => setDate(e.target.value)}
-              aria-label="查询日期"
-              className="h-[34px] rounded-[9px] border border-white/35 bg-white/12 px-2.5 font-mono text-[12px] text-white focus:border-white focus:outline-none"
+              onChange={setDate}
+              ariaLabel="选择蟠桃园战报周日日期"
+              variant="hero"
             />
             <button
               type="button"
@@ -109,7 +115,7 @@ export function PeachGardenContent({ role, onClose }: QuickActionProps) {
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-1">
             <span className="text-white/75">最近周日：</span>
-            {getRecentShanghaiWeekdays(0, 4).map((d) => (
+            {recentSundays.map((d) => (
               <button
                 key={d}
                 type="button"

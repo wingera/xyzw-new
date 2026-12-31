@@ -21,6 +21,7 @@ import {
   parseClubRoster,
   parseContacts,
   activeHeroes,
+  extractHeroSkinId,
   parseHeroCultivation,
   parseOperationActor,
   operationHero,
@@ -507,11 +508,13 @@ export async function action(
             const cultivation = parseHeroCultivation(rawHero, {
               detailMode: rawHero !== undefined,
             });
+            const skinId = extractHeroSkinId(rawHero, heroId);
             return [
               {
                 slot: Number(slot) + 1,
                 heroId,
                 ...(opHero.level !== undefined ? { level: opHero.level } : {}),
+                ...(skinId !== undefined ? { skinId } : {}),
                 ...cultivation,
               },
             ];
@@ -561,6 +564,9 @@ export async function action(
               : {}),
             ...(hero.power === undefined && extra.power !== undefined
               ? { power: extra.power }
+              : {}),
+            ...(hero.skinId === undefined && extra.skinId !== undefined
+              ? { skinId: extra.skinId }
               : {}),
             ...(extra.star !== undefined ? { star: extra.star } : {}),
             ...(extra.redQuench !== undefined

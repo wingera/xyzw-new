@@ -350,8 +350,8 @@ export function HomePage() {
                 </h2>
 
                 <p className="max-w-xl text-[14px] leading-7 text-slate-300 sm:text-[15px]">
-                  查看完整的前端 React 19 实现、Fastify 5 后端模块、Zod v4
-                  跨端契约与 TypeScript 服务端游戏协议源码。
+                  查看完整的前端 React 19 + Vite 8 实现、Fastify 5 后端模块、Zod v4
+                  跨端契约与 TypeScript 7.1 服务端游戏协议源码。
                 </p>
 
                 <a

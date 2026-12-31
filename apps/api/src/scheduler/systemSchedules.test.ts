@@ -14,6 +14,7 @@ import { logs, runs, systemTaskSchedules } from "../db/schema/workbench.js";
 import { dailyActions, operations } from "../db/schema/game.js";
 import { account, fixture, key } from "../test/client.js";
 import { sampleRole } from "../test/automation.js";
+import { gachaCheckTime, gachaKey } from "./schedules/gacha.js";
 
 const morning = "0 8 * * *";
 const everyTwoHours = "0 */2 * * *";
@@ -26,10 +27,11 @@ async function setup(
   values: Partial<RoleSettingValues>,
   schedules: [string, string, boolean?][],
   advanceClock = false,
+  date = "2026-12-28",
 ) {
   t.mock.timers.enable({
     apis: advanceClock ? ["Date", "setTimeout"] : ["Date"],
-    now: Date.parse("2026-12-28T" + time + ":00+08:00"),
+    now: Date.parse(date + "T" + time + ":00+08:00"),
   });
   const db = openDatabase(":memory:");
   for (const [taskKey, cronExpression, enabled = true] of schedules)
@@ -58,6 +60,12 @@ async function setup(
   let connections = 0;
   const a = await fixture(t, undefined, {
     db,
+    dailyConfigTransport: async () => ({
+      status: 200, headers: {},
+      body: Buffer.from(JSON.stringify({
+        COMMIT_ID: "fixture", GachaConstant: { gachaFreeDay: [2, 4, 6], gachaFreeNum: 1 },
+      })),
+    }),
     adapter: {
       ...createStubProtocolAdapter(),
       getStatus: () => "disconnected",
@@ -78,6 +86,12 @@ async function setup(
         let data: unknown = {};
         if (command === "role_getroleinfo")
           data = { role: structuredClone(player) };
+        if (command === "system_getdatabundlever" && values["event.gachaWorkshop"])
+          data = { dataBundleVer: "fixture" };
+        if (command === "gacha_drawreward") {
+          assert.deepEqual(payload, { num: 1, isGroup: false });
+          player.statisticsTime["gacha:free"] = Math.floor(Date.now() / 1000);
+        }
         if (command === "discount_getdiscountinfo")
           data = { discountList: [{ discountId: 1, discountState }] };
         if (command === "discount_claimreward") discountState = 3;
@@ -1026,3 +1040,48 @@ test("disabled or explicitly timed tower schedules never acquire a default noon 
   await f.trigger("15 13 * * *");
   assert.equal(f.calls.filter((c) => c === "system_getdatabundlever").length, 1);
 });
+
+for (const mode of ["missing", "manualDraw", "timeout", "disabled", "success", "nextDay"] as const) {
+  test("the Shanghai 12:15 check only recovers unattempted morning draws: " + mode, async (t) => {
+    const f = await setup(t, "08:00", {
+      "event.gachaWorkshop": true, "daily.dailyDeal": true, "daily.blackMarket": true,
+      "other.claimMail": true, "event.skinEnable": true,
+    }, [
+      [gachaKey, morning], ["daily.dailyDeal", morning], ["daily.blackMarket", "5 12 * * *"],
+      ["other.claimMail", morning], ["event.skinEnable", morning],
+    ], false, "2026-12-31");
+    const start = Date.now();
+    if (mode === "timeout") f.failure.set("gacha_drawreward", "指令超时");
+    else if (mode !== "success") f.failure.set("discount_claimreward", "指令超时");
+    await f.trigger(morning);
+    assert.equal(f.history()[0]?.status, mode === "success" ? "succeeded" : "failed");
+    assert.equal(f.attempts().includes(gachaKey), mode === "timeout" || mode === "success");
+    f.failure.clear();
+    f.calls.length = 0;
+    if (mode === "manualDraw") f.player.statisticsTime["gacha:free"] = start / 1000 + 60;
+    if (mode === "disabled")
+      await f.a.saveSettings(f.path, { values: { "event.gachaWorkshop": false } });
+    t.mock.timers.setTime(start + (mode === "nextDay" ? 86400000 : 0) + 255 * 60_000);
+    await f.trigger(gachaCheckTime);
+    await f.trigger(gachaCheckTime);
+    if (mode === "missing") {
+      assert.deepEqual(f.calls, ["role_getroleinfo", "system_getdatabundlever", "role_getroleinfo",
+        "gacha_drawreward", "role_getroleinfo"]);
+      assert.ok(f.messages().some((m) => m.includes("免费扭蛋已抽取 1 次")));
+      assert.ok(f.attempts().includes(gachaKey));
+    } else if (mode === "manualDraw") {
+      assert.deepEqual(f.calls, ["role_getroleinfo"]);
+      assert.ok(!f.attempts().includes(gachaKey));
+    } else assert.deepEqual(f.calls, []);
+    assert.ok(!f.calls.includes("store_purchase"));
+    assert.ok(!f.calls.includes("towers_fight"));
+  });
+}
+
+for (const enabled of [true, false]) {
+  test((enabled ? "custom" : "disabled") + " gacha timer does not register a second check", async (t) => {
+    await setup(t, "08:00", { "event.gachaWorkshop": true },
+      [[gachaKey, enabled ? "15 10 * * *" : morning, enabled]]);
+    assert.ok(![...cron.getTasks().values()].some((task) => task.getPattern() === gachaCheckTime));
+  });
+}

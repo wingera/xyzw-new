@@ -18,6 +18,13 @@ export type ScheduleScope = {
   daily: boolean;
 };
 
+export const scheduleLogPrefix = "本轮定时项 ";
+export function scheduledMessage(scope: ScheduleScope) {
+  const keys = [...scope.keys];
+  if (scope.extras) keys.push("日常附加任务");
+  return keys.length ? scheduleLogPrefix + keys.join("、") : undefined;
+}
+
 const rules = new Set<Setting>([
   "daily.jarSaveMode",
   "daily.blackMarketFridayNoon",

@@ -11,6 +11,7 @@ import {
 import {
   crystalOf,
   equipmentOf,
+  extractHeroSkinId,
   uniqueEquipmentInstances,
   parseOperationActor, operationHero, growthOf, enchantLinks,
   parseLineupQuenches,
@@ -33,6 +34,9 @@ const item = z.object({
   heroId: id.optional(),
   level: id.max(6000).optional().catch(undefined),
   order: z.int().min(0).max(19).optional().catch(undefined),
+  skin: z.unknown().optional(),
+  skinId: z.unknown().optional(),
+  useSkin: z.unknown().optional(),
   artifactId: z.int().optional(),
   equipment: z.unknown().optional(),
   equips: z.unknown().optional(),
@@ -199,6 +203,7 @@ export async function readLineupAssets(send: Send) {
       e.curEnchantUId ? [[part, e.curEnchantUId]] : [],
     );
     const fish = hero?.artifactId && books.get(hero.artifactId);
+    const skinId = extractHeroSkinId(hero, heroId);
     const crystal = hero && identity ? readCrystal(hero) : undefined;
     const quench: NonNullable<TeamSnapshot["heroes"][number]["quench"]> = {};
     if (hero && identity && uniqueInstances && (hero.equipment || hero.equips)) {
@@ -222,6 +227,7 @@ export async function readLineupAssets(send: Send) {
       }
     }
     return {
+      ...(skinId !== undefined && { skinId }),
       ...(equipmentAnchors && { equipmentAnchors }),
       ...(Object.keys(equip).length && { equip }),
       ...(active.length && { enchant: Object.fromEntries(active) }),

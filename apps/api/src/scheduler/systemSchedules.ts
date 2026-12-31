@@ -23,6 +23,7 @@ import { ApiError } from "../plugins/errorHandler.js";
 import { users } from "../db/schema/auth.js";
 import { readAutomation } from "../modules/roles/automationApproval.js";
 import { scheduledPlan, type ScheduleScope } from "./schedules/plan.js";
+import { gachaCheckTime, gachaKey, missedGachaRoles } from "./schedules/gacha.js";
 
 export const invalidSchedule = () =>
   new ApiError(400, "VALIDATION_ERROR", "请检查五段 Cron 表达式与任务模块");
@@ -48,6 +49,7 @@ type Timer = {
   task: ScheduledTask;
   roles: Set<string>;
   switches: Set<string>;
+  checkGacha: boolean;
 };
 
 function describeDispatchError(err: unknown) {
@@ -126,11 +128,14 @@ export function createSystemSchedulesController(opts: {
     const at = new Date(minute * 60000);
     const due = new Set<string>();
     const dueRoles = new Set<string>();
+    let missed: ReadonlySet<string> | undefined;
     for (const timer of timers.values()) {
       if (timer !== source && !timer.task.match(at)) continue;
       for (const key of timer.switches) due.add(key);
       for (const id of timer.roles) dueRoles.add(id);
+      if (timer.checkGacha && timer.task.match(at)) missed = missedGachaRoles(db, at);
     }
+    if (!dueRoles.size && !due.size && !missed?.size) return;
     const targets = db
       .select({ role: roles, modules: configs.enabledModules })
       .from(roles)
@@ -147,7 +152,8 @@ export function createSystemSchedulesController(opts: {
       .all();
     for (const { role, modules } of targets) {
       const id = role.id;
-      if ((!dueRoles.has(id) && !due.size) || lastRun.get(id) === minute)
+      const checkGacha = missed?.has(id);
+      if ((!dueRoles.has(id) && !due.size && !checkGacha) || lastRun.get(id) === minute)
         continue;
       try {
         if (gameBusy(id)) continue;
@@ -160,7 +166,7 @@ export function createSystemSchedulesController(opts: {
             settings.values,
             dueRoles.has(id) ? modules : [],
             managed,
-            due,
+            checkGacha ? new Set([...due, gachaKey]) : due,
             () => readAutomation(db, role).approval.options,
           );
           if (!plan.modules.length) continue;
@@ -195,13 +201,14 @@ export function createSystemSchedulesController(opts: {
       task,
       roles: new Set<string>(),
       switches: new Set<string>(),
+      checkGacha: false,
     };
     timers.set(expression, timer);
     return timer;
   }
 
   function removeUnused(pattern: string, timer: Timer) {
-    if (timer.roles.size || timer.switches.size) return;
+    if (timer.roles.size || timer.switches.size || timer.checkGacha) return;
     timers.delete(pattern);
     void timer.task.destroy();
   }
@@ -238,13 +245,18 @@ export function createSystemSchedulesController(opts: {
   function apply() {
     if (!cronEnabled) return;
     managed.clear();
-    for (const timer of timers.values()) timer.switches.clear();
+    for (const timer of timers.values()) {
+      timer.switches.clear();
+      timer.checkGacha = false;
+    }
     for (const sw of read().switches) {
       // A disabled or invalid override must not fall through to a role timer.
       managed.add(sw.taskKey);
       if (!sw.enabled) continue;
       try {
         const pattern = validateCron(sw.cronExpression);
+        if (sw.taskKey === gachaKey && pattern === "0 8 * * *")
+          timerFor(gachaCheckTime).checkGacha = true;
         // The daily 08:00 default precedes Friday's 12:00 festival opening.
         // Move only the two tower switches, leaving role timers, unrelated
         // 08:00 actions, disabled switches and custom schedules untouched.

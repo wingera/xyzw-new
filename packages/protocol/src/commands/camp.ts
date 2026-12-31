@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { extractHeroSkinId } from "./heroAppearance.js";
 
 const uint = z.int().nonnegative();
 const defender = z.object({
@@ -188,6 +189,16 @@ export function parseCampRoster(
 }
 
 const id = z.int().positive();
+const ownerId = z
+  .union([
+    z.int().positive().transform(String),
+    z
+      .bigint()
+      .positive()
+      .max(10n ** 32n - 1n)
+      .transform(String),
+    z.string().regex(/^[1-9]\d{0,31}$/),
+  ]);
 const power = z.union([
   uint,
   z
@@ -203,35 +214,48 @@ const hero = z.union([
     heroId: id.optional(),
     hid: id.optional(),
     power: power.optional(),
+    skin: z.unknown().optional(),
+    skinId: z.unknown().optional(),
+    useSkin: z.unknown().optional(),
   }),
 ]);
 const lineup = z.union([
   z.array(hero).min(1).max(5),
   z.record(z.string().regex(/^[0-4]$/), hero),
 ]);
-const identity = z.object({ roleId: id.optional(), id: id.optional() });
+const identity = z.object({ roleId: ownerId.optional(), id: ownerId.optional() });
 const team = z.object({
-  roleId: id.optional(),
+  roleId: ownerId.optional(),
   role: identity.optional(),
+  power: power.optional(),
   battleTeam: lineup.optional(),
   heroes: lineup.optional(),
+  team: lineup.optional(),
 });
 const targetTeam = z.object({
-  targetId: id.optional(),
-  roleId: id.optional(),
+  targetId: ownerId.optional(),
+  roleId: ownerId.optional(),
   role: identity.optional(),
   roleBattleTeam: team.optional(),
+  teamInfo: team.optional(),
   team: team.optional(),
   battleTeam: team.optional(),
 });
-export function parseCampTeam(data: unknown, targetId: number) {
+function parseTargetTeamCore(data: unknown, targetId: number) {
   const reply = targetTeam.parse(data);
-  const sources = [reply.roleBattleTeam, reply.team, reply.battleTeam].filter(
-    (x) => x !== undefined,
-  );
+  const sources = [
+    reply.roleBattleTeam,
+    reply.teamInfo,
+    reply.team,
+    reply.battleTeam,
+  ].filter((x) => x !== undefined);
   if (sources.length !== 1) return null;
   const t = sources[0];
-  if (!t || (t.battleTeam && t.heroes)) return null;
+  if (!t) return null;
+  const containers = [t.battleTeam, t.heroes, t.team].filter(
+    (x) => x !== undefined,
+  );
+  if (containers.length !== 1) return null;
   const owners = [
     reply.targetId,
     reply.roleId,
@@ -241,26 +265,74 @@ export function parseCampTeam(data: unknown, targetId: number) {
     t.role?.roleId,
     t.role?.id,
   ].filter((x) => x !== undefined);
-  if (!owners.length || owners.some((x) => x !== targetId)) return null;
-  const rows = Object.values(t.battleTeam ?? t.heroes ?? {});
-  if (!rows.length) return null;
-  const heroes: number[] = [];
+  const expectedOwner = String(targetId);
+  if (!owners.length || owners.some((x) => x !== expectedOwner)) return null;
+  const container = containers[0];
+  const rawRows: Array<[string | null, z.infer<typeof hero>]> = Array.isArray(
+    container,
+  )
+    ? container.map((row) => [null, row])
+    : Object.entries(container ?? {});
+  if (!rawRows.length) return null;
+  const entries: Array<{ heroId: number; slot?: number; skinId?: number }> = [];
+  const seen = new Set<number>();
   let total: bigint | null = 0n;
-  for (const row of rows) {
+  for (const [slotKey, row] of rawRows) {
     const ids =
       typeof row === "number"
         ? [row]
         : [row.id, row.heroId, row.hid].filter((x) => x !== undefined);
     const heroId = ids[0];
-    if (!heroId || ids.some((x) => x !== heroId) || heroes.includes(heroId))
+    if (!heroId || ids.some((x) => x !== heroId) || seen.has(heroId))
       return null;
-    heroes.push(heroId);
+    seen.add(heroId);
+    const slot =
+      slotKey !== null && /^[0-4]$/.test(slotKey)
+        ? Number(slotKey) + 1
+        : undefined;
+    const skinId =
+      typeof row === "number" ? undefined : extractHeroSkinId(row, heroId);
+    entries.push({
+      heroId,
+      ...(slot !== undefined ? { slot } : {}),
+      ...(skinId !== undefined ? { skinId } : {}),
+    });
     if (typeof row === "number" || row.power === undefined) total = null;
     else if (total !== null) total += BigInt(row.power);
   }
+  entries.sort((a, b) => a.heroId - b.heroId);
+  const resolvedPower =
+    total !== null && (total > 0n || t.power === undefined)
+      ? total.toString()
+      : t.power !== undefined
+        ? BigInt(t.power).toString()
+        : null;
+  return { entries, teamPower: resolvedPower };
+}
+export function parseCampTeam(data: unknown, targetId: number) {
+  const parsed = parseTargetTeamCore(data, targetId);
+  if (!parsed) return null;
   return {
-    heroes: heroes.sort((a, b) => a - b),
-    teamPower: total?.toString() ?? null,
+    heroes: parsed.entries.map((entry) => entry.heroId),
+    teamPower: parsed.teamPower,
+  };
+}
+export function parsePeachTeam(data: unknown, targetId: number) {
+  const parsed = parseTargetTeamCore(data, targetId);
+  if (!parsed) return null;
+  const slots = parsed.entries.flatMap((entry) =>
+    entry.slot !== undefined ? [{ heroId: entry.heroId, slot: entry.slot }] : [],
+  );
+  const skins = parsed.entries.flatMap((entry) =>
+    entry.skinId !== undefined
+      ? [{ heroId: entry.heroId, skinId: entry.skinId }]
+      : [],
+  );
+  return {
+    heroes: parsed.entries.map((entry) => entry.heroId),
+    teamPower: parsed.teamPower,
+    ...(slots.length > 0 ? { slots } : {}),
+    ...(skins.length > 0 ? { skins } : {}),
   };
 }
 

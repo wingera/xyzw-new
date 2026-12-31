@@ -22,6 +22,7 @@ import {
 import { gameAccess } from "./sessions/interactive.js";
 import {
   shanghaiDay,
+  shanghaiWeekday,
   saltMap,
   liveAlliances,
   withSaltKillDeathRatios,
@@ -37,7 +38,10 @@ import {
 } from "./gameQueries.js";
 import { duelImage } from "./duelImage.js";
 import { monthlyReports } from "./warMonthly.js";
-import { parseCampTeam } from "@xyzw/protocol";
+import {
+  peachReportFilter,
+  registerPeachLineupRoutes,
+} from "./war/peachLineups.js";
 import { response } from "../auth/auth.routes.js";
 import type { Scheduler } from "../../scheduler/tasks.js";
 import {
@@ -964,6 +968,8 @@ export function gameRoutes(
       const role = own(req);
       if (req.body.date > shanghaiDay())
         throw new ApiError(400, "VALIDATION_ERROR", "分组日期不能晚于今天");
+      if (shanghaiWeekday(req.body.date) !== 6)
+        throw new ApiError(400, "VALIDATION_ERROR", "盐场分组日期仅限周六");
       return success(
         req,
         await interactive(reply, role, (send) =>
@@ -1092,54 +1098,16 @@ export function gameRoutes(
       );
     },
   );
-  app.post(
-    base + "/peach/lineup",
-    {
-      config,
-      schema: {
-        params,
-        headers,
-        body: c.PeachLineupRequestSchema,
-        response: response(c.PeachLineupSchema),
-      },
-    },
-    async (req, reply) => {
-      const role = own(req);
-      const { reportId, memberId, expectedUpdatedAt } = req.body;
-      const row = visible(role.userId)
-        .where(
-          and(
-            eq(reports.id, reportId),
-            eq(reports.roleId, role.id),
-            eq(reports.mode, "peach"),
-          ),
-        )
-        .get();
-      const report = c.WarReportSchema.safeParse(row?.report).data;
-      if (
-        !report ||
-        report.mode !== "peach" ||
-        report.roleId !== role.id ||
-        report.id !== reportId
-      )
-        throw missing();
-      if (report.updatedAt !== expectedUpdatedAt) throw conflict();
-      if (!report.opponent?.members.some((m) => m.id === memberId))
-        throw missing();
-      const targetId = Number(memberId);
-      const team = await interactive(reply, role, async (send) =>
-        parseCampTeam(await send("role_gettargetteam", { targetId }), targetId),
-      );
-      return success(req, {
-        roleId: role.id,
-        reportId,
-        memberId,
-        source: "current" as const,
-        checkedAt: iso(),
-        team,
-      });
-    },
-  );
+  registerPeachLineupRoutes(app, {
+    base,
+    config,
+    params,
+    headers,
+    own,
+    findPeachReport: (userId, roleId, reportId) =>
+      visible(userId).where(peachReportFilter(roleId, reportId)).get()?.report,
+    interactive: (reply, role, work) => interactive(reply, role, work),
+  });
   app.get(
     battles,
     {

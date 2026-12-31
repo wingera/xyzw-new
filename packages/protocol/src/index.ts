@@ -32,6 +32,7 @@ export {
   parseCampPreview,
   parseCampRoster,
   parseCampTeam,
+  parsePeachTeam,
 } from "./commands/camp.js";
 export { bon, DataReader, DataWriter } from "./bon/codec.js";
 export { compressLz4, decompressLz4 } from "./bon/lz4.js";
@@ -51,6 +52,7 @@ export {
   parseLineupSlots,
 } from "./commands/push.js";
 export * from "./commands/rankings.js";
+export { extractHeroSkinId } from "./commands/heroAppearance.js";
 export { parseReceipt } from "./commands/receipts.js";
 export {
   automationReadNames,

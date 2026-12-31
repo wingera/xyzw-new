@@ -2,12 +2,16 @@ import { useEffect, useState } from "react";
 import type { SparringSideSummary } from "@xyzw/contracts";
 import {
   getHeroInfo,
+  getHeroSkinName,
   getLineupType,
   resolveHeroDisplayName,
   type HeroFaction,
 } from "@xyzw/shared";
 import { Badge } from "@/components/ui/Badge";
-import { getHeroAvatarUrl } from "@/features/game/constants/heroAvatars";
+import {
+  HeroSkinPortrait,
+  formatCompactSkinTag,
+} from "@/features/game/components/hero/HeroSkinPortrait";
 import {
   formatPowerCompact,
   formatPowerDisplay,
@@ -219,40 +223,49 @@ export function OpponentFormationBoard({
     const shortName = resolveHeroDisplayName(hero.heroId, hero.name, {
       includeId: false,
     });
-    const avatarUrl = getHeroAvatarUrl(hero.heroId);
+    const skinName = getHeroSkinName(hero.skinId, hero.heroId);
+    const compactSkin = formatCompactSkinTag(skinName, shortName);
+    const hb = formatHolyBeastBadge(hero);
+    const metaSummary = [
+      hero.level !== undefined ? `Lv.${hero.level}` : null,
+      hero.redQuench !== undefined ? `${hero.redQuench}红` : null,
+      hb?.active ? hb.label : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return (
       <div
         key={`${hero.slot}-${hero.heroId}`}
-        title={displayName}
+        title={skinName ? `${displayName} · ${skinName}` : displayName}
         className="flex min-w-0 flex-col items-center gap-1 rounded-[10px] border border-[var(--status-danger)]/30 bg-white/95 px-2 py-2 text-center shadow-[0_1px_3px_rgba(220,91,102,0.06)] dark:border-[var(--border-subtle)] dark:bg-[var(--surface-panel)]"
       >
         <span className="max-w-full truncate text-[11px] font-bold text-[var(--ink-secondary)] dark:text-[var(--ink-primary)]">
           {shortName}
         </span>
-        <div
-          className={`relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border ${
-            avatarUrl
-              ? "border-[var(--border-subtle)] bg-[var(--surface-tinted)] dark:border-[var(--border-subtle)]"
-              : `${style.surface} ${style.border}`
-          }`}
-        >
-          {avatarUrl ? (
-            <img
-              src={avatarUrl}
-              alt={shortName}
-              loading="lazy"
-              data-avatar-tone="opponent"
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <span className={`text-[13px] font-bold ${style.monogram}`}>
-              {getHeroMonogram(shortName)}
+        <HeroSkinPortrait
+          heroId={hero.heroId}
+          heroName={shortName}
+          skinId={hero.skinId}
+          avatarTone="opponent"
+          className="h-12 w-12 rounded-[10px]"
+          fallbackClassName={`${style.surface} ${style.border}`}
+          monogramClassName={`text-[13px] font-bold ${style.monogram}`}
+          monogramText={getHeroMonogram(shortName)}
+          metaSummary={metaSummary || undefined}
+          slotBadge={
+            <span className="pointer-events-none absolute right-0.5 bottom-0.5 rounded-full bg-[var(--status-danger)] px-1 py-0 font-mono text-[8px] font-bold leading-[12px] text-white tabular-nums">
+              {hero.slot}号
             </span>
-          )}
-          <span className="absolute right-0.5 bottom-0.5 rounded-full bg-[var(--status-danger)] px-1 py-0 font-mono text-[8px] font-bold leading-[12px] text-white tabular-nums">
-            {hero.slot}号
+          }
+        />
+        {compactSkin && (
+          <span
+            title={skinName ?? undefined}
+            className="max-w-full truncate rounded-full bg-[var(--accent-primary-soft)] px-1.5 py-[1px] text-[9px] font-medium leading-[12px] text-[var(--accent-primary)]"
+          >
+            {compactSkin}
           </span>
-        </div>
+        )}
         <div className="font-mono text-[10px] leading-tight text-[var(--ink-secondary)] tabular-nums dark:text-[var(--ink-muted)]">
           {hero.level !== undefined ? `Lv.${hero.level}` : `ID ${hero.heroId}`}
         </div>

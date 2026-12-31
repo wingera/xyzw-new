@@ -91,6 +91,34 @@ export function DuelReportDetailCard({
 
   const detail = check.data;
   const duel = detail.duel;
+  const mergeFormationHeroes = (
+    primary?: readonly SparringFormationHero[],
+    fallback?: readonly SparringFormationHero[]
+  ): readonly SparringFormationHero[] => {
+    if (primary && primary.length > 0) {
+      if (!fallback || fallback.length === 0) return primary;
+      const byHero = new Map(fallback.map((h) => [h.heroId, h]));
+      return primary.map((hero) => {
+        const extra = byHero.get(hero.heroId);
+        if (!extra) return hero;
+        return {
+          ...hero,
+          ...(hero.skinId === undefined && extra.skinId !== undefined
+            ? { skinId: extra.skinId }
+            : {}),
+          ...(hero.level === undefined && extra.level !== undefined
+            ? { level: extra.level }
+            : {}),
+        };
+      });
+    }
+    return fallback ?? [];
+  };
+  const resolvedSelfHeroes = mergeFormationHeroes(selfHeroes, duel?.selfHeroes);
+  const resolvedOpponentHeroes = mergeFormationHeroes(
+    opponentHeroes,
+    duel?.opponentHeroes
+  );
   const resultMeta = formatDuelResult(detail.result);
   const canDownloadSvg = isValidDuelReportForSvg(detail, {
     roleId: expectedRoleId ?? detail.roleId,
@@ -229,7 +257,7 @@ export function DuelReportDetailCard({
                   </div>
                 )}
               </div>
-              <SideCultivationBadges heroes={selfHeroes} profile={selfProfile} />
+              <SideCultivationBadges heroes={resolvedSelfHeroes} profile={selfProfile} />
             </div>
           </div>
 
@@ -287,7 +315,7 @@ export function DuelReportDetailCard({
                 )}
               </div>
               <SideCultivationBadges
-                heroes={opponentHeroes}
+                heroes={resolvedOpponentHeroes}
                 profile={opponentProfile}
                 align="right"
               />
@@ -296,11 +324,10 @@ export function DuelReportDetailCard({
         </div>
 
         {/* Embedded 5v5 Formation Lanes */}
-        {((selfHeroes && selfHeroes.length > 0) ||
-          (opponentHeroes && opponentHeroes.length > 0)) && (
+        {(resolvedSelfHeroes.length > 0 || resolvedOpponentHeroes.length > 0) && (
           <SparringFormationArena
-            selfHeroes={selfHeroes ?? []}
-            opponentHeroes={opponentHeroes ?? []}
+            selfHeroes={resolvedSelfHeroes}
+            opponentHeroes={resolvedOpponentHeroes}
           />
         )}
 

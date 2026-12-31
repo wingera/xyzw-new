@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  extractAppendPearlSkillId,
+  extractHeroSkinId,
+  indexRolePearls,
+  toPositiveInt,
+} from "./heroAppearance.js";
 
 const key = z.string().regex(/^[1-9]\d{0,31}$/);
 const id = z
@@ -308,6 +314,9 @@ const opponentHero = z.object({
   star: uint.optional(),
   power,
   fightPower: power,
+  skin: z.unknown().optional(),
+  skinId: z.unknown().optional(),
+  useSkin: z.unknown().optional(),
   equipment: z.unknown().optional(),
   equips: z.unknown().optional(),
   hB: z.unknown().optional(),
@@ -536,12 +545,14 @@ export function parseOpponent(data: unknown, targetId: number) {
       throw new Error("Invalid opponent hero");
     seen.add(heroId);
     const cultivation = parseHeroCultivation(h, { detailMode: false });
+    const skinId = extractHeroSkinId(h, heroId);
     return {
       slot: Number(pos) + 1,
       heroId,
       ...(h.name ?? h.heroName ? { name: h.name ?? h.heroName } : {}),
       ...(h.level !== undefined ? { level: h.level } : {}),
       ...(h.power ?? h.fightPower ? { power: h.power ?? h.fightPower ?? undefined } : {}),
+      ...(skinId !== undefined ? { skinId } : {}),
       ...cultivation,
     };
   });
@@ -557,10 +568,17 @@ const serverText = z
 const opponentDetailHero = z.object({
   heroId: z.int().positive().optional(),
   id: z.int().positive().optional(),
+  battleTeamSlot: z.int().min(-1).max(10).nullish(),
   level: uint.optional(),
   star: uint.optional(),
   power,
   fightPower: power,
+  skin: z.unknown().optional(),
+  skinId: z.unknown().optional(),
+  useSkin: z.unknown().optional(),
+  artifactId: z.unknown().optional(),
+  pearlId: z.unknown().optional(),
+  appendSkill: z.unknown().optional(),
   equipment: z.unknown().optional(),
   equips: z.unknown().optional(),
   hB: z.unknown().optional(),
@@ -583,6 +601,7 @@ const opponentDetailReply = z.object({
     avatar: z.string().max(1024).nullish(),
     avatarUrl: z.string().max(1024).nullish(),
     red: redCount,
+    pearlMap: z.unknown().optional(),
     heroes: z
       .union([
         z.array(opponentDetailHero).max(200),
@@ -602,8 +621,14 @@ const opponentDetailReply = z.object({
 
 export interface OpponentHeroDetail extends HeroCultivationMetrics {
   heroId: number;
+  slot?: number;
   level?: number;
   power?: string;
+  skinId?: number;
+  artifactId?: number;
+  pearlId?: number;
+  pearlSkillId?: number;
+  pearlSlotColors?: number[];
 }
 
 export interface ParsedOpponentProfile {
@@ -630,28 +655,57 @@ export function parseOpponentProfile(
     throw new Error("Opponent profile identity mismatch");
   }
   const heroesById = new Map<number, OpponentHeroDetail>();
+  const pearls = indexRolePearls(role.pearlMap, normalizeQuenchColorLevel);
   const rawHeroes = role.heroes;
+  const buildHeroDetail = (
+    heroId: number,
+    h: z.infer<typeof opponentDetailHero>,
+  ): OpponentHeroDetail => {
+    const slot =
+      typeof h.battleTeamSlot === "number" &&
+      h.battleTeamSlot >= 0 &&
+      h.battleTeamSlot <= 4
+        ? h.battleTeamSlot + 1
+        : undefined;
+    const artifactId = toPositiveInt(h.artifactId);
+    const skinId = extractHeroSkinId(h, heroId);
+    const hasExplicitPearlId = h.pearlId !== undefined && h.pearlId !== null;
+    const rawPearlId = toPositiveInt(h.pearlId);
+    const matchedPearl =
+      rawPearlId !== undefined
+        ? pearls.byPearlId.get(rawPearlId)
+        : !hasExplicitPearlId && artifactId !== undefined
+          ? pearls.uniqueByArtifactId.get(artifactId) ?? undefined
+          : undefined;
+    const pearlId = rawPearlId ?? matchedPearl?.pearlId;
+    const pearlSkillId = matchedPearl?.hasSkillField
+      ? matchedPearl.skillId
+      : matchedPearl?.skillId ?? extractAppendPearlSkillId(h.appendSkill);
+    const pearlSlotColors = matchedPearl?.slotColors;
+    return {
+      heroId,
+      ...(slot !== undefined ? { slot } : {}),
+      ...(h.level !== undefined ? { level: h.level } : {}),
+      ...(h.power ?? h.fightPower ? { power: h.power ?? h.fightPower ?? undefined } : {}),
+      ...(skinId !== undefined ? { skinId } : {}),
+      ...(artifactId !== undefined ? { artifactId } : {}),
+      ...(pearlId !== undefined ? { pearlId } : {}),
+      ...(pearlSkillId !== undefined ? { pearlSkillId } : {}),
+      ...(pearlSlotColors !== undefined ? { pearlSlotColors } : {}),
+      ...parseHeroCultivation(h, { detailMode: true }),
+    };
+  };
   if (Array.isArray(rawHeroes)) {
     for (const h of rawHeroes) {
       const heroId = h.heroId ?? h.id;
       if (!heroId || (h.id !== undefined && h.id !== heroId)) continue;
-      heroesById.set(heroId, {
-        heroId,
-        ...(h.level !== undefined ? { level: h.level } : {}),
-        ...(h.power ?? h.fightPower ? { power: h.power ?? h.fightPower ?? undefined } : {}),
-        ...parseHeroCultivation(h, { detailMode: true }),
-      });
+      heroesById.set(heroId, buildHeroDetail(heroId, h));
     }
   } else if (rawHeroes && typeof rawHeroes === "object") {
     for (const [keyStr, h] of Object.entries(rawHeroes)) {
       const heroId = h.heroId ?? h.id ?? toNonNegInt(keyStr);
       if (!heroId || heroId <= 0) continue;
-      heroesById.set(heroId, {
-        heroId,
-        ...(h.level !== undefined ? { level: h.level } : {}),
-        ...(h.power ?? h.fightPower ? { power: h.power ?? h.fightPower ?? undefined } : {}),
-        ...parseHeroCultivation(h, { detailMode: true }),
-      });
+      heroesById.set(heroId, buildHeroDetail(heroId, h));
     }
   }
   const legionBattleRed = toNonNegInt(

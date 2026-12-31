@@ -36,13 +36,13 @@ const ARCH_NODE_MAP: Record<NodeId, ArchNode> = {
     badgeBg: "bg-sky-500/15 text-sky-300 border-sky-400/30",
     icon: Globe,
     bullets: [
-      "Vite 7 + Tailwind CSS v4 + Radix Primitives 打造极速响应界面",
+      "Vite 8 + Tailwind CSS v4 + Radix Primitives 打造极速响应界面",
       "TanStack Query v5 + Zustand v5 清晰拆分服务端与客户端状态",
       "严禁打包原始协议文件，全部请求经统一 Cookie + CSRF 客户端发出",
     ],
     stackTags: [
       "React 19.3",
-      "Vite 7",
+      "Vite 8.4",
       "Tailwind v4",
       "React Router 7",
       "TanStack Query 5",
@@ -63,7 +63,7 @@ const ARCH_NODE_MAP: Record<NodeId, ArchNode> = {
       "前后端共同导入 @xyzw/contracts，彻底消灭重复手写接口类型",
       "自动驱动 Fastify Zod Type Provider 与 OpenAPI 3.1 规范输出",
     ],
-    stackTags: ["Zod v4", "TypeScript 5.9 Strict", "OpenAPI 3.1", "WS Events"],
+    stackTags: ["Zod v4", "TypeScript 7.1 Strict", "OpenAPI 3.1", "WS Events"],
   },
   api: {
     id: "api",
@@ -80,7 +80,7 @@ const ARCH_NODE_MAP: Record<NodeId, ArchNode> = {
       "Argon2 密码哈希、HttpOnly Cookie、CSRF 双检、TOTP MFA 与限流审计",
       "node-cron 防重入调度队列 + @fastify/websocket 实时推送运行状态",
     ],
-    stackTags: ["Node.js 24", "Fastify 5.12", "Drizzle 0.45", "Sharp 0.35", "Argon2", "Pino"],
+    stackTags: ["Node.js 24", "Fastify 5.12", "Drizzle 0.45", "Sharp 0.35", "Argon2", "Pino 10.4"],
   },
   protocol: {
     id: "protocol",
@@ -135,7 +135,7 @@ export function ArchitectureShowcase({
           </div>
 
           <div className="font-mono text-[12px] text-slate-400">
-            4 Workspaces · 100% TypeScript Strict
+            5 Workspaces · TypeScript 7.1 Strict
           </div>
         </div>
       </RevealOnScroll>
@@ -343,7 +343,7 @@ export function ArchitectureShowcase({
                 ))}
               </div>
               <div className="border-t border-white/[0.07] pt-3 font-mono text-[11px] text-slate-400">
-                边界铁律：packages/protocol 仅由 apps/api 依赖，前端零引入。
+                边界铁律：@xyzw/shared 与 @xyzw/contracts 跨端共享；packages/protocol 仅由 apps/api 依赖，前端零引入。
               </div>
             </div>
           </div>
