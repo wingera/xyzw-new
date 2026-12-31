@@ -1,5 +1,5 @@
 /**
- * Official hero skin catalog (167 skins + 63 default hero standees).
+ * Official hero appearances (162 catalog skins + 5 default skin IDs, 64 default standees).
  * Derived from game config 94cad (SkinConf + AvatarConf + LanguageConf)
  * paired with shared game-assets icons bundle (c4aaa / rel-20261225143222-59cb).
  */
@@ -225,6 +225,7 @@ const RAW_HERO_DEFAULTS: Readonly<Record<number, HeroDefaultTuple>> = {
   119: ["c1/c1a475949e1894e439c309fec138cb3e7dd1d8546c2981491a77f4f38ef32574.png", "e6/e6ce34cc53685dcabac43b443691a7e90152d6e985cd22cc5217ea1d0b1129d8.png"],
   120: ["6a/6ad7e1e68db1f31c832774091e3f9a89e2c9c3268263ce587bcf55f746b4aafa.png", "21/21fee534a539fc4080c45827db260d299cbf4d76d4baaaa744688a4911be236e.png"],
   121: ["4e/4e67ddfd473da5e3b6edcb80cc1d49506ee1244d68f039dbf3f65016dc14b67b.png", "38/38130e03bd2a8c6302512fc5db6ce916a52ceddb4ce3f3370425de86be50cd52.png"],
+  122: ["23/23aff6f24990cb24c1cb46c48bca9ff4ac75339adca34d438c775840da3a4d19.png", "4f/4f7dec1c9c5df0f9bef422cac7bdcd93e741c7d3ccf908d6f609e3ad806e8a4e.png"],
   201: ["dc/dc6678329b57f4eb5e2c159344e187ba21a06832e9705507ea517832b8eb6707.png", "41/4107c9d2fb0be6b41c6d948bba9fbbb5b7be406f392a65644d5e5dbfe5d8440a.png"],
   202: ["c9/c9a2cb49f1ffe20fff05b96c3cd0ec7fad41a448f45e26a4e14e59f98c38786a.png", "f3/f36a86ada594d45739de2570fcc094492a2ae40d14fe94db3233b0e9482e8b29.png"],
   203: ["1a/1ae1fd1c985ef88e30288cd5f3b7c21f3ecfa6774ba875041e81e74817847d01.png", "94/946fe3420913c0f349b3459772cb5b80f39567d7f4362b60d084a82ea828e866.png"],
