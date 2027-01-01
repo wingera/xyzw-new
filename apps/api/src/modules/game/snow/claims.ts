@@ -3,6 +3,8 @@ import { z } from "zod";
 import {
   SNOW_EVENT,
   snowMissionId,
+  snowSteps,
+  snowTaskNames,
   snowPending,
   snowTiers,
   type SnowBatch,
@@ -13,12 +15,32 @@ import {
   type SnowLog,
 } from "@xyzw/contracts";
 import { parseReceipt } from "@xyzw/protocol";
+import { GameFailure } from "../../../scheduler/gameFailure.js";
 import { iso } from "../../../plugins/auth.js";
 import type { Definitions } from "../../../scheduler/automation/definitions.js";
 import type { Send } from "../actions.js";
 import { ensureSnowOpen, readSnow } from "./overview.js";
 
 export class SnowHalt extends Error {}
+
+export function finishAfterReadback(batch: SnowBatch, claim: SnowClaim) {
+  const { plan } = batch.input;
+  const complete =
+    plan.task === "claim"
+      ? claim.tier === plan.through
+      : batch.completed === snowSteps(plan).length &&
+        claim.tier === batch.overview?.claimed?.[claim.track][claim.task] &&
+        (["snow", "wish"] as const).every(
+          (track) => !snowPending(batch.overview!, track, claim.task)?.count,
+        );
+  batch.status = complete ? "completed" : "stopped";
+  batch.message =
+    snowTaskNames[claim.task] +
+    "第 " +
+    claim.tier +
+    " 档已回查到账。" +
+    (complete ? "本次已完成。" : "其余操作已停止，请按最新进度继续。");
+}
 
 type Snapshot = Awaited<ReturnType<typeof readSnow>>;
 type Context = {
@@ -117,22 +139,40 @@ export async function collectTiers(
     batch.lastSentAt = iso();
     ctx.save();
     try {
+      let timedOut = false;
       const result = await send("activity_claimtaskreward", {
         activityId: track === "snow" ? SNOW_EVENT.id : SNOW_EVENT.wishId,
         missionId: snowMissionId(track, task, tier),
+      }).catch((error: unknown) => {
+        if (!(error instanceof GameFailure && error.message === "指令超时")) throw error;
+        // This socket now permits verification reads only. A late award
+        // cannot complete the next request. No second login or replay.
+        timedOut = true;
+        claim.timedOut = true;
+        ctx.save();
+        return {};
       });
       last = Date.now();
       const next = await readSnow(batch.roleId, send, ctx.definitions, state.overview);
-      batch.overview = next.overview;
       if (!matchesReward(state.overview, next.overview, claim, result))
         throw new Error("Unconfirmed mission claim");
+      batch.overview = next.overview;
       ctx.observe(next.overview);
       claim.confirmed = true;
+      if (timedOut) {
+        claim.readbackAt = next.overview.sampledAt;
+        finishAfterReadback(batch, claim);
+      }
       ctx.save();
       ctx.sample(next.profile);
       state = next;
+      if (timedOut) break;
     } catch {
-      throw new SnowHalt("第 " + tier + " 档领取结果待核对，已停止，未自动重发");
+      throw new SnowHalt(
+        claim.timedOut
+          ? "第 " + tier + " 档回包超时。请刷新核对是否到账，未重发领取"
+          : "第 " + tier + " 档领取结果待核对，已停止，未自动重发",
+      );
     }
   }
   return { state, last };

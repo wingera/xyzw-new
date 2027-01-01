@@ -108,7 +108,8 @@ export function snowHistory(db: Db, roleId: string) {
       : batch.steps[index - 1];
     if (!step) continue;
     const confirmed =
-      (claim ? claim.confirmed : index <= batch.completed) && receipt.status === "responded";
+      (claim ? claim.confirmed : index <= batch.completed) &&
+      (receipt.status === "responded" || !!claim?.readbackAt);
     const raw =
       claim && confirmed
         ? tierGains(claim)

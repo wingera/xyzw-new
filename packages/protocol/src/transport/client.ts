@@ -145,7 +145,11 @@ const dailyWrites = new Set<CommandName>([
 for (const command of dailyWrites)
   responseCommands.set(command.replaceAll("_", "") + "resp", command);
 const syncReplies = new Set(["syncresp", "syncrewardresp", "sync_reward_resp"]);
+// This reply is shared by unrelated activities. Only an exact sequence
+// can link it to our pending task claim. CommonRewardNotify is a push.
+const activityRewardReplies = new Set(["activity_rewardresp", "activityrewardresp"]);
 const claimEcho = z.object({
+  activityId: z.int().positive().optional(),
   missionId: z.int().positive().optional(),
   taskId: z.int().positive().optional(),
   rewardId: z.int().positive().optional(),
@@ -160,6 +164,7 @@ const dial: Dial = (url, headers) =>
 type Pending = {
   name: CommandName;
   claimId?: number;
+  activityId?: number;
   finish: (data?: unknown, error?: string) => void;
 };
 type Channel = {
@@ -170,6 +175,7 @@ type Channel = {
   seq: number;
   pending: Map<number, Pending>;
   numberedOnly: Set<CommandName>;
+  claimReadback?: "role_getroleinfo" | "activity_get" | "done";
   close: () => void;
 };
 
@@ -360,6 +366,8 @@ export function createClient(
                     !channel.numberedOnly.has(item.name) && matches(item.name),
                 );
             if (!waiter) return;
+            if (channel.claimReadback && (!msg.resp || named !== waiter.name))
+              return;
             // Each fight uses the same payload. A duplicate without the
             // original request number cannot acknowledge the following level.
             if (waiter.name === "team_setteam" || waiter.name === "towers_start" ||
@@ -372,14 +380,18 @@ export function createClient(
               // A push's own seq is not an echo of our request. Only an
               // exact, dedicated response can be matched by name alone.
               if (msg.resp === 0) return;
+              const activityReward = waiter.name === "activity_claimtaskreward" &&
+                !!msg.resp && activityRewardReplies.has(reply ?? "");
               if (
-                named !== waiter.name &&
+                named !== waiter.name && !activityReward &&
                 !(msg.resp && (reply === undefined || syncReplies.has(reply)))
               )
                 return;
               if (waiter.claimId !== undefined) {
                 const echo = claimEcho.safeParse(msg.body);
                 if (!echo.success) return;
+                if (waiter.activityId !== undefined && echo.data.activityId !== undefined &&
+                    waiter.activityId !== echo.data.activityId) return;
                 const id =
                   waiter.name === "task_claimdailypoint"
                     ? echo.data.taskId
@@ -449,6 +461,11 @@ export function createClient(
         return { ok: false, command, errorMessage: "游戏角色凭证已过期" };
       if (!channel?.ready || channel.pending.size >= perConnectionLimit)
         return { ok: false, command, errorMessage: "连接不可用或队列已满" };
+      if (channel.claimReadback) {
+        if (channel.claimReadback !== command || channel.pending.size)
+          return {ok:false,command,errorMessage:"领取超时，仅允许核对本次结果"};
+        channel.claimReadback=command==="role_getroleinfo"?"activity_get":"done";
+      }
       const war =
         command === "war_enterbattlefield" ||
         command === "war_getbattlefieldinfo";
@@ -505,8 +522,13 @@ export function createClient(
         const timer = setTimeout(() => {
           requireSequence();
           finish(undefined, "指令超时");
-          // A late response without a sequence number must not match the next command.
-          if (url?.href === gameAgent) channel?.close();
+          // Only a sole claim may drain its two verification reads. Seal the
+          // connection against all writes and late/unrelated acknowledgments.
+          if (url?.href === gameAgent) {
+            if (command === "activity_claimtaskreward" && !channel.pending.size)
+              channel.claimReadback = "role_getroleinfo";
+            else channel.close();
+          }
         }, parsed.timeoutMs ?? commandTimeout);
         function finish(data?: unknown, errorMessage?: string) {
           clearTimeout(timer);
@@ -517,7 +539,9 @@ export function createClient(
               : { command, ok: true, data },
           );
         }
-        channel.pending.set(seq, { name: command, claimId, finish });
+        const activityId = command === "activity_claimtaskreward" && "activityId" in payload
+          ? payload.activityId : undefined;
+        channel.pending.set(seq, { name: command, claimId, activityId, finish });
         try {
           channel.socket.send(frame);
         } catch {

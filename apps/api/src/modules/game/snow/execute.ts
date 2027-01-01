@@ -96,7 +96,7 @@ export async function executeSnow({
 }) {
   const { plan, expectedProgress } = batch.input;
   const steps = snowSteps(plan);
-  const stopping = () => batch.status === "stopping";
+  const stopping = () => batch.status !== "running";
   const pause = async (last: number) => {
     // Rod draws never inherit the box/recruit cooldown. Their own one-second
     // minimum still applies, and they must not clear a running box timer.

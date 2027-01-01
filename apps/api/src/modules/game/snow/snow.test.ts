@@ -89,6 +89,9 @@ async function setup(t: TestContext, wait?: PaceWait) {
     wishTask: { 2: 120 } as Record<number, number>,
     missingRecord: false,
     claimLost: false,
+    claimTimeout: false,
+    readbackOffline: false,
+    claimRejected: false,
     noMarker: false,
     wrongAmount: false,
     wrongMission: false,
@@ -102,6 +105,7 @@ async function setup(t: TestContext, wait?: PaceWait) {
       commands[command as CommandName].payload.parse(payload ?? {});
       let data: unknown;
       if (command === "role_getroleinfo") {
+        if (state.readbackOffline && state.claims.length) throw Error("offline");
         data = {
           role: {
             roleId: 667,
@@ -143,16 +147,24 @@ async function setup(t: TestContext, wait?: PaceWait) {
         assert.equal(record[id], undefined);
         if (!state.noMarker) record[id] = 1;
         const idx = id - (wish ? 401 : 101);
-        const t = c.snowTiers(c.SNOW_TASKS[Math.floor(idx / 20)]!)[idx % 20]!;
+        const tier = c.snowTiers(c.SNOW_TASKS[Math.floor(idx / 20)]!)[idx % 20]!;
         const reward = wish
-          ? [{ type: 3, itemId: 5311, value: t.wish }]
+          ? [{ type: 3, itemId: 5311, value: tier.wish }]
           : [
-              { type: 3, itemId: 5304, value: t.globe },
-              { type: 3, itemId: 5303, value: t.remote },
+              { type: 3, itemId: 5304, value: tier.globe },
+              { type: 3, itemId: 5303, value: tier.remote },
             ];
         for (const line of reward) stock[line.itemId] = (stock[line.itemId] ?? 0) + line.value;
         if (state.wrongAmount) stock[5304] = stock[5304]! + 1;
         if (state.claimLost) throw Error("claim reply lost");
+        if (state.claimTimeout || state.claimRejected) {
+          t.mock.timers.tick(10000);
+          return {
+            command,
+            ok: false,
+            errorMessage: state.claimTimeout ? "指令超时" : "游戏服务拒绝请求",
+          };
+        }
         data = { reward, activityId: actId, missionId: state.wrongMission ? id + 1 : id };
       } else if (command === "item_openpack") {
         const item = Number(payload?.itemId),
@@ -848,3 +860,92 @@ test("claim marker validation isolates malformed values, refuses gaps and never 
   assert.equal(parse(null).gold, null);
   assert.equal(claimedTiers({ record: { 401: 1798776000 } }, "wish", counters).recruit, 1);
 });
+
+test("claim timeout with a matching marker and award deltas is resolved exactly once, with no next tier", async (t) => {
+  const { state, task, stock, body, start, finish, writes } = await setup(t);
+  task[1] = 3900;
+  stock[5303] = 1652;
+  stock[5304] = 12;
+  state.claimTimeout = true;
+  const req = body(
+    { task: "claim", track: "snow", category: "recruit", from: 1, through: 19 },
+    3900,
+  );
+  await start(req);
+  const out = await finish();
+  assert.equal(out.batch?.status, "stopped");
+  assert.equal(out.batch?.claims?.length, 1);
+  assert.ok(out.logs[0]?.claim?.readbackAt);
+  assert.equal(out.logs[0]?.confirmed, true);
+  assert.equal(out.batch?.overview?.items[5304], 20);
+  assert.equal(out.batch?.overview?.items[5303], 1668);
+  assert.equal(out.totals.packs.globe.acquired, 20);
+  assert.equal(out.totals.packs.globe.opened, 0);
+  assert.deepEqual(
+    out.totals.gains.map((r) => [r.itemId, r.quantity]),
+    [
+      [5304, "8"],
+      [5303, "16"],
+    ],
+  );
+  assert.deepEqual(c.snowPending(out.batch!.overview!, "snow", "recruit"), {
+    from: 2,
+    through: 19,
+    count: 18,
+  });
+  await start(req);
+  assert.equal(state.claims.length, 1);
+  assert.equal(writes.length, 0);
+});
+
+test("after a disconnected timeout, refreshing only reconciles an exact original before/after pair, once", async (t) => {
+  const { a, base, state, task, stock, body, start, finish, read, writes } = await setup(t);
+  task[1] = 80;
+  stock[5303] = 5;
+  stock[5304] = 1;
+  state.claimTimeout = true;
+  state.readbackOffline = true;
+  await start(body({ task: "claim", track: "snow", category: "recruit", from: 1, through: 1 }, 80));
+  const out = await finish();
+  assert.equal(out.batch?.status, "interrupted");
+  assert.equal(out.logs[0]?.confirmed, false);
+  state.readbackOffline = false;
+  const refresh = () => a.call(base + "/overview", 200, {});
+  stock[5304] = 10;
+  await refresh();
+  assert.equal((await read()).logs[0]?.confirmed, false);
+  stock[5304] = 9;
+  task[1] = 81;
+  await refresh();
+  assert.equal((await read()).logs[0]?.confirmed, false);
+  task[1] = 80;
+  await refresh();
+  await refresh();
+  const verified = await read();
+  assert.equal(verified.batch?.status, "completed");
+  assert.equal(verified.logs[0]?.confirmed, true);
+  assert.equal(verified.totals.gains.find((g) => g.itemId === 5304)?.quantity, "8");
+  assert.equal(verified.totals.spent.length, 0);
+  assert.equal(state.claims.length, 1);
+  assert.equal(writes.length, 0);
+});
+
+for (const mode of ["wrongAmount", "noMarker", "claimRejected"] as const)
+  test(
+    "an unverified or rejected reward is not converted into a successful claim: " + mode,
+    async (t) => {
+      const { a, base, state, task, start, finish, body, read } = await setup(t);
+      state.claimTimeout = mode !== "claimRejected";
+      state[mode] = true;
+      task[1] = 80;
+      await start(
+        body({ task: "claim", track: "snow", category: "recruit", from: 1, through: 1 }, 80),
+      );
+      await finish();
+      await a.call(base + "/overview", 200, {});
+      const out = await read();
+      assert.equal(out.logs[0]?.confirmed, false);
+      assert.equal(out.totals.gains.length, 0);
+      assert.equal(state.claims.length, 1);
+    },
+  );

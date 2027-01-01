@@ -136,3 +136,13 @@ export function ClaimStatus({ batch }: { batch: SnowBatch }) {
     </span>
   );
 }
+
+export function ClaimMessage({ batch }: { batch: SnowBatch }) {
+  if (!batch.message) return null;
+  const checked = batch.claims?.at(-1)?.readbackAt;
+  return (
+    <p className={checked ? "mt-1 text-[var(--status-ok)]" : "mt-1 text-[var(--status-warn)]"}>
+      {batch.message}
+    </p>
+  );
+}

@@ -58,7 +58,13 @@ export function Logs({ logs }: { logs: SnowLog[] }) {
               <b
                 className={log.confirmed ? "text-[var(--status-ok)]" : "text-[var(--status-warn)]"}
               >
-                {log.confirmed ? "已核实" : log.rejectedCode ? "限速拒绝，未扣除" : "待核对"}
+                {log.confirmed
+                  ? log.claim?.readbackAt
+                    ? "回查已到账"
+                    : "已核实"
+                  : log.rejectedCode
+                    ? "限速拒绝，未扣除"
+                    : "待核对"}
               </b>
             </div>
             {log.rejectedCode ? (
