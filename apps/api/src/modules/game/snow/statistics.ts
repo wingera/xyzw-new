@@ -3,6 +3,7 @@ import { z } from "zod";
 import * as c from "@xyzw/contracts";
 import type { Db } from "../../../db/client.js";
 import { operations, snowBatches, snowInventory } from "../../../db/schema/game.js";
+import { tierGains } from "./claims.js";
 import { claimGains } from "./returns.js";
 
 export const snowAction = "snow." + c.SNOW_EVENT.id;
@@ -53,6 +54,7 @@ export function snowHistory(db: Db, roleId: string) {
     string,
     {
       completed: number;
+      claims: c.SnowClaim[];
       rejectedCode: c.SnowBatch["rejectedCode"];
       steps: ReturnType<typeof c.snowSteps>;
     }
@@ -61,6 +63,7 @@ export function snowHistory(db: Db, roleId: string) {
     if (!current && b.overview) observe(observed, b.overview);
     batches.set(b.input.requestId, {
       completed: b.completed,
+      claims: b.claims ?? [],
       rejectedCode: b.rejectedCode,
       steps: c.snowSteps(b.input.plan),
     });
@@ -93,10 +96,25 @@ export function snowHistory(db: Db, roleId: string) {
     .all();
   for (const { id, createdAt, sequence, batchId, receipt } of rows) {
     const batch = batches.get(batchId);
-    const step = batch?.steps[sequence - 1];
-    if (!batch || !step) continue;
-    const confirmed = sequence <= batch.completed && receipt.status === "responded";
-    const raw = step.key === "box-points" && confirmed ? claimGains(step) : receipt.rewards;
+    if (!batch) continue;
+    const claim = batch.claims.find((v) => v.sequence === sequence);
+    if (!!claim !== (receipt.command === "activity_claimtaskreward")) continue;
+    const index = sequence - batch.claims.filter((v) => v.sequence < sequence).length;
+    const step = claim
+      ? {
+          key: claim.track === "snow" ? ("globe" as const) : ("bottle" as const),
+          count: Number(tierGains(claim)[0]!.quantity),
+        }
+      : batch.steps[index - 1];
+    if (!step) continue;
+    const confirmed =
+      (claim ? claim.confirmed : index <= batch.completed) && receipt.status === "responded";
+    const raw =
+      claim && confirmed
+        ? tierGains(claim)
+        : step.key === "box-points" && confirmed
+          ? claimGains(step)
+          : receipt.rewards;
     const rewards = raw?.filter((r) => !c.isSnowHeroFragment(r)) ?? null;
     if (logs.length < 50)
       logs.push({
@@ -105,14 +123,15 @@ export function snowHistory(db: Db, roleId: string) {
         key: step.key,
         count: step.count,
         confirmed,
-        rejectedCode: sequence === batch.completed + 1 ? batch.rejectedCode : undefined,
+        claim,
+        rejectedCode: !claim && index === batch.completed + 1 ? batch.rejectedCode : undefined,
         hiddenFragments: !!raw && raw.length !== rewards?.length,
         rewards,
       });
     if (!confirmed) continue;
-    spent.set(step.key, (spent.get(step.key) ?? 0) + step.count);
+    if (!claim) spent.set(step.key, (spent.get(step.key) ?? 0) + step.count);
     if (!raw) missingReceipts++;
-    if (step.key === "globe" || step.key === "bottle") {
+    if (!claim && (step.key === "globe" || step.key === "bottle")) {
       const pair = c.SNOW_PACKS[step.key];
       packs[step.key].opened += step.count;
       packs[step.key].gold += Number(

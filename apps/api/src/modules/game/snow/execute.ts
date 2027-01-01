@@ -6,6 +6,8 @@ import {
   SNOW_PACKS,
   spendableBoxes,
   snowStartValue,
+  snowPending,
+  snowTiers,
   snowIntervalMs,
   snowSteps,
   type SnowBatch,
@@ -18,6 +20,7 @@ import type { Definitions } from "../../../scheduler/automation/definitions.js";
 import { consumeResourceGroup, type Send } from "../actions.js";
 import type { PaceWait } from "../battles.js";
 import { readBatchBalances, itemIds } from "../resources.js";
+import { collectTiers, SnowHalt } from "./claims.js";
 import { ensureSnowOpen, readSnow } from "./overview.js";
 
 type Step = ReturnType<typeof snowSteps>[number];
@@ -62,7 +65,7 @@ function verifiedDebit(before: number, after: number | null, step: Step, respons
   );
 }
 
-export class SnowHalt extends Error {}
+export { SnowHalt } from "./claims.js";
 
 function refusal(error: unknown, step: Step) {
   if (!(error instanceof GameFailure && error.rejected)) return;
@@ -122,11 +125,25 @@ export async function executeSnow({
         ? "道具库存已变化，请重新确认开启数量"
         : "悬赏进度已变化，请按最新进度重新确认",
     );
+  const claimContext = { batch, send, definitions, save, checkSession, observe, sample, pause };
+  if (plan.task === "claim") {
+    const range = snowPending(state.overview, plan.track, plan.category);
+    if (!range || range.from !== plan.from || range.through !== plan.through)
+      throw new SnowHalt("待领档位已变化，请刷新后重新确认");
+    await collectTiers(claimContext, state, plan.category, plan.track, 0);
+    return;
+  }
   if (
     plan.task === "chest" &&
     plan.counts[2001] > spendableBoxes(2001, state.overview.stock["wooden-chest"])
   )
     throw new SnowHalt("木箱必须保留 100 个，库存不足，未发送任何指令");
+  if (plan.task !== "pack") {
+    const first = snowTiers(plan.task)[0]!.target;
+    const projected = expectedProgress + steps.reduce((n, s) => n + s.credit, 0);
+    if (projected >= first && !snowPending(state.overview, "snow", plan.task))
+      throw new SnowHalt("领取记录未核实，暂不消耗，请刷新悬赏");
+  }
   const recycling = plan.task === "chest" && !!plan.exchange;
   if (recycling && !matchesSeed(state.overview, plan))
     throw new SnowHalt("宝箱余额、档位或库存已变化，请重新配箱确认");
@@ -232,6 +249,22 @@ export async function executeSnow({
     save();
     sample(next.profile);
     state = next;
-    if (batch.completed < steps.length && !stopping()) await pause(acknowledgedAt);
+    let last = acknowledgedAt;
+    if (plan.task !== "pack" && step.credit > 0 && !stopping()) {
+      const task = plan.task;
+      for (const track of ["snow", "wish"] as const) {
+        const progress = track === "snow" ? state.overview.progress : state.overview.wishProgress;
+        // A locked wish board has no independent progress. Never substitute
+        // base progress for the wish track or claim unearned stages.
+        if (!progress || progress[task] < snowTiers(task)[0]!.target) continue;
+        const pending = snowPending(state.overview, track, task);
+        if (pending?.count === 0) continue;
+        const result = await collectTiers(claimContext, state, task, track, last);
+        state = result.state;
+        last = result.last;
+        if (stopping()) break;
+      }
+    }
+    if (batch.completed < steps.length && !stopping()) await pause(last);
   }
 }

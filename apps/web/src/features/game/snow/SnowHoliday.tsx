@@ -18,6 +18,7 @@ import type { QuickActionProps } from "@/features/tokens/components/quick-action
 import { closeGameWindow, focusGameWindow } from "../h5Window";
 import { Amount, fmt, ItemIcon, itemInfo } from "./Item";
 import { ChestCalculator, ConfirmSpend, prepareSpend, SpendTarget, type SpendProps } from "./Spend";
+import { ClaimStatus, PendingRewards } from "./ClaimRewards";
 import { Logs } from "./Logs";
 import { PackPanel, ResourceTotals, GoldPreview } from "./Packs";
 import { useSnow } from "./useSnow";
@@ -65,7 +66,17 @@ function Countdown() {
   );
 }
 
-function TierTable({ task, current, wish }: { task: SnowTask; current: number; wish: boolean }) {
+function TierTable({
+  task,
+  current,
+  wish,
+  claimed,
+}: {
+  task: SnowTask;
+  current: number;
+  wish: boolean;
+  claimed?: number | null;
+}) {
   const result = snowProgress(task, current);
   return (
     <div className="mt-3 overflow-hidden rounded-xl border border-[var(--border-subtle)]">
@@ -95,7 +106,15 @@ function TierTable({ task, current, wish }: { task: SnowTask; current: number; w
               <tr className="border-t border-[var(--border-subtle)]" key={tier.target}>
                 <td className="py-2 pl-3">{i + 1}</td>
                 <td>{fmt(tier.target)}</td>
-                <td>{current >= tier.target ? "已达成" : fmt(tier.target - current)}</td>
+                <td>
+                  {current >= tier.target
+                    ? claimed == null
+                      ? "待核对"
+                      : claimed > i
+                        ? "已领取"
+                        : "待领取"
+                    : fmt(tier.target - current)}
+                </td>
                 <td>
                   <div className="flex flex-wrap gap-2">
                     {wish ? (
@@ -146,7 +165,7 @@ function Missions({
             ))}
           </div>
           本期、2026 年中秋和端午三期各累计获得 250
-          个对应金道具后解锁。下方仅展示星愿进度与档位，解锁状态以 H5 为准。
+          个对应金道具后解锁。星愿奖励仅按星愿页独立进度领取。
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-secondary)]">
@@ -266,7 +285,15 @@ function Missions({
               {isOpen && !wish && task !== "chest" && task !== "gold" && (
                 <SpendTarget task={task} {...props} />
               )}
-              {details && <TierTable task={task} current={current} wish={wish} />}
+              <PendingRewards {...props} task={task} track={wish ? "wish" : "snow"} />
+              {details && (
+                <TierTable
+                  task={task}
+                  current={current}
+                  wish={wish}
+                  claimed={data.claimed?.[wish ? "wish" : "snow"][task]}
+                />
+              )}
             </div>
           );
         })}
@@ -276,6 +303,7 @@ function Missions({
 }
 
 function Pace({ batch }: { batch: SnowBatch }) {
+  if (batch.input.plan.task === "claim") return null;
   if (batch.input.plan.task === "pack")
     return (
       <p className="mt-1 text-[12px] text-[var(--ink-secondary)]">
@@ -416,7 +444,9 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
             <b>
               {batch.input.plan.task === "pack"
                 ? "开启" + itemInfo(batch.input.plan.kind).label
-                : tasks[batch.input.plan.task][0]}{" "}
+                : batch.input.plan.task === "claim"
+                  ? "补领悬赏"
+                  : tasks[batch.input.plan.task][0]}{" "}
               ·{" "}
               {
                 {
@@ -428,8 +458,13 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
                 }[batch.status]
               }
             </b>
-            {" · "}已核实 {batch.completed} / {steps.length}{" "}
-            {steps.some((s) => s.key === "box-points") ? "步" : "批"}
+            {batch.input.plan.task !== "claim" && (
+              <>
+                {" · "}已核实 {batch.completed} / {steps.length}{" "}
+                {steps.some((s) => s.key === "box-points") ? "步" : "批"}
+              </>
+            )}
+            <ClaimStatus batch={batch} />
             {pending && (
               <span className="ml-2">
                 待核对 <Amount item={pending.key} value={pending.count} named />
@@ -535,7 +570,7 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
             ? "累计获得按本期已同步的库存变化记录。两次同步之间已获得又用掉的道具可能无法计入。"
             : wish
               ? "许愿瓶有机会开出金许愿瓶。持有量与历史累计获得量分开计算。"
-              : "开箱、招募按游戏冷却加 0.5 秒，最短 1 秒。黄金鱼竿全天 1 秒一批。木箱每批 100 个，其他悬赏消耗每批 30 个。悬赏奖励请在 H5 内领取。"}
+              : "开箱、招募按游戏冷却加 0.5 秒，最短 1 秒。黄金鱼竿全天 1 秒一批。木箱每批 100 个，其他悬赏消耗每批 30 个。每批核实后自动领取本项已达档奖励。"}
         </p>
       </div>
     </div>

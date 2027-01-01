@@ -22,6 +22,7 @@ import {
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
 import { generateResourceBatchRequestId } from "../resourceBatches";
+import { ClaimReview } from "./ClaimRewards";
 import { GoldPreview } from "./Packs";
 import { BoxBalance, ExchangePreview } from "./BoxReturns";
 import { Amount, fmt, ItemIcon, itemInfo } from "./Item";
@@ -90,7 +91,7 @@ function Preview({
   credit,
 }: {
   data: SnowOverview;
-  task: Exclude<SnowPlan["task"], "pack">;
+  task: Exclude<SnowPlan["task"], "pack" | "claim">;
   credit: number;
 }) {
   const n = data.progress[task];
@@ -106,7 +107,7 @@ function Preview({
       </span>
       {result.newTiers > 0 ? (
         <>
-          <span>达成 {result.newTiers} 档，可领</span>
+          <span>达成 {result.newTiers} 档，自动领取</span>
           <Amount item={5304} value={result.globes} />
           <Amount item={5303} value={result.globes * 2} />
           <GoldPreview kind="globe" count={result.globes} label="本次可领道具开启后" />
@@ -375,6 +376,16 @@ export function ConfirmSpend({
   disabled: boolean;
 }) {
   const { plan } = input;
+  if (plan.task === "claim")
+    return (
+      <ClaimReview
+        data={data}
+        plan={plan}
+        disabled={disabled || input.expectedProgress !== snowStartValue(data, plan)}
+        cancel={cancel}
+        confirm={() => start(input)}
+      />
+    );
   const steps = snowSteps(plan);
   const amounts = new Map<(typeof steps)[number]["key"], number>();
   for (const s of steps)
@@ -453,7 +464,8 @@ export function ConfirmSpend({
                 ? "，每批间隔 1 秒"
                 : "，按每次回包冷却加 0.5 秒，最短 1 秒"
               : ""}
-            。确认后立即执行，关闭窗口后仍会继续，可随时停止后续批次。已执行的操作无法撤销，悬赏奖励需在游戏内领取。
+            。确认后立即执行，关闭窗口后仍会继续，可随时停止后续批次。已执行的操作无法撤销。
+            {plan.task !== "pack" && "每批核实后自动领取该项已达档奖励，包含同项之前的未领档位。"}
           </>
         )}
       </Alert>

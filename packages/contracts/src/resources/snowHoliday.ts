@@ -72,6 +72,34 @@ export function snowProgress(task: SnowTask, current: number, increase = 0) {
   };
 }
 
+const track = z.enum(["snow", "wish"]);
+export type SnowTrack = z.infer<typeof track>;
+export const snowTaskNames: Record<SnowTask, string> = {
+  recruit: "招募",
+  chest: "宝箱",
+  catch: "高级捕获",
+  jar: "盐罐",
+  gold: "金砖",
+};
+export const snowMissionId = (track: SnowTrack, task: SnowTask, tier: number) =>
+  (track === "snow" ? 100 : 400) + SNOW_TASKS.indexOf(task) * 20 + tier;
+export const SnowClaimSchema = z.strictObject({
+  track,
+  task: z.enum(SNOW_TASKS),
+  tier: z.int().min(1).max(20),
+  sequence: z.int().min(1).max(1200),
+  confirmed: z.boolean(),
+});
+export type SnowClaim = z.infer<typeof SnowClaimSchema>;
+const claimPlan = z.strictObject({
+  task: z.literal("claim"),
+  track,
+  category: z.enum(SNOW_TASKS),
+  from: z.int().min(1).max(20),
+  through: z.int().min(1).max(20),
+});
+const claimed = z.record(z.enum(SNOW_TASKS), z.int().min(0).max(20).nullable());
+
 const amount = z.int().nonnegative();
 const chestCounts = z.strictObject({
   2001: amount.max(100000).multipleOf(100),
@@ -82,6 +110,7 @@ const chestCounts = z.strictObject({
 export type SnowChestCounts = z.infer<typeof chestCounts>;
 export const SnowPlanSchema = z.discriminatedUnion("task", [
   SnowPackPlanSchema,
+  claimPlan,
   z.strictObject({ task: z.literal("recruit"), count: amount.positive().max(4020).multipleOf(30) }),
   z.strictObject({ task: z.literal("catch"), count: amount.positive().max(1770).multipleOf(30) }),
   z.strictObject({ task: z.literal("jar"), count: amount.positive().max(100) }),
@@ -109,15 +138,25 @@ export const SnowOverviewSchema = z.strictObject({
   activityId: z.literal(SNOW_EVENT.id),
   progress,
   wishProgress: progress.nullable(),
+  claimed: z.strictObject({ snow: claimed, wish: claimed }).optional(),
   stock,
   jars: amount.nullable(),
   box: BoxWalletSchema.nullable().optional(),
   items: z.record(z.enum(SNOW_ITEMS.map(String)), amount),
 });
 export type SnowOverview = z.infer<typeof SnowOverviewSchema>;
+export function snowPending(data: SnowOverview, track: SnowTrack, task: SnowTask) {
+  const n = (track === "snow" ? data.progress : data.wishProgress)?.[task];
+  const done = data.claimed?.[track][task];
+  if (n === undefined || done == null) return null;
+  const reached = snowProgress(task, n).completed;
+  if (done > reached) return null;
+  return { from: done + 1, through: reached, count: reached - done };
+}
 export function snowSteps(plan: SnowPlan) {
   // Zod refinements also run after a non-fatal numeric bounds issue.
   if (!SnowPlanSchema.safeParse(plan).success) return [];
+  if (plan.task === "claim") return [];
   if (plan.task === "pack") return snowPackSteps(plan);
   if (plan.task === "chest") {
     // Historical receipts keep their original sequence, including pre-reserve plans.
@@ -141,12 +180,19 @@ export function snowSteps(plan: SnowPlan) {
 }
 
 export function snowStartValue(data: SnowOverview, plan: SnowPlan) {
+  if (plan.task === "claim")
+    return (plan.track === "snow" ? data.progress : data.wishProgress)?.[plan.category] ?? -1;
   return plan.task === "pack"
     ? data.items[SNOW_PACKS[plan.kind].itemId]!
     : data.progress[plan.task];
 }
 
 export function snowPlanFits(plan: SnowPlan, expectedProgress: number) {
+  if (plan.task === "claim")
+    return (
+      plan.from <= plan.through &&
+      plan.through === snowProgress(plan.category, expectedProgress).completed
+    );
   if (plan.task === "pack")
     return SnowPackPlanSchema.safeParse(plan).success && plan.count <= expectedProgress;
   const steps = snowSteps(plan);
@@ -195,6 +241,7 @@ export const SnowBatchSchema = z
     updatedAt: z.iso.datetime(),
     completed: amount.max(1000),
     inFlight: step.nullable(),
+    claims: z.array(SnowClaimSchema).max(40).optional(),
     lastSentAt: z.iso.datetime().nullable(),
     cooldown: SnowCooldownSchema.optional(),
     rejectedCode: denied.optional(),
@@ -207,6 +254,16 @@ export const SnowBatchSchema = z
     return (
       (!b.overview || b.overview.roleId === b.roleId) &&
       b.completed <= steps.length &&
+      (b.claims ?? []).every(
+        (entry, i) =>
+          entry.sequence <= b.completed + i + 1 &&
+          (!i || b.claims![i - 1]!.sequence < entry.sequence) &&
+          (entry.confirmed ||
+            (i === b.claims!.length - 1 && !b.inFlight && b.status !== "completed")),
+      ) &&
+      (b.input.plan.task !== "claim" ||
+        b.status !== "completed" ||
+        b.claims?.length === b.input.plan.through - b.input.plan.from + 1) &&
       (!b.rejectedCode || (b.status === "interrupted" && !b.inFlight && !!next)) &&
       (!b.inFlight || (next?.key === b.inFlight.key && next.count === b.inFlight.count)) &&
       (b.status !== "completed" || b.completed === steps.length)
@@ -221,6 +278,7 @@ export const SnowLogSchema = step.extend({
   confirmed: z.boolean(),
   rejectedCode: denied.optional(),
   hiddenFragments: z.boolean().optional(),
+  claim: SnowClaimSchema.optional(),
   rewards: z.array(ReceiptItemSchema).max(100).nullable(),
 });
 export type SnowLog = z.infer<typeof SnowLogSchema>;

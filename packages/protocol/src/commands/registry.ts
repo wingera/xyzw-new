@@ -208,6 +208,14 @@ export const commands = {
   fight_startlevel: query("关卡"),
   fight_calcleveltime: query("关卡耗时"),
   activity_get: query("月度任务"),
+  activity_claimtaskreward: {
+    title: "领取雪场假日悬赏档位",
+    payload: z.discriminatedUnion("activityId", [
+      z.strictObject({ activityId:z.literal(2701011),missionId:z.int().min(101).max(200) }),
+      z.strictObject({ activityId:z.literal(2701016),missionId:z.int().min(401).max(500) }),
+    ]),
+    response,
+  },
   activity_claimweekactreward: {
     title: "招募周自选奖励",
     payload: z.strictObject({

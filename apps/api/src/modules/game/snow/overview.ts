@@ -10,6 +10,8 @@ import {
   SNOW_TASKS,
   SnowOverviewSchema,
   snowTiers,
+  snowMissionId,
+  type SnowTrack,
   type SnowOverview,
 } from "@xyzw/contracts";
 import { iso } from "../../../plugins/auth.js";
@@ -34,6 +36,7 @@ const festival = z.object({
   consumeGroup: uint,
 });
 const mission = z.object({
+  id: uint,
   actId: uint,
   missionType: uint,
   missionStar: uint,
@@ -94,7 +97,14 @@ const verified = ruleView(["ActFestivalConf", "MissionConf", "ConstantConf"], (r
           : rewards.length === 2 &&
             rewards.some((r) => r.itemId === 5304 && r.value === tier.globe) &&
             rewards.some((r) => r.itemId === 5303 && r.value === tier.remote));
-      if (!tier || unique.has(key) || row.missionNum !== tier.target || !validRewards)
+      if (
+        !tier ||
+        !task ||
+        row.id !== snowMissionId(isWish ? "wish" : "snow", task, row.missionStar) ||
+        unique.has(key) ||
+        row.missionNum !== tier.target ||
+        !validRewards
+      )
         throw new Error("Unexpected mission");
       unique.add(key);
     }
@@ -166,6 +176,35 @@ function progress(entry: unknown) {
   // The server omits counters that have not advanced. The map itself is required.
   return Object.fromEntries(SNOW_TASKS.map((key, i) => [key, task[i + 1] ?? 0]));
 }
+// The H5 task counter is not a claim flag. Require a real per-activity
+// record map, and reject holes or flags beyond the achieved prefix.
+const missionRecords = z.object({
+  record: z.record(z.string().regex(/^[1-9]\d{0,9}$/), z.union([z.boolean(), z.literal([0, 1])])),
+});
+export function claimedTiers(
+  entry: unknown,
+  track: SnowTrack,
+  counters: Record<string, number> | null,
+) {
+  const raw = missionRecords.safeParse(entry).data?.record;
+  const start = track === "snow" ? 101 : 401;
+  const seen =
+    raw && Object.keys(raw).every((k) => Number(k) >= start && Number(k) < start + 100)
+      ? raw
+      : null;
+  return Object.fromEntries(
+    SNOW_TASKS.map((task) => {
+      if (!seen || !counters) return [task, null];
+      let count = 0;
+      for (const [i, tier] of snowTiers(task).entries()) {
+        if (!seen[snowMissionId(track, task, i + 1)]) continue;
+        if (i !== count || (counters[task] ?? 0) < tier.target) return [task, null];
+        count++;
+      }
+      return [task, count];
+    }),
+  );
+}
 const item = z.union([uint, z.object({ quantity: uint })]);
 const packRule = z.object({
   id: uint,
@@ -213,6 +252,7 @@ export async function readSnow(
   ).commonActivityInfo;
   const base = progress(events[SNOW_EVENT.id]);
   const wish = events[SNOW_EVENT.wishId];
+  const wishProgress = wish === undefined ? null : progress(wish);
   const bag = z.object({ role: z.object({ items: record }) }).parse(profile).role.items;
   const items = Object.fromEntries(
     SNOW_ITEMS.map((id) => {
@@ -235,7 +275,11 @@ export async function readSnow(
     activityId: SNOW_EVENT.id,
     progress: base,
     box,
-    wishProgress: wish === undefined ? null : progress(wish),
+    wishProgress,
+    claimed: {
+      snow: claimedTiers(events[SNOW_EVENT.id], "snow", base),
+      wish: claimedTiers(wish, "wish", wishProgress),
+    },
     items,
     stock,
     jars,

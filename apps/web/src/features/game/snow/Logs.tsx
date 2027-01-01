@@ -1,5 +1,5 @@
 import { ScrollText } from "lucide-react";
-import type { SnowLog } from "@xyzw/contracts";
+import { snowTaskNames, type SnowLog } from "@xyzw/contracts";
 import { Amount, Gains } from "./Item";
 
 const time = (stamp: string) =>
@@ -36,16 +36,25 @@ export function Logs({ logs }: { logs: SnowLog[] }) {
                 })}{" "}
                 {time(log.createdAt)}
               </time>
-              {log.confirmed
-                ? log.key === "globe" || log.key === "bottle"
-                  ? "开启"
-                  : log.key === "jar"
-                    ? "收取"
-                    : log.key === "box-points"
-                      ? "兑换"
-                      : "消耗"
-                : "请求"}
-              <Amount item={log.key} value={log.count} named />
+              {log.claim ? (
+                <span className="font-semibold">
+                  领取{log.claim.track === "snow" ? "雪山" : "星愿"}悬赏 ·{" "}
+                  {snowTaskNames[log.claim.task]}第 {log.claim.tier} 档
+                </span>
+              ) : (
+                <>
+                  {log.confirmed
+                    ? log.key === "globe" || log.key === "bottle"
+                      ? "开启"
+                      : log.key === "jar"
+                        ? "收取"
+                        : log.key === "box-points"
+                          ? "兑换"
+                          : "消耗"
+                    : "请求"}
+                  <Amount item={log.key} value={log.count} named />
+                </>
+              )}
               <b
                 className={log.confirmed ? "text-[var(--status-ok)]" : "text-[var(--status-warn)]"}
               >

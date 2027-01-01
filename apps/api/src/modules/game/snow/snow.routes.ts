@@ -71,7 +71,7 @@ export function snowRoutes(
     save({
       ...snapshot,
       status: "interrupted",
-      message: "服务重启，已中断。请核对最后一组，不会自动重发",
+      message: "服务重启，已中断。请核对最后一笔消耗或领取，不会自动重发",
     });
 
   function start(role: Role, input: c.StartSnowBatch, checkSession: () => void) {
@@ -152,7 +152,11 @@ export function snowRoutes(
         .then(
           () => {
             batch.status =
-              batch.completed === c.snowSteps(input.plan).length ? "completed" : "stopped";
+              batch.status === "stopping"
+                ? "stopped"
+                : batch.completed === c.snowSteps(input.plan).length
+                  ? "completed"
+                  : "stopped";
             save(batch);
           },
           (error: unknown) => {

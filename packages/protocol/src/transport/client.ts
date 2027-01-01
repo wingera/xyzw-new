@@ -136,6 +136,7 @@ responseCommands.set("evotowerinforesp", "evotower_getinfo");
 responseCommands.set("mergeboxinforesp", "mergebox_getinfo");
 responseCommands.set("studyresp", "study_startgame");
 const dailyWrites = new Set<CommandName>([
+  "activity_claimtaskreward",
   "task_claimdailypoint",
   "task_claimdailyreward",
   "task_claimweekreward",
@@ -145,6 +146,7 @@ for (const command of dailyWrites)
   responseCommands.set(command.replaceAll("_", "") + "resp", command);
 const syncReplies = new Set(["syncresp", "syncrewardresp", "sync_reward_resp"]);
 const claimEcho = z.object({
+  missionId: z.int().positive().optional(),
   taskId: z.int().positive().optional(),
   rewardId: z.int().positive().optional(),
 });
@@ -381,7 +383,8 @@ export function createClient(
                 const id =
                   waiter.name === "task_claimdailypoint"
                     ? echo.data.taskId
-                    : echo.data.rewardId;
+                    : waiter.name === "activity_claimtaskreward"
+                      ? echo.data.missionId : echo.data.rewardId;
                 if (id !== undefined && id !== waiter.claimId) return;
               }
               // A duplicate named acknowledgement must not complete the
@@ -488,7 +491,7 @@ export function createClient(
           ? payload.taskId
           : "rewardId" in payload
             ? payload.rewardId
-            : undefined
+            : "missionId" in payload ? payload.missionId : undefined
         : undefined;
       const frame = encodeFrame({
         ...(channel.battlefieldId ? { hint: channel.battlefieldId } : {}),
