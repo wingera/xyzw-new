@@ -83,13 +83,17 @@ export const snowTaskNames: Record<SnowTask, string> = {
 };
 export const snowMissionId = (track: SnowTrack, task: SnowTask, tier: number) =>
   (track === "snow" ? 100 : 400) + SNOW_TASKS.indexOf(task) * 20 + tier;
-export const SnowClaimSchema = z.strictObject({
-  track,
-  task: z.enum(SNOW_TASKS),
-  tier: z.int().min(1).max(20),
-  sequence: z.int().min(1).max(1200),
-  confirmed: z.boolean(),
-});
+export const SnowClaimSchema = z
+  .strictObject({
+    track,
+    task: z.enum(SNOW_TASKS),
+    tier: z.int().min(1).max(20),
+    sequence: z.int().min(1).max(1200),
+    confirmed: z.boolean(),
+    readbackAt: z.iso.datetime().optional(),
+    timedOut: z.literal(true).optional(),
+  })
+  .refine((claim) => !claim.readbackAt || claim.confirmed);
 export type SnowClaim = z.infer<typeof SnowClaimSchema>;
 const claimPlan = z.strictObject({
   task: z.literal("claim"),

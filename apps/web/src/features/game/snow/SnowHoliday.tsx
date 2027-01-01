@@ -18,7 +18,7 @@ import type { QuickActionProps } from "@/features/tokens/components/quick-action
 import { closeGameWindow, focusGameWindow } from "../h5Window";
 import { Amount, fmt, ItemIcon, itemInfo } from "./Item";
 import { ChestCalculator, ConfirmSpend, prepareSpend, SpendTarget, type SpendProps } from "./Spend";
-import { ClaimStatus, PendingRewards } from "./ClaimRewards";
+import { ClaimMessage, ClaimStatus, PendingRewards } from "./ClaimRewards";
 import { Logs } from "./Logs";
 import { PackPanel, ResourceTotals, GoldPreview } from "./Packs";
 import { useSnow } from "./useSnow";
@@ -493,7 +493,7 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
               </div>
             )}
             <Pace batch={batch} />
-            {batch.message && <p className="mt-1 text-[var(--status-warn)]">{batch.message}</p>}
+            <ClaimMessage batch={batch} />
           </div>
           {running ? (
             <Button

@@ -861,3 +861,61 @@ test("tower team and repeated battles require the echoed sequence and the dedica
     await client.disconnect("r");
   }
 });
+
+test("an activity reward requires the pending claim sequence, ignores colliding notifications and mismatched echoes", async () => {
+  const socket=new FakeSocket();
+  const client=createClient(options,()=>socket);
+  const connected=client.connect("r",randomUUID());
+  socket.emit("open");await connected;
+  const send=(missionId:number)=>client.sendCommand("r",{
+    command:"activity_claimtaskreward",payload:{activityId:2701011,missionId},
+  });
+  const answer=(cmd:string,resp?:number,extra:Record<string,unknown>={})=>socket.emit("message",
+    encodeFrame({cmd,...(resp===undefined?{}:{resp}),body:bon.encode({reward:[{type:3,itemId:5304,value:8}],...extra})}),true);
+  try{
+    const claim=send(101);
+    answer("Activity_RewardResp");
+    answer("Activity_RewardResp",0);
+    answer("Activity_RewardResp",2);
+    answer("Activity_CommonRewardNotify",1);
+    answer("Activity_RewardResp",1,{activityId:2701016});
+    answer("Activity_RewardResp",1,{missionId:102});
+    assert.equal(client.connectionStats?.().pendingCommands,1);
+    answer("Activity_RewardResp",1,{activityId:2701011,missionId:101});
+    assert.equal((await claim).ok,true);
+    const next=send(102);
+    answer("Activity_RewardResp",1);
+    answer("ActivityRewardResp");
+    assert.equal(client.connectionStats?.().pendingCommands,1);
+    answer("ActivityRewardResp",2);
+    assert.equal((await next).ok,true);
+  }finally{await client.disconnect("r")}
+});
+
+test("an agent claim timeout allows exactly one ordered readback and no further writes",async()=>{
+ const socket=new FakeSocket();
+ const host="xxz-xyzw.hortorgames.com";
+ const client=createClient({endpoint:"wss://"+host+"/agent",allowedHosts:[host]},()=>socket);
+ const connecting=client.connect("r",randomUUID());socket.emit("open");await connecting;
+ const req={command:"activity_claimtaskreward",payload:{activityId:2701011,missionId:101},timeoutMs:5};
+ try{
+   const lost=await client.sendCommand("r",req);
+   assert.equal(lost.errorMessage,"指令超时");
+   assert.equal((await client.sendCommand("r",req)).ok,false);
+   assert.equal((await client.sendCommand("r",{command:"activity_get"})).ok,false);
+   const role=client.sendCommand("r",{command:"role_getroleinfo"});
+   const answer=(cmd:string,resp?:number)=>socket.emit("message",encodeFrame({
+     cmd,...(resp===undefined?{}:{resp}),body:bon.encode({checked:true})}),true);
+   answer("Activity_RewardResp",1);
+   answer("Role_GetRoleInfoResp");
+   answer("Activity_RewardResp",2);
+   assert.equal(client.connectionStats?.().pendingCommands,1);
+   assert.equal((await client.sendCommand("r",{command:"activity_get"})).ok,false);
+   answer("Role_GetRoleInfoResp",2);assert.equal((await role).ok,true);
+   const activity=client.sendCommand("r",{command:"activity_get"});
+   answer("Activity_GetResp",3);assert.equal((await activity).ok,true);
+   assert.equal((await client.sendCommand("r",req)).ok,false);
+   assert.equal((await client.sendCommand("r",{command:"role_getroleinfo"})).ok,false);
+   assert.equal(socket.frames.length,3);
+ }finally{await client.disconnect("r")}
+});
