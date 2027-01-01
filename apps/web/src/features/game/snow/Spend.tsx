@@ -7,10 +7,12 @@ import {
   planSnowChests,
   SNOW_CHESTS,
   SNOW_EVENT,
+  spendableBoxes,
   SnowPlanSchema,
   snowPlanFits,
   snowProgress,
   snowSteps,
+  snowStartValue,
   StartSnowBatchSchema,
   type SnowChestCounts,
   type SnowOverview,
@@ -20,6 +22,7 @@ import {
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
 import { generateResourceBatchRequestId } from "../resourceBatches";
+import { GoldPreview } from "./Packs";
 import { BoxBalance, ExchangePreview } from "./BoxReturns";
 import { Amount, fmt, ItemIcon, itemInfo } from "./Item";
 
@@ -39,11 +42,13 @@ function Target({
   value,
   change,
   batch,
+  max,
 }: {
   label: string;
   value: string;
   change: (n: string) => void;
   batch: number;
+  max?: number;
 }) {
   const n = parse(value) || 0;
   return (
@@ -70,6 +75,7 @@ function Target({
         aria-label={label + "增加一批"}
         size="icon"
         variant="secondary"
+        disabled={max !== undefined && n + batch > max}
         onClick={() => change(String(n + batch))}
       >
         <Plus size={14} />
@@ -84,7 +90,7 @@ function Preview({
   credit,
 }: {
   data: SnowOverview;
-  task: SnowPlan["task"];
+  task: Exclude<SnowPlan["task"], "pack">;
   credit: number;
 }) {
   const n = data.progress[task];
@@ -103,6 +109,7 @@ function Preview({
           <span>达成 {result.newTiers} 档，可领</span>
           <Amount item={5304} value={result.globes} />
           <Amount item={5303} value={result.globes * 2} />
+          <GoldPreview kind="globe" count={result.globes} label="本次可领道具开启后" />
         </>
       ) : (
         <span>
@@ -114,7 +121,7 @@ function Preview({
 }
 
 function valid(data: SnowOverview, plan: SnowPlan) {
-  return snowPlanFits(plan, data.progress[plan.task]);
+  return snowPlanFits(plan, snowStartValue(data, plan));
 }
 
 export function SpendTarget({
@@ -204,17 +211,20 @@ export function ChestCalculator({ data, disabled, review }: SpendProps) {
   const plan: SnowPlan =
     seed && route?.spend ? { ...plain, exchange: { ...seed, spend: route.spend } } : plain;
   const exceeds = SNOW_CHESTS.find((r) => counts[r.itemId] > stock[r.key]);
+  const woodLimit = Math.floor(spendableBoxes(2001, stock["wooden-chest"]) / 100) * 100;
   const issue = !gap
     ? "宝箱悬赏已全部完成"
     : !SnowPlanSchema.safeParse(plan).success
       ? "木箱须为 100 的倍数，其他箱须为 30 的倍数"
-      : exceeds && !route
-        ? seed && include
-          ? "按当前兑换顺序无法凑齐所选整批，请调整数量"
-          : exceeds.name + "库存不足"
-        : points && !valid(data, plan)
-          ? "请减少箱数，目标超出末档所需批数"
-          : null;
+      : counts[2001] > woodLimit
+        ? "木箱必须保留 100 个，本次最多可开 " + fmt(woodLimit) + " 个"
+        : exceeds && !route
+          ? seed && include
+            ? "按当前兑换顺序无法凑齐所选整批，请调整数量"
+            : exceeds.name + "库存不足"
+          : points && !valid(data, plan)
+            ? "请减少箱数，目标超出末档所需批数"
+            : null;
   function calculate() {
     if (!suggested.points) return;
     const v = suggested.counts;
@@ -284,7 +294,7 @@ export function ChestCalculator({ data, disabled, review }: SpendProps) {
           {!Number.isFinite(goal) || goal < 1 || goal > 100000
             ? "输入 1 至 100,000 的整数积分"
             : suggested.points
-              ? "优先减少超出分数，同分优先用现有库存。配箱仅试算，确认后才执行。"
+              ? "同分优先开木箱、青铜、黄金，最后开铂金。配箱仅试算，确认后才执行。"
               : "整批库存不足以达到这个目标，请调低积分。"}
         </p>
       </div>
@@ -300,6 +310,9 @@ export function ChestCalculator({ data, disabled, review }: SpendProps) {
                 <b>{r.name}</b> <span className="text-[11px]">{r.unitPoints} 分/个</span>
                 <div className="text-[12px] text-[var(--ink-secondary)]">
                   有 {fmt(stock[r.key])} · 每批 {r.batch}
+                  {r.itemId === 2001 && (
+                    <b className="text-[var(--accent-primary)]"> · 留 100，可开 {fmt(woodLimit)}</b>
+                  )}
                   {route && counts[r.itemId] > stock[r.key] && (
                     <span className="text-[var(--status-warn)]">
                       {" "}
@@ -313,6 +326,7 @@ export function ChestCalculator({ data, disabled, review }: SpendProps) {
               <Target
                 label={r.name}
                 batch={r.batch}
+                max={r.itemId === 2001 ? woodLimit : undefined}
                 value={raw[r.itemId]}
                 change={(v) => setRaw({ ...raw, [r.itemId]: v })}
               />
@@ -367,11 +381,13 @@ export function ConfirmSpend({
     if (s.key !== "box-points") amounts.set(s.key, (amounts.get(s.key) ?? 0) + s.count);
   const credit = steps.reduce((sum, s) => sum + s.credit, 0);
   const jar = plan.task === "jar";
-  const gap = snowProgress(plan.task, input.expectedProgress).gap;
+  const gap = plan.task === "pack" ? 0 : snowProgress(plan.task, input.expectedProgress).gap;
   const exchanging = plan.task === "chest" && plan.exchange;
   const current = boxSeed(data);
   const stale =
-    input.expectedProgress !== data.progress[plan.task] ||
+    input.expectedProgress !== snowStartValue(data, plan) ||
+    (plan.task === "chest" &&
+      plan.counts[2001] > spendableBoxes(2001, data.stock["wooden-chest"])) ||
     !!(
       exchanging &&
       (!current ||
@@ -391,20 +407,40 @@ export function ConfirmSpend({
       </button>
       <div>
         <h3 className="text-[17px] font-semibold">
-          {jar ? "确认收取全部可领盐罐" : "确认本次消耗"}
+          {plan.task === "pack"
+            ? "确认开启普通道具"
+            : jar
+              ? "确认收取全部可领盐罐"
+              : "确认本次消耗"}
         </h3>
         <div className="my-3 flex flex-wrap gap-4 rounded-xl bg-[var(--surface-fill)] p-4 text-[15px]">
           {[...amounts].map(([key, count]) => (
             <Amount key={key} item={key} value={count} named />
           ))}
         </div>
-        <Preview data={data} task={plan.task} credit={credit} />
+        {plan.task === "pack" ? (
+          <>
+            <p className="mb-2 text-[13px]">
+              库存 {fmt(input.expectedProgress)} → {fmt(input.expectedProgress - plan.count)}，分{" "}
+              {steps.length} 批，最后一批 {steps.at(-1)?.count} 个。
+            </p>
+            <GoldPreview kind={plan.kind} count={plan.count} label="本次开启" />
+          </>
+        ) : (
+          <Preview data={data} task={plan.task} credit={credit} />
+        )}
         {credit > gap && (
           <p className="mt-1 text-[13px] text-[var(--status-warn)]">
             比下一档多 {fmt(credit - gap)} {unit(plan.task)}，请核对实际用量。
           </p>
         )}
       </div>
+      {plan.task === "chest" && plan.counts[2001] > 0 && (
+        <p className="text-[13px] text-[var(--ink-secondary)]">
+          本次开箱后剩余木箱 {fmt(data.stock["wooden-chest"] - plan.counts[2001])} 个，至少保留 100
+          个。
+        </p>
+      )}
       <ExchangePreview plan={plan} box={data.box} confirm />
       <Alert tone="warn">
         {stale ? (
@@ -413,7 +449,7 @@ export function ConfirmSpend({
           <>
             共 {steps.length} {exchanging ? "步（含兑换）" : "批"}
             {steps.length > 1
-              ? plan.task === "catch"
+              ? plan.task === "catch" || plan.task === "pack"
                 ? "，每批间隔 1 秒"
                 : "，按每次回包冷却加 0.5 秒，最短 1 秒"
               : ""}
@@ -426,7 +462,13 @@ export function ConfirmSpend({
           取消
         </Button>
         <Button disabled={disabled || stale} onClick={() => start(input)}>
-          {jar ? "确认收取" : exchanging ? "确认兑换并开箱" : "确认消耗"}
+          {plan.task === "pack"
+            ? "确认开启"
+            : jar
+              ? "确认收取"
+              : exchanging
+                ? "确认兑换并开箱"
+                : "确认消耗"}
         </Button>
       </div>
     </section>
@@ -437,7 +479,7 @@ export function prepareSpend(data: SnowOverview, plan: SnowPlan) {
   return StartSnowBatchSchema.parse({
     activityId: SNOW_EVENT.id,
     requestId: generateResourceBatchRequestId(),
-    expectedProgress: data.progress[plan.task],
+    expectedProgress: snowStartValue(data, plan),
     plan,
   });
 }

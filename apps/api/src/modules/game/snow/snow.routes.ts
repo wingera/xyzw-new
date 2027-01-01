@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
 import type { Db } from "../../../db/client.js";
-import { operations, snowBatches as table } from "../../../db/schema/game.js";
+import { snowBatches as table } from "../../../db/schema/game.js";
 import type { Role } from "../../../db/schema/roles.js";
 import { identity, iso, type Sessions } from "../../../plugins/auth.js";
 import { ApiError, conflict, missing, success } from "../../../plugins/errorHandler.js";
@@ -16,49 +16,12 @@ import { operationBatch } from "../../task-control/operationLogs.js";
 import { defaultPaceWait, type PaceWait } from "../battles.js";
 import { sample } from "../resources.js";
 import { gameAccess } from "../sessions/interactive.js";
-import { claimGains } from "./returns.js";
+import { cacheSnowItems, snowAction as action, snowHistory } from "./statistics.js";
 import { executeSnow, SnowHalt } from "./execute.js";
 import { ensureSnowOpen, readSnow } from "./overview.js";
 
-const action = "snow." + c.SNOW_EVENT.id;
 const match = (id: string, requestId: string) =>
   and(eq(table.roleId, id), eq(table.requestId, requestId));
-
-function recentLogs(db: Db, roleId: string): c.SnowLog[] {
-  const rows = db
-    .select({
-      id: operations.id,
-      createdAt: operations.createdAt,
-      sequence: operations.sequence,
-      receipt: operations.receipt,
-      batch: table.snapshot,
-    })
-    .from(operations)
-    .innerJoin(
-      table,
-      and(eq(table.requestId, operations.batchId), eq(table.roleId, operations.roleId)),
-    )
-    .where(and(eq(operations.roleId, roleId), eq(operations.action, action)))
-    .orderBy(desc(operations.id))
-    .limit(50)
-    .all();
-  return rows.map(({ id, createdAt, receipt, sequence, batch }) => {
-    const { plan } = batch.input;
-    const step = c.snowSteps(plan)[sequence - 1]!;
-    return c.SnowLogSchema.parse({
-      id,
-      createdAt,
-      key: step.key,
-      count: step.count,
-      confirmed: sequence <= batch.completed,
-      rejectedCode: sequence === batch.completed + 1 ? batch.rejectedCode : undefined,
-      rewards:
-        step.key === "box-points" && sequence <= batch.completed
-          ? claimGains(step)
-          : receipt.rewards,
-    });
-  });
-}
 
 export function snowRoutes(
   instance: FastifyInstance,
@@ -152,6 +115,7 @@ export function snowRoutes(
               checkSession,
               send: receipts.wrap(send, action),
               save: () => save(batch),
+              observe: (data) => cacheSnowItems(db, data),
               lastSent: latest ? Date.parse(latest) : 0,
               sample: (data) => {
                 sample(db, role.id, data);
@@ -228,7 +192,7 @@ export function snowRoutes(
     },
     async (req) => {
       const roleId = own(req).id;
-      return success(req, { roleId, batch: read(roleId) ?? null, logs: recentLogs(db, roleId) });
+      return success(req, { roleId, batch: read(roleId) ?? null, ...snowHistory(db, roleId) });
     },
   );
   app.post(
@@ -247,11 +211,11 @@ export function snowRoutes(
       ensureSnowOpen();
       return success(
         req,
-        await interactive(
-          reply,
-          role,
-          async (send) => (await readSnow(role.id, send, definitions)).overview,
-        ),
+        await interactive(reply, role, async (send) => {
+          const { overview } = await readSnow(role.id, send, definitions);
+          cacheSnowItems(db, overview);
+          return overview;
+        }),
       );
     },
   );

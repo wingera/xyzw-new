@@ -18,6 +18,7 @@ import type {
   CommandReceipt,
   ResourceBatch,
   SnowBatch,
+  SnowObserved,
   GameOperationReceipt,
   LineupApplicationReceipt,
   DuelSeries,
@@ -215,6 +216,13 @@ export const resourceBatches = sqliteTable(
     index("resource_batch_active").on(t.active),
   ],
 );
+
+export const snowInventory = sqliteTable("snow_inventory", {
+  roleId: owner(),
+  activityId: integer("activity_id").notNull(),
+  items: text({ mode: "json" }).$type<Record<string, SnowObserved>>().notNull(),
+  sampledAt: text("sampled_at").notNull(),
+}, t => [primaryKey({ columns: [t.roleId,t.activityId] })]);
 
 export const snowBatches = sqliteTable("snow_batches", {
   id: integer().primaryKey({ autoIncrement: true }),

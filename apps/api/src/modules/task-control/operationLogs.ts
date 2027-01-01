@@ -143,6 +143,7 @@ export function readOperationLogs(
 }
 const tracked = new Set<CommandName>([
   "item_openbox",
+  "item_openpack",
   "hero_recruit",
   "artifact_lottery",
   "item_batchclaimboxpointreward",
@@ -225,6 +226,8 @@ function identify(rows: ReturnType<typeof parseReceipt>["rewards"]) {
 }
 const amount = z.int().min(1).max(100);
 function requested(command: CommandName, payload?: Record<string, unknown>) {
+  if (command === "item_openpack")
+    return { requestedCount: amount.parse(payload?.number), requestedResource: null };
   if (command === "item_openbox")
     return {
       requestedCount: amount.parse(payload?.number),

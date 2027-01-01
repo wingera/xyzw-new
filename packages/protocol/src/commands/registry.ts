@@ -605,6 +605,13 @@ export const commands = {
     payload: targetedBattle,
     response,
   },
+  item_openpack: {
+    title: "开启雪场活动普通道具",
+    payload: z.strictObject({
+      itemId: z.literal([5304, 5311]), number: z.int().min(1).max(30), index: z.literal(0),
+    }),
+    response,
+  },
   item_openbox: {
     title: "开箱",
     payload: z.strictObject({

@@ -2,6 +2,11 @@ import { z } from "zod";
 import { CHEST_POINT_RULES, type ChestPointRule } from "./chestPoints.js";
 import type { SnowChestCounts, SnowOverview } from "./snowHoliday.js";
 
+export const SNOW_WOOD_RESERVE = 100;
+export function spendableBoxes(id: number, owned: number) {
+  return Math.max(0, owned - (id === 2001 ? SNOW_WOOD_RESERVE : 0));
+}
+
 export const SNOW_CHESTS = CHEST_POINT_RULES.map((rule) => ({
   ...rule,
   batch: rule.itemId === 2001 ? 100 : 30,
@@ -96,7 +101,8 @@ const addRewards = (boxes: SnowChestCounts, rewards: ReturnCounts) => {
 
 // Always use already-owned groups first. A claim is inserted only when no
 // requested group is available. No final sweep and no borrowing future boxes.
-export function chestRoute(counts: SnowChestCounts, seed?: BoxSeed) {
+export function chestRoute(counts: SnowChestCounts, seed?: BoxSeed, replay = false) {
+  if (!replay && seed && counts[2001] > spendableBoxes(2001, seed.inventory[2001])) return null;
   const left = { ...counts };
   const owned = { ...(seed?.inventory ?? counts) };
   const steps: ChestStep[] = [];
@@ -134,7 +140,8 @@ export function chestRoute(counts: SnowChestCounts, seed?: BoxSeed) {
 
 function groupValue(stock: SnowChestCounts) {
   return SNOW_CHESTS.reduce(
-    (n, r) => n + Math.floor(stock[r.itemId] / r.batch) * r.batch * r.unitPoints,
+    (n, r) =>
+      n + Math.floor(spendableBoxes(r.itemId, stock[r.itemId]) / r.batch) * r.batch * r.unitPoints,
     0,
   );
 }
@@ -176,7 +183,7 @@ export function planWithReturns(seed: BoxSeed, goal: number, allowReturns = true
   const groups: Array<{ rule: BoxRule; quantity: number; unlock: number }> = [];
   for (const rule of SNOW_CHESTS) {
     const id = rule.itemId;
-    const have = seed.inventory[id];
+    const have = spendableBoxes(id, seed.inventory[id]);
     const value = (rule.batch * rule.unitPoints) / 100;
     const available = Math.floor(have / rule.batch);
     let left = Math.min(available, Math.floor(limit / value));
@@ -192,17 +199,24 @@ export function planWithReturns(seed: BoxSeed, goal: number, allowReturns = true
       groups.push({ rule, quantity: 1, unlock });
     }
   }
-  type Choice = { counts: SnowChestCounts; n: number };
+  // Among solutions at the same score preserve platinum first, then gold,
+  // then bronze. The route already opens the lowest available tier first.
+  function prefer(a: SnowChestCounts, b: SnowChestCounts) {
+    for (const id of [2004, 2003, 2002] as const) if (a[id] !== b[id]) return a[id] < b[id];
+    return false;
+  }
+  type Choice = { counts: SnowChestCounts };
   const best: (Choice | undefined)[] = Array(limit + 1);
-  best[0] = { counts: { 2001: 0, 2002: 0, 2003: 0, 2004: 0 }, n: 0 };
+  best[0] = { counts: { 2001: 0, 2002: 0, 2003: 0, 2004: 0 } };
   for (const { rule, quantity, unlock } of groups.sort((a, b) => a.unlock - b.unlock)) {
     const credit = (rule.batch * rule.unitPoints * quantity) / 100;
     for (let s = limit; s >= unlock + credit; s--) {
       const prev = best[s - credit];
-      if (!prev || prev.n + quantity >= (best[s]?.n ?? Infinity)) continue;
+      if (!prev) continue;
       const counts = { ...prev.counts };
       counts[rule.itemId] += quantity * rule.batch;
-      best[s] = { counts, n: prev.n + quantity };
+      const prior = best[s];
+      if (!prior || prefer(counts, prior.counts)) best[s] = { counts };
     }
   }
   const score = best.findIndex((choice, i) => i >= target && choice);

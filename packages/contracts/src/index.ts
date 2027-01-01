@@ -30,3 +30,4 @@ export * from "./schedules/systemSchedules.js";
 
 export * from "./resources/snowHoliday.js";
 export * from "./resources/chestReturns.js";
+export * from "./resources/snowPacks.js";

@@ -6,7 +6,7 @@ import { RESOURCE_META_MAP } from "@/features/tokens/resourceRefreshDiff";
 import { getHeroAvatarUrl } from "../constants/heroAvatars";
 import { snowArt } from "./itemArt";
 
-type IconKey = ResourceKey | "jar" | "box-points" | number;
+type IconKey = ResourceKey | SnowLog["key"] | number;
 const local: Record<number, [string, string]> = {
   1008: ["木材火把", "wood-torch"],
   1009: ["青铜火把", "bronze-torch"],
@@ -17,9 +17,11 @@ const local: Record<number, [string, string]> = {
   3007: ["随机红将碎片", "red-shard"],
   3008: ["精铁福袋", "iron"],
   3009: ["进阶石福袋", "advance-stone-bag"],
+  3010: ["晶石福袋", "crystal-bag"],
 };
 export const fmt = (n: number) => n.toLocaleString("zh-CN");
-export function itemInfo(item: IconKey) {
+export function itemInfo(item: IconKey): { label: string; icon: string } {
+  if (item === "globe" || item === "bottle") return itemInfo(item === "globe" ? 5304 : 5311);
   if (item === "box-points") return { label: "兑换积分", icon: "" };
   if (item === "jar") return { label: "盐罐", icon: "" };
   if (typeof item === "string") return RESOURCE_META_MAP.get(item) ?? { label: item, icon: "" };
@@ -106,7 +108,9 @@ export function Amount({
   );
 }
 
-export function Gains({ rewards }: Pick<SnowLog, "rewards">) {
+export function Gains({ rewards, hiddenFragments }: Pick<SnowLog, "rewards" | "hiddenFragments">) {
+  if (!rewards?.length && hiddenFragments)
+    return <span className="text-[var(--ink-secondary)]">本批仅获得武将碎片，已隐藏</span>;
   if (!rewards?.length) return <span className="text-[var(--ink-secondary)]">回包未列出奖励</span>;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

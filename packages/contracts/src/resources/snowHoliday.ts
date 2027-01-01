@@ -1,3 +1,10 @@
+import {
+  SnowDebitKeySchema,
+  SnowPackPlanSchema,
+  SnowTotalsSchema,
+  SNOW_PACKS,
+  snowPackSteps,
+} from "./snowPacks.js";
 import { z } from "zod";
 import { ReceiptItemSchema } from "../operations.js";
 import {
@@ -7,6 +14,7 @@ import {
   SNOW_CHESTS,
   planWithReturns,
   returnCapacity,
+  spendableBoxes,
   type BoxSeed,
 } from "./chestReturns.js";
 
@@ -73,6 +81,7 @@ const chestCounts = z.strictObject({
 });
 export type SnowChestCounts = z.infer<typeof chestCounts>;
 export const SnowPlanSchema = z.discriminatedUnion("task", [
+  SnowPackPlanSchema,
   z.strictObject({ task: z.literal("recruit"), count: amount.positive().max(4020).multipleOf(30) }),
   z.strictObject({ task: z.literal("catch"), count: amount.positive().max(1770).multipleOf(30) }),
   z.strictObject({ task: z.literal("jar"), count: amount.positive().max(100) }),
@@ -109,8 +118,10 @@ export type SnowOverview = z.infer<typeof SnowOverviewSchema>;
 export function snowSteps(plan: SnowPlan) {
   // Zod refinements also run after a non-fatal numeric bounds issue.
   if (!SnowPlanSchema.safeParse(plan).success) return [];
+  if (plan.task === "pack") return snowPackSteps(plan);
   if (plan.task === "chest") {
-    const route = chestRoute(plan.counts, plan.exchange);
+    // Historical receipts keep their original sequence, including pre-reserve plans.
+    const route = chestRoute(plan.counts, plan.exchange, true);
     if (!route || route.spend !== (plan.exchange?.spend ?? 0)) return [];
     return route.steps;
   }
@@ -129,7 +140,15 @@ export function snowSteps(plan: SnowPlan) {
   }));
 }
 
+export function snowStartValue(data: SnowOverview, plan: SnowPlan) {
+  return plan.task === "pack"
+    ? data.items[SNOW_PACKS[plan.kind].itemId]!
+    : data.progress[plan.task];
+}
+
 export function snowPlanFits(plan: SnowPlan, expectedProgress: number) {
+  if (plan.task === "pack")
+    return SnowPackPlanSchema.safeParse(plan).success && plan.count <= expectedProgress;
   const steps = snowSteps(plan);
   const limit = snowTiers(plan.task).at(-1)!.target;
   // A final full group may cross a threshold. Never send a group beyond it.
@@ -150,16 +169,7 @@ export const StartSnowBatchSchema = z
 export type StartSnowBatch = z.infer<typeof StartSnowBatchSchema>;
 const step = z.strictObject({
   // A points claim is a separate step and grants no activity progress.
-  key: z.enum([
-    "box-points",
-    "wooden-chest",
-    "bronze-chest",
-    "golden-chest",
-    "platinum-chest",
-    "recruit-token",
-    "gold-fishing-rod",
-    "jar",
-  ]),
+  key: SnowDebitKeySchema,
   count: amount.positive().max(10_200_000),
 });
 export const SnowCooldownSchema = z.strictObject({
@@ -210,6 +220,7 @@ export const SnowLogSchema = step.extend({
   createdAt: z.iso.datetime(),
   confirmed: z.boolean(),
   rejectedCode: denied.optional(),
+  hiddenFragments: z.boolean().optional(),
   rewards: z.array(ReceiptItemSchema).max(100).nullable(),
 });
 export type SnowLog = z.infer<typeof SnowLogSchema>;
@@ -218,12 +229,13 @@ export const SnowStateSchema = z
     roleId: z.uuid(),
     batch: SnowBatchSchema.nullable(),
     logs: z.array(SnowLogSchema).max(50),
+    totals: SnowTotalsSchema,
   })
   .refine((v) => !v.batch || v.batch.roleId === v.roleId);
 export type SnowState = z.infer<typeof SnowStateSchema>;
 export const SnowEmptySchema = z.strictObject({});
 
-// Minimise excess, keep existing boxes on a tie, then minimise open commands.
+// Minimise excess, prefer existing stock, then preserve higher-tier boxes.
 export function planSnowChests(stock: SnowOverview["stock"], goal: number, seed?: BoxSeed | null) {
   const inventory = {
     2001: stock["wooden-chest"],
@@ -232,7 +244,11 @@ export function planSnowChests(stock: SnowOverview["stock"], goal: number, seed?
     2004: stock["platinum-chest"],
   };
   const available = SNOW_CHESTS.reduce(
-    (sum, rule) => sum + Math.floor(stock[rule.key] / rule.batch) * rule.batch * rule.unitPoints,
+    (sum, rule) =>
+      sum +
+      Math.floor(spendableBoxes(rule.itemId, stock[rule.key]) / rule.batch) *
+        rule.batch *
+        rule.unitPoints,
     0,
   );
   const availableWithReturns = seed ? returnCapacity(seed) : available;
