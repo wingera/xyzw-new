@@ -799,3 +799,52 @@ test("a single collection processes the two independent tracks and does not open
   assert.equal(writes.length, 1);
   assert.equal(result.totals.packs.globe.opened + result.totals.packs.bottle.opened, 0);
 });
+
+test("numeric mission markers leave other tasks claimable and prevent claiming already awarded tiers", async (t) => {
+  const { a, base, body, task, state, writes, start, finish } = await setup(t);
+  Object.assign(task, { 1: 3900, 2: 2000, 3: 0, 4: 0, 5: 41375 });
+  state.claimed = { 181: 1798776123, 182: 1798776155, 183: 1798776199, 184: 1798776521 };
+  const data = c.SnowOverviewSchema.parse(await a.call(base + "/overview", 200, {}));
+  assert.deepEqual(data.claimed?.snow, { recruit: 0, chest: 0, catch: 0, jar: 0, gold: 4 });
+  assert.deepEqual(c.snowPending(data, "snow", "recruit"), { from: 1, through: 19, count: 19 });
+  assert.equal(c.snowPending(data, "snow", "chest")?.count, 1);
+  assert.equal(c.snowPending(data, "snow", "gold")?.count, 0);
+  assert.equal(state.claims.length, 0);
+  await start(body({ task: "claim", track: "snow", category: "gold", from: 1, through: 4 }, 41375));
+  assert.equal((await finish()).batch?.status, "interrupted");
+  assert.equal(state.claims.length, 0);
+  await start(body({ task: "claim", track: "snow", category: "chest", from: 1, through: 1 }, 2000));
+  const result = await finish();
+  assert.equal(result.batch?.status, "completed");
+  assert.equal(result.batch?.overview?.claimed?.snow.gold, 4);
+  assert.equal(result.batch?.overview?.claimed?.snow.chest, 1);
+  assert.deepEqual(
+    state.claims.map((v) => v[1]),
+    [121],
+  );
+  assert.equal(writes.length, 0);
+});
+
+test("claim marker validation isolates malformed values, refuses gaps and never treats a wrong track as an empty record", async () => {
+  const { claimedTiers } = await import("./overview.js");
+  const counters = { recruit: 180, chest: 2000, catch: 25, jar: 3, gold: 10000 };
+  const parse = (record: unknown) => claimedTiers({ record }, "snow", counters);
+  assert.deepEqual(
+    parse({ 101: true, 102: 0, 121: 1798776000123, 141: false, 161: 1, 181: 7963 }),
+    { recruit: 1, chest: 1, catch: 0, jar: 1, gold: 1 },
+  );
+  assert.equal(parse({ 101: 1, 401: 1 }).recruit, 1);
+  for (const v of [-1, NaN, 1.5, "0", "1", {}, null, undefined]) {
+    const data = parse({ 101: 1, 121: v, 181: 1 });
+    assert.equal(data.chest, null);
+    assert.equal(data.recruit, 1);
+    assert.equal(data.gold, 1);
+  }
+  assert.equal(parse({ 102: 1798776000 }).recruit, null);
+  assert.equal(parse({ 101: 1, 102: 1, 103: 1721111122 }).recruit, null);
+  assert.equal(parse({ 401: 1 }).recruit, null);
+  assert.equal(parse({}).recruit, 0);
+  assert.equal(parse(undefined).recruit, null);
+  assert.equal(parse(null).gold, null);
+  assert.equal(claimedTiers({ record: { 401: 1798776000 } }, "wish", counters).recruit, 1);
+});

@@ -176,28 +176,36 @@ function progress(entry: unknown) {
   // The server omits counters that have not advanced. The map itself is required.
   return Object.fromEntries(SNOW_TASKS.map((key, i) => [key, task[i + 1] ?? 0]));
 }
-// The H5 task counter is not a claim flag. Require a real per-activity
-// record map, and reject holes or flags beyond the achieved prefix.
+// H5 looks up a marker by mission ID. In live responses positive numeric
+// markers can exceed 1. Their magnitude is not a number of claimed tiers.
 const missionRecords = z.object({
-  record: z.record(z.string().regex(/^[1-9]\d{0,9}$/), z.union([z.boolean(), z.literal([0, 1])])),
+  record: z
+    .record(z.string().regex(/^[1-9]\d{0,9}$/), z.unknown())
+    .refine((rows) => Object.keys(rows).length <= 200),
 });
+const missionMarker = z.union([z.boolean(), uint]);
 export function claimedTiers(
   entry: unknown,
   track: SnowTrack,
   counters: Record<string, number> | null,
 ) {
   const raw = missionRecords.safeParse(entry).data?.record;
-  const start = track === "snow" ? 101 : 401;
-  const seen =
-    raw && Object.keys(raw).every((k) => Number(k) >= start && Number(k) < start + 100)
-      ? raw
-      : null;
+  const first = snowMissionId(track, "recruit", 1);
+  const belongs = (key: string) => Number(key) >= first && Number(key) < first + 100;
+  // An empty map is normal for a new player. An unrelated map must never
+  // authorize every tier as unclaimed. Only inspect this track's own IDs.
+  const seen = raw && (!Object.keys(raw).length || Object.keys(raw).some(belongs)) ? raw : null;
   return Object.fromEntries(
     SNOW_TASKS.map((task) => {
       if (!seen || !counters) return [task, null];
       let count = 0;
       for (const [i, tier] of snowTiers(task).entries()) {
-        if (!seen[snowMissionId(track, task, i + 1)]) continue;
+        const id = snowMissionId(track, task, i + 1);
+        if (!Object.hasOwn(seen, id)) continue;
+        const flag = missionMarker.safeParse(seen[id]);
+        // A malformed entry only invalidates this task, not the other four.
+        if (!flag.success) return [task, null];
+        if (!flag.data) continue;
         if (i !== count || (counters[task] ?? 0) < tier.target) return [task, null];
         count++;
       }
