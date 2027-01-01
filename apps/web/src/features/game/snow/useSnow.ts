@@ -54,7 +54,11 @@ export function useSnow(roleId: string) {
   });
   const live = useQuery({
     queryKey: [...key, "overview"],
-    queryFn: async () => owned(SnowOverviewSchema.parse(await post("/overview", {}))),
+    queryFn: async () => {
+      const overview = owned(SnowOverviewSchema.parse(await post("/overview", {})));
+      await client.invalidateQueries({ queryKey: key, exact: true });
+      return overview;
+    },
     enabled: !h5 && state.isSuccess && state.isFetchedAfterMount && !running && !batch?.inFlight,
     staleTime: 30000,
     retry: false,
@@ -98,6 +102,7 @@ export function useSnow(roleId: string) {
     control,
     loading: state.isLoading || live.isFetching,
     logs: state.data?.logs ?? [],
+    totals: state.data?.totals,
     error: state.error ?? control.error ?? live.error,
   };
 }

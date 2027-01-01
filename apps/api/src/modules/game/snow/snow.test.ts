@@ -41,7 +41,12 @@ function gameRules() {
     COMMIT_ID: "test_snow",
     ActFestivalConf: Object.fromEntries(events),
     MissionConf: { ...missions },
+    PackConf: {
+      113: { id: 113, type: 1, packShow: [{ type: 3, itemId: 5305, value: 1 }] },
+      116: { id: 116, type: 1, packShow: [{ type: 3, itemId: 5310, value: 1 }] },
+    },
     ConstantConf: {
+      openPackNumUplimit: 999,
       consumeActivityRecruitNum: 30,
       consumeActivityChestNum: 30,
       consumeActivityAdvancedCaptureNum: 30,
@@ -75,6 +80,9 @@ async function setup(t: TestContext, wait?: PaceWait) {
     badReturn: false,
     loseClaim: false,
     missingWallet: false,
+    wrongGold: false,
+    lostPack: false,
+    badPool: false,
   };
   const adapter: GameProtocolAdapter = {
     ...createStubProtocolAdapter(),
@@ -114,7 +122,26 @@ async function setup(t: TestContext, wait?: PaceWait) {
             bottleHelpers: { bottleHelper: { 0: { bottleType: 0, obtainCnt: state.jars } } },
           },
         };
-      else if (command === "item_batchclaimboxpointreward") {
+      else if (command === "item_openpack") {
+        const item = Number(payload?.itemId),
+          count = Number(payload?.number);
+        const goldId = item === 5304 ? 5305 : 5310,
+          gold = Math.floor(count / 5);
+        writes.push([command, count, Date.now()]);
+        stock[item] = stock[item]! - count;
+        stock[goldId] = (stock[goldId] ?? 0) + gold + (state.wrongGold ? 1 : 0);
+        if (state.lostPack) throw Error("lost reply");
+        data = {
+          reward: [
+            ...(gold ? [{ type: 3, itemId: goldId, value: gold }] : []),
+            { type: 3, itemId: 3007, value: 20 },
+            { type: 3, itemId: 3201, value: 30 },
+            { type: 3, itemId: 105, value: 1 },
+            { type: 3, itemId: 1013, value: 2 },
+            { type: 2, itemId: 0, value: 488 },
+          ],
+        };
+      } else if (command === "item_batchclaimboxpointreward") {
         const { rewards, after, spent } = c.boxReturns(state.wallet);
         state.wallet = after;
         writes.push([command, spent, Date.now()]);
@@ -176,6 +203,7 @@ async function setup(t: TestContext, wait?: PaceWait) {
       }
       const config = gameRules();
       if (state.invalid) config.ConstantConf.consumeActivityChestNum = 10;
+      if (state.badPool) config.PackConf[113].packShow[0]!.itemId = 5310;
       return { status: 200, headers: {}, body: Buffer.from(JSON.stringify(config)) };
     },
   });
@@ -330,8 +358,9 @@ test("stop wakes the cooldown gap without sending another group", async (t) => {
 });
 
 test("the actual box cooldown changes per reply; a rod bypasses it but does not erase it", async (t) => {
-  const { start, body, writes, finish, state } = await setup(t);
+  const { stock, start, body, writes, finish, state } = await setup(t);
   state.timers.push(3, 0, 5, null, null, 2.25, 0);
+  stock[2001] = 400;
   await start(body({ task: "chest", counts: { 2001: 300, 2002: 0, 2003: 0, 2004: 0 } }));
   assert.equal((await finish()).batch?.cooldown?.seconds, 5);
   await start(body({ task: "catch", count: 60 }));
@@ -346,9 +375,10 @@ test("the actual box cooldown changes per reply; a rod bypasses it but does not 
 });
 
 test("box error 400312 and unchanged readback are recorded as refused, never charged or replayed", async (t) => {
-  const { start, body, writes, finish, state } = await setup(t);
+  const { stock, start, body, writes, finish, state } = await setup(t);
   state.timers.push(3);
   state.rejectAt = 2;
+  stock[2001] = 400;
   await start(body({ task: "chest", counts: { 2001: 300, 2002: 0, 2003: 0, 2004: 0 } }));
   const result = await finish();
   assert.equal(result.batch?.completed, 1);
@@ -461,3 +491,111 @@ for (const mode of ["badReturn", "loseClaim"] as const)
     await start(req);
     assert.equal(writes.length, 2);
   });
+
+test("a manual request cannot spend the last hundred wooden chests or send a partial plan", async (t) => {
+  const { stock, writes, body, start, finish } = await setup(t);
+  stock[2001] = 199;
+  await start(body({ task: "chest", counts: { 2001: 100, 2002: 30, 2003: 0, 2004: 0 } }));
+  assert.match((await finish()).batch?.message ?? "", /保留 100/);
+  assert.equal(writes.length, 0);
+  stock[2001] = 200;
+  await start(body({ task: "chest", counts: { 2001: 100, 2002: 0, 2003: 0, 2004: 0 } }));
+  assert.equal((await finish()).batch?.status, "completed");
+  assert.equal(stock[2001], 100);
+});
+
+test("opening 37 globes sends 30 + 7, caches observed gains and excludes hero fragments from all activity views", async (t) => {
+  const { a, base, stock, writes, body, start, finish, read } = await setup(t);
+  stock[5304] = 67;
+  const refresh = async () => a.call(base + "/overview", 200, {});
+  await refresh();
+  await refresh();
+  const req = body({ task: "pack", kind: "globe", count: 37 }, 67);
+  await start(req);
+  const result = await finish();
+  assert.equal(result.batch?.status, "completed");
+  assert.deepEqual(
+    writes.map((v) => v.slice(0, 2)),
+    [
+      ["item_openpack", 30],
+      ["item_openpack", 7],
+    ],
+  );
+  assert.equal(writes[1]![2] - writes[0]![2], 1000);
+  assert.equal(result.batch?.overview?.items[5304], 30);
+  assert.deepEqual(result.totals.packs.globe, {
+    acquired: 67,
+    opened: 37,
+    gold: 7,
+    goldAcquired: 13,
+  });
+  assert.equal(result.totals.packs.bottle.opened, 0);
+  assert.deepEqual(result.totals.spent, [{ key: "globe", count: 37 }]);
+  assert.ok(result.logs.every((v) => v.confirmed && v.hiddenFragments && v.rewards?.length === 3));
+  assert.ok(result.totals.gains.every((v) => !c.isSnowHeroFragment(v)));
+  assert.equal(result.totals.gains.find((v) => v.itemId === 1013)?.quantity, "4");
+  assert.equal(result.totals.gains.find((v) => v.key === "diamond")?.quantity, "976");
+  await start(req);
+  assert.equal(writes.length, 2);
+  stock[5304] = 42;
+  await refresh();
+  await refresh();
+  assert.equal((await read()).totals.packs.globe.acquired, 79);
+  stock[5304] = 10;
+  await refresh();
+  assert.equal((await read()).totals.packs.globe.acquired, 79);
+});
+
+test("opening a wish bottle permits only exact confirmed amounts and never opens a gold item", async (t) => {
+  const { a, base, stock, writes, body, start, finish } = await setup(t);
+  stock[5311] = 11;
+  const request = body({ task: "pack", kind: "bottle", count: 11 }, 11);
+  for (const plan of [
+    { task: "pack", kind: "globe", count: 0 },
+    { task: "pack", kind: "bottle", count: 1000 },
+    { task: "pack", kind: "bottle", count: 3.5 },
+    { task: "pack", kind: "bottle", count: 12 },
+    { task: "pack", kind: "bottle", count: 1, itemId: 5310 },
+    { task: "pack", kind: "gold", count: 1 },
+  ])
+    await a.call(base + "/batches", 400, { ...request, plan });
+  await start({ ...request, requestId: randomUUID(), expectedProgress: 12 });
+  assert.equal((await finish()).batch?.status, "interrupted");
+  assert.equal(writes.length, 0);
+  await start(request);
+  const result = await finish();
+  assert.equal(result.batch?.status, "completed");
+  assert.equal(stock[5311], 0);
+  assert.equal(result.totals.packs.bottle.gold, 2);
+  assert.equal(result.totals.packs.bottle.opened, 11);
+  assert.equal(result.totals.packs.globe.opened, 0);
+  assert.equal(writes.length, 1);
+});
+
+for (const error of ["wrongGold", "lostPack", "badPool"] as const)
+  test("opening stops on " + error + " and never retries a possibly consumed item", async (t) => {
+    const { state, stock, writes, body, start, finish } = await setup(t);
+    stock[5304] = 39;
+    state[error] = true;
+    const req = body({ task: "pack", kind: "globe", count: 39 }, 39);
+    await start(req);
+    const result = await finish();
+    assert.equal(result.batch?.status, "interrupted");
+    assert.equal(result.batch?.completed, 0);
+    assert.equal(result.totals.packs.globe.opened, 0);
+    assert.equal(result.totals.gains.length, 0);
+    await start(req);
+    assert.equal(writes.length, error === "badPool" ? 0 : 1);
+  });
+
+test("all confirmed action totals survive the 50-row log window", async (t) => {
+  const { stock, writes, body, start, finish } = await setup(t);
+  stock[1001] = 2000;
+  await start(body({ task: "recruit", count: 1530 }));
+  const result = await finish();
+  assert.equal(result.batch?.status, "completed");
+  assert.equal(writes.length, 51);
+  assert.equal(result.logs.length, 50);
+  assert.equal(result.totals.spent[0]?.count, 1530);
+  assert.equal(result.totals.gains.find((g) => g.itemId === 5303)?.quantity, String(51 * 31));
+});

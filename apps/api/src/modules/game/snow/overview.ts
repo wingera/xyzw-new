@@ -3,6 +3,9 @@ import {
   BOX_STAGES,
   BoxWalletSchema,
   SNOW_EVENT,
+  SNOW_PACKS,
+  SNOW_PACK_BATCH,
+  type SnowPackKey,
   SNOW_ITEMS,
   SNOW_TASKS,
   SnowOverviewSchema,
@@ -164,16 +167,39 @@ function progress(entry: unknown) {
   return Object.fromEntries(SNOW_TASKS.map((key, i) => [key, task[i + 1] ?? 0]));
 }
 const item = z.union([uint, z.object({ quantity: uint })]);
+const packRule = z.object({
+  id: uint,
+  type: z.literal(1),
+  packShow: z
+    .array(z.object({ type: uint, itemId: uint, value: uint }))
+    .min(1)
+    .max(128),
+});
+function validPack(rules: Awaited<ReturnType<Definitions>>, key: SnowPackKey) {
+  const pair = SNOW_PACKS[key];
+  const row = packRule.safeParse(record.safeParse(rules.PackConf).data?.[pair.packId]).data;
+  const limit = z.object({ openPackNumUplimit: uint }).safeParse(rules.ConstantConf).data;
+  return (
+    limit &&
+    limit.openPackNumUplimit >= SNOW_PACK_BATCH &&
+    row?.id === pair.packId &&
+    row.packShow.some((r) => r.type === 3 && r.itemId === pair.goldId && r.value === 1)
+  );
+}
+
 export async function readSnow(
   roleId: string,
   send: Send,
   definitions: Definitions,
   previous?: Pick<SnowOverview, "jars" | "box">,
+  pack?: SnowPackKey,
 ) {
   ensureSnowOpen();
   const profile = await send("role_getroleinfo");
   if (!readProfileRoleId(profile)) throw new Error("Missing role identity");
   const rules = previous ? undefined : await checkRules(send, definitions);
+  if (pack && (!rules || !validPack(rules, pack)))
+    throw new ApiError(502, "PROTOCOL_ERROR", "普通道具奖池或批量上限未核实，已停止开启");
   const points = wallet(profile);
   const box =
     points &&
@@ -190,7 +216,7 @@ export async function readSnow(
   const bag = z.object({ role: z.object({ items: record }) }).parse(profile).role.items;
   const items = Object.fromEntries(
     SNOW_ITEMS.map((id) => {
-      const entry = item.parse(bag[id] ?? 0);
+      const entry = item.parse(Object.hasOwn(bag, id) ? bag[id] : 0);
       return [id, typeof entry === "number" ? entry : entry.quantity];
     }),
   );

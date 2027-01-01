@@ -42,7 +42,7 @@ test("never spend on a future box, an unnecessary sweep, an empty route or an al
   assert.equal(chestRoute(counts, seed), null);
   assert.equal(returnCapacity(seed), 0);
   assert.equal(planSnowChests({ ...blank, "platinum-chest": 29 }, 1500, seed).points, 0);
-  seed.inventory[2001] = 100;
+  seed.inventory[2001] = 200;
   const route = chestRoute({ ...counts, 2001: 100 }, seed)!;
   assert.deepEqual(
     route.steps.map((r) => r.key),
@@ -78,10 +78,11 @@ test("return-aware plan respects the target and only uses confirmed exchange ste
   };
   const seed = boxSeed({ stock, box: { balance: 143, lastReward: 0 } })!;
   const direct = planSnowChests(stock, 1900, seed);
-  assert.equal(direct.available, 34800);
-  assert.equal(direct.availableWithReturns, 71400);
+  assert.equal(direct.available, 34700);
+  assert.equal(direct.availableWithReturns, 71300);
   assert.equal(direct.spend, 0);
-  for (const goal of [34801, 36000, 50000, 71400]) {
+  assert.deepEqual(direct.counts, { 2001: 100, 2002: 180, 2003: 0, 2004: 0 });
+  for (const goal of [34701, 36000, 50000, 71300]) {
     const plan = planSnowChests(stock, goal, seed);
     const steps = snowSteps({
       task: "chest",
@@ -96,7 +97,7 @@ test("return-aware plan respects the target and only uses confirmed exchange ste
     assert.ok(plan.points >= goal);
     assert.notEqual(steps.at(-1)?.key, "box-points");
   }
-  assert.equal(planSnowChests(stock, 71401, seed).points, 0);
+  assert.equal(planSnowChests(stock, 71301, seed).points, 0);
   assert.equal(planSnowChests(stock, 36000, null).points, 0);
 });
 
@@ -128,7 +129,7 @@ test("small inventories agree with exhaustive causal search across all starting 
           visit({ ...left, [id]: left[id] - n }, score + points);
       }
     }
-    visit(seed.inventory, 0);
+    visit({ ...seed.inventory, 2001: Math.max(0, seed.inventory[2001] - 100) }, 0);
     assert.equal(returnCapacity(seed), Math.max(...scores));
     for (const goal of [1, 201, 650, 900, 1600, 1800, 2600, 3100]) {
       const expected = [...scores].sort((a, b) => a - b).find((v) => v >= goal) ?? 0;

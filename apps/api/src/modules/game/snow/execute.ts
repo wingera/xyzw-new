@@ -1,7 +1,16 @@
 import { isDeepStrictEqual } from "node:util";
 import { matchesClaim, matchesOpen, matchesSeed } from "./returns.js";
 import { z } from "zod";
-import { SNOW_EVENT, snowIntervalMs, snowSteps, type SnowBatch } from "@xyzw/contracts";
+import {
+  SNOW_EVENT,
+  SNOW_PACKS,
+  spendableBoxes,
+  snowStartValue,
+  snowIntervalMs,
+  snowSteps,
+  type SnowBatch,
+  type SnowOverview,
+} from "@xyzw/contracts";
 import { parseConsumptionCooldown, parseReceipt } from "@xyzw/protocol";
 import { GameFailure } from "../../../scheduler/gameFailure.js";
 import { iso } from "../../../plugins/auth.js";
@@ -16,6 +25,8 @@ type Snapshot = Awaited<ReturnType<typeof readSnow>>;
 const ack = z.object({ success: z.literal(true).optional() });
 
 function balance(state: Snapshot, step: Step) {
+  if (step.key === "globe" || step.key === "bottle")
+    return state.overview.items[SNOW_PACKS[step.key].itemId]!;
   if (step.key === "box-points") return state.overview.box?.balance ?? null;
   if (step.key === "jar") return state.overview.jars;
   return readBatchBalances(state.profile, [step.key])[0]!.value;
@@ -23,6 +34,8 @@ function balance(state: Snapshot, step: Step) {
 
 function issue(send: Send, step: Step) {
   const { count, key, itemId } = step;
+  if (key === "globe" || key === "bottle")
+    return send("item_openpack", { itemId: SNOW_PACKS[key].itemId, number: count, index: 0 });
   if (key === "box-points") return send("item_batchclaimboxpointreward");
   if (key === "jar") return send("bottlehelper_claim");
   if (itemId) return consumeResourceGroup(send, { actionId: "chest", itemId, count }, count);
@@ -34,6 +47,7 @@ function issue(send: Send, step: Step) {
 }
 
 function verifiedDebit(before: number, after: number | null, step: Step, response: unknown) {
+  if (step.key === "globe" || step.key === "bottle") return after === before - step.count;
   if (step.key === "box-points") return false;
   if (step.key === "jar") return after === 0 && before === step.count;
   // A draw can return the same resource. Only count it back when the
@@ -64,6 +78,7 @@ export async function executeSnow({
   checkSession,
   wait,
   lastSent,
+  observe,
   sample,
 }: {
   batch: SnowBatch;
@@ -73,6 +88,7 @@ export async function executeSnow({
   checkSession: () => void;
   wait: PaceWait;
   lastSent: number;
+  observe: (data: SnowOverview) => void;
   sample: (profile: unknown) => void;
 }) {
   const { plan, expectedProgress } = batch.input;
@@ -91,10 +107,26 @@ export async function executeSnow({
   };
   await pause(lastSent);
   if (stopping()) return;
-  let state = await readSnow(batch.roleId, send, definitions);
+  let state = await readSnow(
+    batch.roleId,
+    send,
+    definitions,
+    undefined,
+    plan.task === "pack" ? plan.kind : undefined,
+  );
+  observe(state.overview);
   batch.overview = state.overview;
-  if (state.overview.progress[plan.task] !== expectedProgress)
-    throw new SnowHalt("悬赏进度已变化，请按最新进度重新确认");
+  if (snowStartValue(state.overview, plan) !== expectedProgress)
+    throw new SnowHalt(
+      plan.task === "pack"
+        ? "道具库存已变化，请重新确认开启数量"
+        : "悬赏进度已变化，请按最新进度重新确认",
+    );
+  if (
+    plan.task === "chest" &&
+    plan.counts[2001] > spendableBoxes(2001, state.overview.stock["wooden-chest"])
+  )
+    throw new SnowHalt("木箱必须保留 100 个，库存不足，未发送任何指令");
   const recycling = plan.task === "chest" && !!plan.exchange;
   if (recycling && !matchesSeed(state.overview, plan))
     throw new SnowHalt("宝箱余额、档位或库存已变化，请重新配箱确认");
@@ -102,6 +134,11 @@ export async function executeSnow({
   for (const step of steps) required.set(step.key, (required.get(step.key) ?? 0) + step.count);
   for (const [key, count] of required) {
     if (key === "box-points" || recycling) continue;
+    if (key === "globe" || key === "bottle") {
+      if (state.overview.items[SNOW_PACKS[key].itemId]! < count)
+        throw new SnowHalt("普通道具数量不足");
+      continue;
+    }
     if (key === "jar") {
       if (state.overview.jars !== count) throw new SnowHalt("可收盐罐数量已变化，请刷新后重新确认");
     } else if (readBatchBalances(state.profile, [key])[0]!.value < count) {
@@ -115,7 +152,7 @@ export async function executeSnow({
     if (step.key === "box-points" && !isDeepStrictEqual(step.before, state.overview.box))
       throw new SnowHalt("返箱前积分余额或档位已变化，请重新确认");
     const before = balance(state, step);
-    if (before === null || before < step.count)
+    if (before === null || spendableBoxes(step.itemId ?? 0, before) < step.count)
       throw new SnowHalt("剩余库存不足或无法核实，已停止");
     batch.inFlight = { key: step.key, count: step.count };
     batch.lastSentAt = iso();
@@ -137,7 +174,7 @@ export async function executeSnow({
       batch.overview = check.overview;
       if (
         balance(check, step) !== before ||
-        check.overview.progress[plan.task] !== state.overview.progress[plan.task]
+        snowStartValue(check.overview, plan) !== snowStartValue(state.overview, plan)
       )
         throw new SnowHalt("游戏拒绝请求，但库存或进度发生变化，请核对本组结果");
       batch.inFlight = null;
@@ -162,7 +199,24 @@ export async function executeSnow({
       step.key === "jar" ? undefined : state.overview,
     );
     batch.overview = next.overview;
-    const progress = next.overview.progress[plan.task] - state.overview.progress[plan.task];
+    const progress =
+      plan.task === "pack"
+        ? 0
+        : next.overview.progress[plan.task] - state.overview.progress[plan.task];
+    if (plan.task === "pack") {
+      const pair = SNOW_PACKS[plan.kind];
+      const rewards = parseReceipt(response, true).rewards;
+      const gold = Number(
+        rewards?.find((r) => r.type === 3 && r.itemId === pair.goldId)?.quantity ?? 0,
+      );
+      if (
+        !rewards?.length ||
+        gold > step.count ||
+        next.overview.items[pair.goldId]! - state.overview.items[pair.goldId]! !== gold ||
+        !isDeepStrictEqual(next.overview.progress, state.overview.progress)
+      )
+        throw new SnowHalt("开启奖励或金道具增量无法核实，本组待核对，不会重复开启");
+    }
     if (step.key === "box-points") {
       if (!matchesClaim(step, state.overview, next.overview, response))
         throw new SnowHalt("兑换结果与预计返箱不符，请核对积分及宝箱，已停止后续开箱");
@@ -172,6 +226,7 @@ export async function executeSnow({
       (recycling && step.itemId !== null && !matchesOpen(step, state.overview, next.overview))
     )
       throw new SnowHalt("库存或悬赏进度与预期不符，本组待核对，已停止");
+    observe(next.overview);
     batch.completed++;
     batch.inFlight = null;
     save();
