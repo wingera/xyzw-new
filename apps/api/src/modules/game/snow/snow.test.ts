@@ -16,6 +16,7 @@ function gameRules() {
       c.snowTiers(task).forEach((r, j) => {
         const reward = (itemId: number, value: number) => ({ itemId, value, type: 3, weight: 1 });
         missions.push({
+          id: (index ? 401 : 101) + i * 20 + j,
           actId,
           missionType: i + 1,
           missionStar: j + 1,
@@ -83,6 +84,15 @@ async function setup(t: TestContext, wait?: PaceWait) {
     wrongGold: false,
     lostPack: false,
     badPool: false,
+    claimed: {} as Record<number, number>,
+    wishClaimed: {} as Record<number, number>,
+    wishTask: { 2: 120 } as Record<number, number>,
+    missingRecord: false,
+    claimLost: false,
+    noMarker: false,
+    wrongAmount: false,
+    wrongMission: false,
+    claims: [] as [number, number, number][],
   };
   const adapter: GameProtocolAdapter = {
     ...createStubProtocolAdapter(),
@@ -111,8 +121,10 @@ async function setup(t: TestContext, wait?: PaceWait) {
           activity: {
             commonActivityInfo: {
               2606196: { task: { 1: 888 } },
-              2701011: state.noTask ? {} : { task },
-              2701016: { task: { 2: 120 } },
+              2701011: state.noTask
+                ? {}
+                : { task, record: state.missingRecord ? undefined : { ...state.claimed } },
+              2701016: { task: state.wishTask, record: { ...state.wishClaimed } },
             },
           },
         };
@@ -122,7 +134,27 @@ async function setup(t: TestContext, wait?: PaceWait) {
             bottleHelpers: { bottleHelper: { 0: { bottleType: 0, obtainCnt: state.jars } } },
           },
         };
-      else if (command === "item_openpack") {
+      else if (command === "activity_claimtaskreward") {
+        const actId = Number(payload?.activityId),
+          id = Number(payload?.missionId);
+        state.claims.push([actId, id, Date.now()]);
+        const wish = actId === 2701016;
+        const record = wish ? state.wishClaimed : state.claimed;
+        assert.equal(record[id], undefined);
+        if (!state.noMarker) record[id] = 1;
+        const idx = id - (wish ? 401 : 101);
+        const t = c.snowTiers(c.SNOW_TASKS[Math.floor(idx / 20)]!)[idx % 20]!;
+        const reward = wish
+          ? [{ type: 3, itemId: 5311, value: t.wish }]
+          : [
+              { type: 3, itemId: 5304, value: t.globe },
+              { type: 3, itemId: 5303, value: t.remote },
+            ];
+        for (const line of reward) stock[line.itemId] = (stock[line.itemId] ?? 0) + line.value;
+        if (state.wrongAmount) stock[5304] = stock[5304]! + 1;
+        if (state.claimLost) throw Error("claim reply lost");
+        data = { reward, activityId: actId, missionId: state.wrongMission ? id + 1 : id };
+      } else if (command === "item_openpack") {
         const item = Number(payload?.itemId),
           count = Number(payload?.number);
         const goldId = item === 5304 ? 5305 : 5310,
@@ -285,7 +317,8 @@ test("snow persists actual rewards and paces mixed chests and subsequent tasks, 
   const first = await finish();
   assert.equal(first.batch?.status, "completed");
   assert.equal(first.batch?.overview?.progress.chest, 2500);
-  assert.equal(first.logs.length, 4);
+  assert.equal(first.logs.length, 5);
+  assert.equal(first.logs[0]?.claim?.task, "chest");
   assert.equal(first.logs.at(-1)?.rewards?.[0]?.quantity, "101");
   assert.ok(first.logs.every((v) => v.confirmed));
   await start(req);
@@ -297,12 +330,12 @@ test("snow persists actual rewards and paces mixed chests and subsequent tasks, 
   await start(body({ task: "jar", count: 8 }));
   const last = await finish();
   assert.equal(last.batch?.overview?.jars, 0);
-  assert.equal(last.logs[0]?.count, 8);
+  assert.equal(last.logs.find((l) => l.key === "jar")?.count, 8);
   assert.deepEqual(
     writes.map((v) => v[1]),
     [100, 30, 30, 30, 30, 30, 30, 8],
   );
-  assert.ok(writes.every((w, i) => !i || w[2] - writes[i - 1]![2] === 1000));
+  assert.ok(writes.every((w, i) => !i || w[2] - writes[i - 1]![2] >= 1000));
 });
 
 test("snow rejects stale progress, changed jars and insufficient stock before dispatch", async (t) => {
@@ -370,7 +403,7 @@ test("the actual box cooldown changes per reply; a rod bypasses it but does not 
   assert.equal(result.batch?.cooldown?.seconds, 0);
   assert.deepEqual(
     writes.slice(1).map((w, i) => w[2] - writes[i]![2]),
-    [3500, 1000, 1000, 1000, 3500, 2750],
+    [3500, 1000, 1000, 2000, 2500, 2750],
   );
 });
 
@@ -597,5 +630,172 @@ test("all confirmed action totals survive the 50-row log window", async (t) => {
   assert.equal(writes.length, 51);
   assert.equal(result.logs.length, 50);
   assert.equal(result.totals.spent[0]?.count, 1530);
-  assert.equal(result.totals.gains.find((g) => g.itemId === 5303)?.quantity, String(51 * 31));
+  assert.equal(
+    result.totals.gains.find((g) => g.itemId === 5303)?.quantity,
+    String(51 * 31 + c.snowProgress("recruit", 0, 1530).globes * 2),
+  );
+});
+
+test("snow claims crossed tiers once, in order, and keeps later debit logs aligned", async (t) => {
+  const { start, body, task, state, finish, writes, stock } = await setup(t);
+  task[1] = 75;
+  const req = body({ task: "recruit", count: 120 }, 75);
+  await start(req);
+  const result = await finish();
+  assert.equal(result.batch?.status, "completed");
+  assert.equal(result.batch?.completed, 4);
+  assert.deepEqual(
+    state.claims.map((x) => x.slice(0, 2)),
+    [
+      [2701011, 101],
+      [2701011, 102],
+    ],
+  );
+  assert.deepEqual(result.logs.map((l) => l.claim?.tier ?? l.key).reverse(), [
+    "recruit-token",
+    1,
+    "recruit-token",
+    "recruit-token",
+    2,
+    "recruit-token",
+  ]);
+  assert.equal(stock[5304], 16);
+  assert.equal(result.totals.packs.globe.acquired, 16);
+  assert.equal(result.totals.packs.globe.opened, 0);
+  assert.deepEqual(result.totals.spent, [{ key: "recruit-token", count: 120 }]);
+  assert.equal(result.totals.gains.find((r) => r.itemId === 5304)?.quantity, "16");
+  assert.equal(result.batch?.overview?.claimed?.snow.recruit, 2);
+  await start(req);
+  assert.equal(state.claims.length, 2);
+  assert.equal(writes.length, 4);
+});
+
+test("one jar collection can unlock multiple tiers, skips already claimed and never copies base into wish", async (t) => {
+  const { state, task, start, body, finish } = await setup(t);
+  task[4] = 3;
+  state.claimed[161] = 1;
+  state.jars = 12;
+  await start(body({ task: "jar", count: 12 }, 3));
+  const result = await finish();
+  assert.deepEqual(
+    state.claims.map((x) => x[1]),
+    [162, 163, 164, 165],
+  );
+  assert.equal(result.batch?.status, "completed");
+  assert.equal(result.batch?.claims?.filter((x) => x.confirmed).length, 4);
+  assert.equal(result.totals.packs.bottle.acquired, 0);
+  assert.deepEqual(result.totals.spent, [{ key: "jar", count: 12 }]);
+});
+
+test("claim-only recovery verifies the exact pending range without spending gold; reads never claim", async (t) => {
+  const { a, base, state, task, start, body, finish, read, writes } = await setup(t);
+  task[5] = 24100;
+  state.claimed[181] = 1;
+  const data = c.SnowOverviewSchema.parse(await a.call(base + "/overview", 200, {}));
+  assert.deepEqual(c.snowPending(data, "snow", "gold"), { from: 2, through: 2, count: 1 });
+  await read();
+  assert.equal(state.claims.length, 0);
+  const req = body({ task: "claim", track: "snow", category: "gold", from: 2, through: 2 }, 24100);
+  await start(req);
+  const result = await finish();
+  assert.equal(result.batch?.status, "completed");
+  assert.equal(result.logs[0]?.claim?.tier, 2);
+  assert.equal(result.totals.spent.length, 0);
+  await start({ ...req, requestId: randomUUID() });
+  assert.equal((await finish()).batch?.status, "interrupted");
+  assert.equal(state.claims.length, 1);
+  assert.equal(writes.length, 0);
+});
+
+test("claim only a proven wish tier using its own activity and mission IDs", async (t) => {
+  const { state, start, body, finish } = await setup(t);
+  state.wishTask[3] = 25;
+  await start(body({ task: "claim", track: "wish", category: "catch", from: 1, through: 1 }, 25));
+  const result = await finish();
+  assert.deepEqual(
+    state.claims.map((x) => x.slice(0, 2)),
+    [[2701016, 441]],
+  );
+  assert.equal(result.batch?.status, "completed");
+  assert.equal(result.totals.packs.bottle.acquired, 4);
+  assert.equal(result.totals.packs.bottle.opened, 0);
+});
+
+for (const flag of [
+  "claimLost",
+  "noMarker",
+  "wrongAmount",
+  "wrongMission",
+  "missingRecord",
+] as const)
+  test(
+    "unconfirmed " + flag + " never leads to duplicate rewards or more consumption",
+    async (t) => {
+      const { task, state, start, body, finish, writes } = await setup(t);
+      task[1] = 75;
+      state[flag] = true;
+      const req = body({ task: "recruit", count: 60 }, 75);
+      await start(req);
+      const result = await finish();
+      assert.equal(result.batch?.status, "interrupted");
+      assert.equal(result.batch?.completed, flag === "missingRecord" ? 0 : 1);
+      assert.equal(
+        result.totals.gains.some((r) => r.itemId === 5304),
+        false,
+      );
+      assert.equal(result.batch?.claims?.some((x) => x.confirmed) ?? false, false);
+      await start(req);
+      assert.equal(writes.length, flag === "missingRecord" ? 0 : 1);
+      assert.equal(state.claims.length, flag === "missingRecord" ? 0 : 1);
+    },
+  );
+
+test("stop in the gap after a successful debit prevents the automatic claim", async (t) => {
+  const gap = deferred();
+  const { a, base, state, task, writes, start, body, finish } = await setup(t, (ms, signal) => {
+    gap.release();
+    return defaultPaceWait(ms, signal);
+  });
+  task[1] = 70;
+  const req = body({ task: "recruit", count: 30 }, 70);
+  await start(req);
+  await gap.wait;
+  await a.call(base + "/batches/" + req.requestId + "/stop", 200, {});
+  const out = await finish();
+  assert.equal(out.batch?.status, "stopped");
+  assert.equal(out.batch?.completed, 1);
+  assert.equal(writes.length, 1);
+  assert.equal(state.claims.length, 0);
+});
+
+test("a gap in claimed records or a forged starting tier cannot skip an earlier claim", async (t) => {
+  const { state, task, body, start, finish, writes } = await setup(t);
+  task[5] = 30123;
+  state.claimed[182] = 1;
+  const plan = { task: "claim", track: "snow", category: "gold", from: 2, through: 3 } as const;
+  await start(body(plan, 30123));
+  assert.equal((await finish()).batch?.status, "interrupted");
+  state.claimed = {};
+  await start(body(plan, 30123));
+  assert.equal((await finish()).batch?.status, "interrupted");
+  assert.equal(state.claims.length, 0);
+  assert.equal(writes.length, 0);
+});
+
+test("a single collection processes the two independent tracks and does not open awarded items", async (t) => {
+  const { state, task, body, start, finish, writes } = await setup(t);
+  task[4] = 1;
+  state.wishTask[4] = 6;
+  state.jars = 5;
+  await start(body({ task: "jar", count: 5 }, 1));
+  const result = await finish();
+  assert.equal(result.batch?.status, "completed");
+  assert.deepEqual(
+    state.claims.map((v) => v[1]),
+    [161, 162, 461, 462],
+  );
+  assert.equal(result.totals.packs.bottle.acquired, 2);
+  assert.equal(result.totals.packs.globe.acquired, 2);
+  assert.equal(writes.length, 1);
+  assert.equal(result.totals.packs.globe.opened + result.totals.packs.bottle.opened, 0);
 });

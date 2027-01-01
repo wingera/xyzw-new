@@ -179,6 +179,7 @@ const tracked = new Set<CommandName>([
   "discount_claimreward",
   "card_claimreward",
   "activity_claimweekactreward",
+  "activity_claimtaskreward",
   "book_claimpointreward",
   "store_purchase",
   "store_buy",

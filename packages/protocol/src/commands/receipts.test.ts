@@ -63,11 +63,40 @@ test("consumption timers are direct, command-specific seconds; zero differs from
     assert.throws(() => parseConsumptionCooldown({ openCDTime: value }, "chest"));
 });
 
-test("activity open pack validates amount, index and both ordinary items only",async()=>{
-  const {commands}=await import("./registry.js");
-  const schema=commands.item_openpack.payload;
-  for (const itemId of [5304,5311])for(const number of [1,7,30])
-    assert.equal(schema.safeParse({itemId,number,index:0}).success,true);
-  for(const bad of [{itemId:5305},{itemId:5310},{itemId:5303},{number:0},{number:31},{number:2.5},{index:1},{test:true}])
-    assert.equal(schema.safeParse({itemId:5304,number:5,index:0,...bad}).success,false);
+test("activity open pack validates amount, index and both ordinary items only", async () => {
+  const { commands } = await import("./registry.js");
+  const schema = commands.item_openpack.payload;
+  for (const itemId of [5304, 5311])
+    for (const number of [1, 7, 30])
+      assert.equal(schema.safeParse({ itemId, number, index: 0 }).success, true);
+  for (const bad of [
+    { itemId: 5305 },
+    { itemId: 5310 },
+    { itemId: 5303 },
+    { number: 0 },
+    { number: 31 },
+    { number: 2.5 },
+    { index: 1 },
+    { test: true },
+  ])
+    assert.equal(schema.safeParse({ itemId: 5304, number: 5, index: 0, ...bad }).success, false);
+});
+
+test("claim only verified snow/wish mission ranges under matching activity IDs", async () => {
+  const { commands } = await import("./registry.js");
+  const schema = commands.activity_claimtaskreward.payload;
+  for (const [activityId, first, last] of [
+    [2701011, 101, 200],
+    [2701016, 401, 500],
+  ] as const) {
+    for (const missionId of [first, last])
+      assert.equal(schema.safeParse({ activityId, missionId }).success, true);
+    for (const missionId of [first - 1, last + 1, "101", NaN, first + 0.5])
+      assert.equal(schema.safeParse({ activityId, missionId }).success, false);
+    assert.equal(
+      schema.safeParse({ activityId, missionId: first, command: "item_openpack" }).success,
+      false,
+    );
+  }
+  assert.equal(schema.safeParse({ activityId: 2701015, missionId: 101 }).success, false);
 });

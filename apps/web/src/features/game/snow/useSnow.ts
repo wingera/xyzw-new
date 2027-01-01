@@ -36,6 +36,7 @@ export function useSnow(roleId: string) {
   });
   const batch = state.data?.batch;
   const running = snowRunning(batch);
+  const unresolved = !!batch?.inFlight || batch?.claims?.at(-1)?.confirmed === false;
   const control = useMutation({
     retry: false,
     mutationFn: async (input: StartSnowBatch | string) => {
@@ -59,7 +60,7 @@ export function useSnow(roleId: string) {
       await client.invalidateQueries({ queryKey: key, exact: true });
       return overview;
     },
-    enabled: !h5 && state.isSuccess && state.isFetchedAfterMount && !running && !batch?.inFlight,
+    enabled: !h5 && state.isSuccess && state.isFetchedAfterMount && !running && !unresolved,
     staleTime: 30000,
     retry: false,
     refetchOnWindowFocus: false,
@@ -75,7 +76,7 @@ export function useSnow(roleId: string) {
   const overview =
     recent && (!live.data || recent.sampledAt >= live.data.sampledAt) ? recent : live.data;
   const busy = running || live.isFetching || control.isPending;
-  const needsCheck = batch?.inFlight && (!live.data || live.data.sampledAt <= batch.updatedAt);
+  const needsCheck = unresolved && (!live.data || live.data.sampledAt <= batch.updatedAt);
   const disabled =
     busy ||
     h5 ||
