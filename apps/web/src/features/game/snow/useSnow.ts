@@ -74,7 +74,12 @@ export function useSnow(roleId: string) {
   }, [client, roleId, running, batch?.input.requestId, batch?.completed]);
   const recent = batch?.overview;
   const overview =
-    recent && (!live.data || recent.sampledAt >= live.data.sampledAt) ? recent : live.data;
+    recent &&
+    (!live.data ||
+      recent.sampledAt > live.data.sampledAt ||
+      (recent.sampledAt === live.data.sampledAt && !!recent.claimed))
+      ? recent
+      : live.data;
   const busy = running || live.isFetching || control.isPending;
   const needsCheck = unresolved && (!live.data || live.data.sampledAt <= batch.updatedAt);
   const disabled =
@@ -82,6 +87,7 @@ export function useSnow(roleId: string) {
     h5 ||
     !!needsCheck ||
     !overview ||
+    (!overview.claimed && live.isPending) ||
     live.isError ||
     state.isError ||
     control.isError ||

@@ -44,10 +44,13 @@ export function PendingRewards({
   review,
 }: SpendProps & { task: SnowTask; track: SnowTrack }) {
   const range = snowPending(data, track, task);
+  if (!data.claimed) return null;
   const current = (track === "snow" ? data.progress : data.wishProgress)?.[task] ?? 0;
   if (!range)
     return current >= snowTiers(task)[0]!.target ? (
-      <p className="mt-2 text-[12px] text-[var(--status-warn)]">领取记录暂未核实，请刷新后查看。</p>
+      <p className="mt-2 text-[12px] text-[var(--status-warn)]">
+        游戏未返回可核对的连续档位，已暂停本项领取。
+      </p>
     ) : null;
   if (!range.count) return null;
   const { from, through } = range;

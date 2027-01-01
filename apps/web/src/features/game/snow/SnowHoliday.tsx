@@ -138,11 +138,13 @@ function TierTable({
 
 function Missions({
   wish,
+  loading,
   toH5,
   chest,
   ...props
 }: SpendProps & {
   wish: boolean;
+  loading: boolean;
   toH5: () => void;
   chest: () => void;
 }) {
@@ -153,6 +155,11 @@ function Missions({
   if (!counters) return <Alert>游戏暂未返回星愿悬赏进度，请在 H5 中查看解锁状态。</Alert>;
   const totals = SNOW_TASKS.map((task) => snowProgress(task, counters[task]));
   const done = totals.reduce((n, t) => n + t.completed, 0);
+  const claims = data.claimed?.[wish ? "wish" : "snow"];
+  const claimedCount =
+    claims && SNOW_TASKS.every((task) => claims[task] !== null)
+      ? SNOW_TASKS.reduce((n, task) => n + (claims[task] ?? 0), 0)
+      : null;
   const remaining = totals.reduce((n, t) => n + (wish ? t.remainingWishes : t.remainingGlobes), 0);
   return (
     <>
@@ -171,7 +178,7 @@ function Missions({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-secondary)]">
         <span className="inline-flex items-center gap-1">
           <ListChecks size={15} />
-          已达成 {done} / 100 档
+          已达成 {done} / 100 档{claimedCount !== null && <> · 已领 {claimedCount} 档</>}
         </span>
         <span className="inline-flex flex-wrap items-center gap-2">
           {wish ? "剩余档位奖励" : "剩余可得"}
@@ -179,6 +186,13 @@ function Missions({
           {!wish && <Amount item={5303} value={remaining * 2} />}
         </span>
       </div>
+      {!claims && (
+        <p className="text-[12px] text-[var(--ink-secondary)]">
+          {loading
+            ? "正在同步领取记录…"
+            : "当前为历史快照，未包含领取记录。同步游戏后可查看待领档位。"}
+        </p>
+      )}
       <GoldPreview
         kind={wish ? "bottle" : "globe"}
         count={remaining}
@@ -556,6 +570,7 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
               key={tab}
               {...panels}
               wish={wish}
+              loading={loading}
               toH5={toH5}
               chest={() => setTab("宝箱积分")}
             />
