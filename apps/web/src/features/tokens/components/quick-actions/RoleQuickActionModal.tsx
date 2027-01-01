@@ -1,3 +1,4 @@
+import { SnowHoliday } from "@/features/game/snow/SnowHoliday";
 import { Dialog } from "@/components/ui/Dialog";
 import {
   BattleAndClubRouter,
@@ -21,6 +22,7 @@ export type RoleQuickActionId =
   | "push"
   | "monthly"
   | "arena"
+  | "snow"
   | "resource-use"
   | "switch-server"
   | "logs"
@@ -85,6 +87,11 @@ const ACTION_META: Record<
     subtitle: "阶段竞猜与战报",
     maxWidth: "sm:max-w-[740px]",
   },
+  snow: {
+    title: "雪场假日",
+    subtitle: "悬赏任务与活动道具",
+    maxWidth: "sm:max-w-[780px]",
+  },
   "resource-use": {
     title: "资源消耗",
     subtitle: "宝箱 / 钓鱼 / 招募 / 竞技场",
@@ -135,6 +142,7 @@ export function RoleQuickActionModal({
       {actionId === "arena" && (
         <ArenaQuickContent key={role.id} role={role} onClose={onClose} />
       )}
+      {actionId === "snow" && <SnowHoliday key={role.id} role={role} onClose={onClose} />}
       {actionId === "resource-use" && (
         <ResourceConsumeContent key={role.id} role={role} onClose={onClose} />
       )}

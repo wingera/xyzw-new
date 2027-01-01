@@ -34,6 +34,7 @@ const MORE_ACTION_ITEMS: readonly {
   { actionId: "camp", label: "营地挑战" },
   { actionId: "peach", label: "蟠桃园" },
   { actionId: "weird-tower", label: "怪异塔" },
+  { actionId: "snow", label: "雪场假日" },
   { actionId: "resource-use", label: "资源消耗" },
   { actionId: "switch-server", label: "切换区服" },
   { actionId: "logs", label: "执行日志" },

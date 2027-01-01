@@ -22,7 +22,7 @@ export const ReceiptItemSchema = z.strictObject({
 });
 export const CommandReceiptSchema = z.strictObject({
   command: z.string().regex(/^[a-z0-9_]{1,80}$/),
-  requestedCount: z.int().min(1).max(10).nullable(),
+  requestedCount: z.int().min(1).max(100).nullable(),
   requestedResource: ResourceKeySchema.nullable(),
   status: z.enum(["responded", "unconfirmed"]),
   rewards: z.array(ReceiptItemSchema).max(100).nullable(),

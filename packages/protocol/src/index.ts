@@ -53,7 +53,7 @@ export {
 } from "./commands/push.js";
 export * from "./commands/rankings.js";
 export { extractHeroSkinId } from "./commands/heroAppearance.js";
-export { parseReceipt } from "./commands/receipts.js";
+export { parseReceipt, parseConsumptionCooldown } from "./commands/receipts.js";
 export {
   automationReadNames,
   type AutomationReadName,

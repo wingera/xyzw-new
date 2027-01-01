@@ -1,3 +1,4 @@
+import { snowRoutes } from "./modules/game/snow/snow.routes.js";
 import { shareRoutes } from "./modules/task-control/shares.routes.js";
 import { taskShares } from "./db/schema/persistence.js";
 import { automationRoutes } from "./modules/roles/automation.routes.js";
@@ -149,6 +150,7 @@ export function buildApp(
     automationRoutes(api, db, tasks, definitions);
     gameOperationRoutes(api, db, tasks, auth, options.dailyConfigTransport, options.wait);
     duelSeriesRoutes(api, db, tasks, auth);
+    snowRoutes(api, db, tasks, auth, definitions, options.wait);
     gameRoutes(api, db, tasks, {
       secureCookies: env.NODE_ENV === "production",
       wait: options.wait,
