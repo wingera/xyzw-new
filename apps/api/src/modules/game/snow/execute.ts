@@ -1,0 +1,182 @@
+import { isDeepStrictEqual } from "node:util";
+import { matchesClaim, matchesOpen, matchesSeed } from "./returns.js";
+import { z } from "zod";
+import { SNOW_EVENT, snowIntervalMs, snowSteps, type SnowBatch } from "@xyzw/contracts";
+import { parseConsumptionCooldown, parseReceipt } from "@xyzw/protocol";
+import { GameFailure } from "../../../scheduler/gameFailure.js";
+import { iso } from "../../../plugins/auth.js";
+import type { Definitions } from "../../../scheduler/automation/definitions.js";
+import { consumeResourceGroup, type Send } from "../actions.js";
+import type { PaceWait } from "../battles.js";
+import { readBatchBalances, itemIds } from "../resources.js";
+import { ensureSnowOpen, readSnow } from "./overview.js";
+
+type Step = ReturnType<typeof snowSteps>[number];
+type Snapshot = Awaited<ReturnType<typeof readSnow>>;
+const ack = z.object({ success: z.literal(true).optional() });
+
+function balance(state: Snapshot, step: Step) {
+  if (step.key === "box-points") return state.overview.box?.balance ?? null;
+  if (step.key === "jar") return state.overview.jars;
+  return readBatchBalances(state.profile, [step.key])[0]!.value;
+}
+
+function issue(send: Send, step: Step) {
+  const { count, key, itemId } = step;
+  if (key === "box-points") return send("item_batchclaimboxpointreward");
+  if (key === "jar") return send("bottlehelper_claim");
+  if (itemId) return consumeResourceGroup(send, { actionId: "chest", itemId, count }, count);
+  return consumeResourceGroup(
+    send,
+    key === "recruit-token" ? { actionId: "recruit", count } : { actionId: "fish", count, type: 2 },
+    count,
+  );
+}
+
+function verifiedDebit(before: number, after: number | null, step: Step, response: unknown) {
+  if (step.key === "box-points") return false;
+  if (step.key === "jar") return after === 0 && before === step.count;
+  // A draw can return the same resource. Only count it back when the
+  // command's own reward list names that exact item.
+  const id = itemIds[step.key];
+  const returned = parseReceipt(response, true).rewards?.find(
+    (reward) => reward.type === 3 && reward.itemId === id,
+  );
+  return (
+    after !== null &&
+    BigInt(after) === BigInt(before - step.count) + BigInt(returned?.quantity ?? "0")
+  );
+}
+
+export class SnowHalt extends Error {}
+
+function refusal(error: unknown, step: Step) {
+  if (!(error instanceof GameFailure && error.rejected)) return;
+  if (error.message === "游戏服务拒绝请求（操作太快，请稍后再试）") return 200400;
+  if (step.itemId && error.message === "游戏服务拒绝请求（错误码 400312）") return 400312;
+}
+
+export async function executeSnow({
+  batch,
+  send,
+  definitions,
+  save,
+  checkSession,
+  wait,
+  lastSent,
+  sample,
+}: {
+  batch: SnowBatch;
+  send: Send;
+  definitions: Definitions;
+  save: () => void;
+  checkSession: () => void;
+  wait: PaceWait;
+  lastSent: number;
+  sample: (profile: unknown) => void;
+}) {
+  const { plan, expectedProgress } = batch.input;
+  const steps = snowSteps(plan);
+  const stopping = () => batch.status === "stopping";
+  const pause = async (last: number) => {
+    // Rod draws never inherit the box/recruit cooldown. Their own one-second
+    // minimum still applies, and they must not clear a running box timer.
+    const clock = batch.cooldown;
+    const until =
+      clock && plan.task !== "catch"
+        ? Date.parse(clock.receivedAt) + snowIntervalMs(clock.seconds)
+        : 0;
+    const delay = Math.max(last + SNOW_EVENT.minimumMs, until) - Date.now();
+    if (delay > 0) await wait(delay);
+  };
+  await pause(lastSent);
+  if (stopping()) return;
+  let state = await readSnow(batch.roleId, send, definitions);
+  batch.overview = state.overview;
+  if (state.overview.progress[plan.task] !== expectedProgress)
+    throw new SnowHalt("悬赏进度已变化，请按最新进度重新确认");
+  const recycling = plan.task === "chest" && !!plan.exchange;
+  if (recycling && !matchesSeed(state.overview, plan))
+    throw new SnowHalt("宝箱余额、档位或库存已变化，请重新配箱确认");
+  const required = new Map<Step["key"], number>();
+  for (const step of steps) required.set(step.key, (required.get(step.key) ?? 0) + step.count);
+  for (const [key, count] of required) {
+    if (key === "box-points" || recycling) continue;
+    if (key === "jar") {
+      if (state.overview.jars !== count) throw new SnowHalt("可收盐罐数量已变化，请刷新后重新确认");
+    } else if (readBatchBalances(state.profile, [key])[0]!.value < count) {
+      throw new SnowHalt("库存不足，未发送消耗指令");
+    }
+  }
+  for (const step of steps) {
+    if (stopping()) return;
+    checkSession();
+    ensureSnowOpen();
+    if (step.key === "box-points" && !isDeepStrictEqual(step.before, state.overview.box))
+      throw new SnowHalt("返箱前积分余额或档位已变化，请重新确认");
+    const before = balance(state, step);
+    if (before === null || before < step.count)
+      throw new SnowHalt("剩余库存不足或无法核实，已停止");
+    batch.inFlight = { key: step.key, count: step.count };
+    batch.lastSentAt = iso();
+    save();
+    // Persist before dispatch. No branch can replay a request after an
+    // ambiguous result, even if the process disappears during this await.
+    let response: unknown;
+    try {
+      response = await issue(send, step);
+    } catch (error) {
+      const code = refusal(error, step);
+      if (!code) throw error;
+      const check = await readSnow(
+        batch.roleId,
+        send,
+        definitions,
+        step.key === "jar" ? undefined : state.overview,
+      );
+      batch.overview = check.overview;
+      if (
+        balance(check, step) !== before ||
+        check.overview.progress[plan.task] !== state.overview.progress[plan.task]
+      )
+        throw new SnowHalt("游戏拒绝请求，但库存或进度发生变化，请核对本组结果");
+      batch.inFlight = null;
+      batch.rejectedCode = code;
+      throw new SnowHalt("服务器限速，本组未扣除，后续已停止");
+    }
+    const acknowledgedAt = Date.now();
+    ack.parse(response);
+    if (step.key !== "box-points" && (plan.task === "chest" || plan.task === "recruit")) {
+      batch.cooldown = {
+        task: plan.task,
+        seconds: parseConsumptionCooldown(response, plan.task),
+        receivedAt: iso(acknowledgedAt),
+      };
+      // An interruption during readback must not discard a known deadline.
+      save();
+    }
+    const next = await readSnow(
+      batch.roleId,
+      send,
+      definitions,
+      step.key === "jar" ? undefined : state.overview,
+    );
+    batch.overview = next.overview;
+    const progress = next.overview.progress[plan.task] - state.overview.progress[plan.task];
+    if (step.key === "box-points") {
+      if (!matchesClaim(step, state.overview, next.overview, response))
+        throw new SnowHalt("兑换结果与预计返箱不符，请核对积分及宝箱，已停止后续开箱");
+    } else if (
+      progress !== step.credit ||
+      !verifiedDebit(before, balance(next, step), step, response) ||
+      (recycling && step.itemId !== null && !matchesOpen(step, state.overview, next.overview))
+    )
+      throw new SnowHalt("库存或悬赏进度与预期不符，本组待核对，已停止");
+    batch.completed++;
+    batch.inFlight = null;
+    save();
+    sample(next.profile);
+    state = next;
+    if (batch.completed < steps.length && !stopping()) await pause(acknowledgedAt);
+  }
+}

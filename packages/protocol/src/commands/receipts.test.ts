@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseReceipt } from "./receipts.js";
+import { parseReceipt, parseConsumptionCooldown } from "./receipts.js";
 
 test("C2 direct receipt quantities remain exact, aggregate within a command and strip unrelated fields", () => {
   const reward = [
@@ -50,4 +50,15 @@ test("C2 malformed lines, price previews and inventory snapshots never become re
     null,
   ])
     assert.deepEqual(parseReceipt(raw), { rewards: null, costs: null });
+});
+
+test("consumption timers are direct, command-specific seconds; zero differs from absent", () => {
+  assert.equal(parseConsumptionCooldown({ openCDTime: 3, cDTime: 5 }, "chest"), 3);
+  assert.equal(parseConsumptionCooldown({ openCDTime: 3, cDTime: 5 }, "recruit"), 5);
+  assert.equal(parseConsumptionCooldown({ openCDTime: 0 }, "chest"), 0);
+  assert.equal(parseConsumptionCooldown({ role: { openCDTime: 2 } }, "chest"), null);
+  assert.equal(parseConsumptionCooldown({ openCDTime: 8 }, "recruit"), null);
+  assert.throws(() => parseConsumptionCooldown({ cDTime: 3, cdTime: 4 }, "recruit"));
+  for (const value of [null, false, "0", -1, Infinity, 3601])
+    assert.throws(() => parseConsumptionCooldown({ openCDTime: value }, "chest"));
 });

@@ -223,7 +223,7 @@ function identify(rows: ReturnType<typeof parseReceipt>["rewards"]) {
     })) ?? null
   );
 }
-const amount = z.int().min(1).max(10);
+const amount = z.int().min(1).max(100);
 function requested(command: CommandName, payload?: Record<string, unknown>) {
   if (command === "item_openbox")
     return {
@@ -260,7 +260,7 @@ export function operationBatch(
       const seq = ++sequence;
       const request = requested(command, payload);
       const record = (status: "responded" | "unconfirmed", data?: unknown) => {
-        const parsed = parseReceipt(data);
+        const parsed = parseReceipt(data, (request.requestedCount ?? 0) > 10);
         const receipt = CommandReceiptSchema.parse({
           command,
           ...request,

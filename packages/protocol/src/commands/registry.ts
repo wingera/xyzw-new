@@ -609,8 +609,9 @@ export const commands = {
     title: "开箱",
     payload: z.strictObject({
       itemId: z.int().min(2001).max(2005),
-      number: batch,
-    }),
+      number: z.union([batch, z.literal([30, 100])]),
+    }).refine(({ itemId, number }) =>
+      number <= 10 || (itemId === 2001 ? number === 100 : itemId !== 2005 && number === 30)),
     response,
   },
   hero_recruit: {
@@ -618,7 +619,7 @@ export const commands = {
     payload: z.union([
       z.strictObject({
         recruitType: z.literal(1),
-        recruitNumber: z.literal([1, 10]),
+        recruitNumber: z.literal([1, 10, 30]),
         byClub: z.literal(false),
       }),
       z.strictObject({
@@ -633,9 +634,9 @@ export const commands = {
     title: "钓鱼",
     payload: z.strictObject({
       type: z.literal([1, 2]),
-      lotteryNumber: batch,
+      lotteryNumber: z.union([batch, z.literal(30)]),
       newFree: z.literal(true),
-    }),
+    }).refine(({ type, lotteryNumber }) => type === 2 || lotteryNumber <= 10),
     response,
   },
 } as const;

@@ -9,6 +9,7 @@ export const dataVersion = z.object({ dataBundleVer: gameTableVersion });
 const config = z.object({
   COMMIT_ID: dataVersion.shape.dataBundleVer,
   ActFestivalConf: z.unknown().optional(),
+  MissionConf: z.unknown().optional(),
   ActMultiTowerScheduleConf: z.unknown().optional(),
   ActMultiTowerShowConf: z.unknown().optional(),
   ApexSeasonConf: z.unknown().optional(),
@@ -42,6 +43,7 @@ const config = z.object({
 });
 export type Rules = z.infer<typeof config> & {
   bookStages?: () => Promise<unknown>;
+  boxStages?: () => Promise<unknown>;
 };
 export type Definitions = (version: string) => Promise<Rules>;
 // Only loader-owned JSON snapshots may share derived data. The same version
@@ -83,16 +85,17 @@ export function automationDefinitions(
     );
     if (parsed.COMMIT_ID !== version) throw Error("Rules version mismatch");
     // Secondary tables are version-bound and loaded only for opted-in roles.
-    let stages: Promise<unknown> | undefined;
+    let stages: Promise<{book:unknown;box:unknown}> | undefined;
+    const secondary = () => (stages ??= readGameTable(version, "config_ap", transport)
+      .then((raw) => ({book:raw.BookStageConf,box:raw.BoxStageConf}))
+      .catch((error: unknown) => {
+        stages = undefined;
+        throw error;
+      }));
     const rules = Object.freeze({
       ...parsed,
-      bookStages: () =>
-        (stages ??= readGameTable(version, "config_ap", transport)
-          .then((raw) => raw.BookStageConf)
-          .catch((error: unknown) => {
-            stages = undefined;
-            throw error;
-          })),
+      bookStages: async () => (await secondary()).book,
+      boxStages: async () => (await secondary()).box,
     });
     snapshots.add(rules);
     return rules;
