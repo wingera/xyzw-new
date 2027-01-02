@@ -8,7 +8,8 @@ import type { Db } from "../../db/client.js";
 import { users } from "../../db/schema/auth.js";
 import { roles } from "../../db/schema/roles.js";
 import { codes, feedback, maintenance } from "../../db/schema/workbench.js";
-import { identity, type Sessions } from "../../plugins/auth.js";
+import { identity } from "../../http/identity.js";
+import type { Sessions } from "../../plugins/auth.js";
 import { iso } from "../../core/time.js";
 import { success, response } from "../../http/response.js";
 import { missing, conflict, ApiError } from "../../core/errors.js";
@@ -22,7 +23,7 @@ import {
   readAccessPolicy,
   updateAccessPolicy,
 } from "./accessCodes.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
+import type { ScheduleAdmin } from "../../ports/taskControl.js";
 import type { Hub } from "../../realtime/hub.js";
 
 export function adminRoutes(
@@ -30,7 +31,7 @@ export function adminRoutes(
   db: Db,
   key: string,
   auth: Sessions,
-  tasks: Scheduler,
+  tasks: ScheduleAdmin,
   hub: Hub,
   read: () => c.MaintenanceConfig,
 ) {

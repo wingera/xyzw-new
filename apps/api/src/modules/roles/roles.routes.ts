@@ -23,12 +23,13 @@ import {
 import type { Db } from "../../db/client.js";
 import { roles, type Role } from "../../db/schema/roles.js";
 import { settings as roleSettings } from "../../db/schema/persistence.js";
-import { identity, type Sessions } from "../../plugins/auth.js";
+import { identity } from "../../http/identity.js";
+import type { Sessions } from "../../plugins/auth.js";
 import { iso } from "../../core/time.js";
 import { ApiError, conflict, missing } from "../../core/errors.js";
 import { success, response } from "../../http/response.js";
 import { seal } from "../../infrastructure/crypto.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
+import type { RoleLifecycle, ImportAccess } from "../../ports/taskControl.js";
 import {
   bindings,
   samples,
@@ -36,7 +37,7 @@ import {
   dailySnapshots,
   dailyOutcomes,
 } from "../../db/schema/game.js";
-import { lastResources } from "../game/resources.js";
+import { lastResources } from "../task-control/resourceSnapshot.js";
 import { safeAvatarUrl } from "../../core/avatar.js";
 import { displayGameRoleId } from "./profile.js";
 import { settingsMeta } from "./settings.js";
@@ -82,7 +83,7 @@ export function roleRoutes(
   db: Db,
   env: Env,
   adapter: GameProtocolAdapter,
-  tasks: Scheduler,
+  tasks: RoleLifecycle & ImportAccess,
   auth: Sessions,
   exchange: Exchange,
   wechatTransport: HttpTransport,

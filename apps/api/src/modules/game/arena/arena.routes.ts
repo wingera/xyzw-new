@@ -4,7 +4,7 @@ import * as c from "@xyzw/contracts";
 import type { Db } from "../../../db/client.js";
 import { success, response } from "../../../http/response.js";
 import { accountRateLimit } from "../../../http/rateLimit.js";
-import type { GameAccess } from "../sessions/interactive.http.js";
+import type { GameAccess } from "../../../http/gameAccess.js";
 import { arenaOverview } from "./overview.js";
 import {
   readArenaRecords,

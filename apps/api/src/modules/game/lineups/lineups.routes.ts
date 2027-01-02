@@ -16,7 +16,7 @@ import { previewLineup, stale } from "./lineupReview.js";
 import { applyReviewedLineup } from "./lineupApply.js";
 import { paceLineup } from "./pace.js";
 import { createLineupApplications } from "./lineupApplications.js";
-import { gameRouteOptions, type GameAccess } from "../sessions/interactive.http.js";
+import { gameRouteOptions, type GameAccess } from "../../../http/gameAccess.js";
 
 export function lineupRoutes(
   instance: FastifyInstance,

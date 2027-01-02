@@ -42,7 +42,6 @@ const FORBIDDEN_ROOT_FILE_PATTERNS = [
  * - NEVER add brand-new files here; split them into cohesive modules instead.
  */
 export const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
-  "apps/api/src/scheduler/tasks.ts": 931,
   "apps/web/src/features/account/pages/AccountPage.tsx": 894,
   "apps/web/src/features/admin/components/ManagedReleasesPanel.tsx": 658,
   "apps/web/src/features/admin/pages/AdminOverviewPage.tsx": 1674,

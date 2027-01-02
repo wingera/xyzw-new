@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { z } from "zod";
+import type { ImportAccess } from "../../../ports/taskControl.js";
 import { and, asc, eq, isNull, lte } from "drizzle-orm";
 import type * as c from "@xyzw/contracts";
 import { H5_BIN_MAX_BYTES } from "@xyzw/protocol";
@@ -33,17 +33,11 @@ import type { HttpTransport } from "../../../infrastructure/transport.js";
 import type { Logger } from "pino";
 import { binding, external, fitName, type Entry } from "./model.js";
 
-export interface ImportAccess {
-  role(owner: string, id: string): Role;
-  h5State(role: Role): z.infer<typeof c.H5StatusSchema>["state"];
-  roleChanged(role: Role): void;
-}
-
 type ImportDependencies = {
   db: Db;
   key: string;
   origin?: string;
-  tasks: ImportAccess;
+  tasks: Omit<ImportAccess, "reserveDirectScan">;
   log: Pick<Logger, "warn">;
   adapter: GameProtocolAdapter;
   wechatTransport: HttpTransport;

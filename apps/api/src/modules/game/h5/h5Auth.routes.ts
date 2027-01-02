@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import * as c from "@xyzw/contracts";
-import { identity } from "../../../plugins/auth.js";
+import { identity } from "../../../http/identity.js";
 import { h5RequestConfig, h5Cookie } from "../../../http/h5.js";
 import { ApiError, missing } from "../../../core/errors.js";
 import type { GameFileCache } from "../../game-assets/fileCache.js";

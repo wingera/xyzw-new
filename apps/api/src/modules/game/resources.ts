@@ -4,7 +4,6 @@ import { eq } from "drizzle-orm";
 import {
   ResourceKeySchema,
   ResourceSourcesSchema,
-  ResourcesSchema,
   type ResourceKey,
   type BatchResource,
 } from "@xyzw/contracts";
@@ -238,25 +237,6 @@ export function readBatchBalances(data: unknown, keys: BatchResource[]) {
 export function readAssets(data: unknown) {
   return inspectAssets(data).latest;
 }
-export function lastResources(row: typeof samples.$inferSelect | null) {
-  if (!row?.sampledAt) return null;
-  const items = ResourceKeySchema.options.map((key) => {
-    const value = row.unavailable?.includes(key)
-      ? null
-      : (row.latest[key] ?? null);
-    if (value === null) return { key, value, delta: null };
-    const delta = value - (row.baseline[key] ?? value);
-    return { key, value, delta };
-  });
-  const result = ResourcesSchema.safeParse({
-    sampledAt: row.sampledAt,
-    items,
-    ...(row.sources && { sources: row.sources }),
-    ...(row.sampleId && { sampleId: row.sampleId }),
-  });
-  return result.success ? result.data : null;
-}
-
 export function sample(
   db: Db,
   roleId: string,

@@ -6,7 +6,7 @@ import * as c from "@xyzw/contracts";
 import { reports } from "../../../db/schema/game.js";
 import { roles } from "../../../db/schema/roles.js";
 import type { Db } from "../../../db/client.js";
-import { identity } from "../../../plugins/auth.js";
+import { identity } from "../../../http/identity.js";
 import { iso } from "../../../core/time.js";
 import { success, response } from "../../../http/response.js";
 import { missing, ApiError } from "../../../core/errors.js";
@@ -23,7 +23,7 @@ import {
 import { duelImage } from "../duelImage.js";
 import { monthlyReports } from "./warMonthly.js";
 import { peachReportFilter, registerPeachLineupRoutes } from "./peachLineups.routes.js";
-import { gameRouteOptions, type GameAccess } from "../sessions/interactive.http.js";
+import { gameRouteOptions, type GameAccess } from "../../../http/gameAccess.js";
 import type { GameSessions } from "../../../ports/gameSession.js";
 
 export function queryRoutes(

@@ -9,6 +9,7 @@ import websocket from "@fastify/websocket";
 import type { GameProtocolAdapter } from "@xyzw/shared";
 import { createHub } from "./realtime/hub.js";
 import { installMaintenance } from "./plugins/maintenance.js";
+import { createTaskPreviews } from "./scheduler/runtime/previews.js";
 import { createScheduler } from "./scheduler/tasks.js";
 import { taskRoutes } from "./modules/task-control/tasks.routes.js";
 import {
@@ -128,33 +129,37 @@ export function buildApp(
     const hub = createHub(api, db);
     const definitions = automationDefinitions(options.dailyConfigTransport);
     const wechat = options.wechatTransport ?? secureTransport;
-    const tasks = createScheduler(
-      api,
+    const tasks = createScheduler({
       db,
-      hub,
+      logger: api.log,
+      emit: hub.emit,
       adapter,
-      env.TOKEN_ENCRYPTION_KEY,
-      () => readMaintenance().enabled,
-      env.TASK_CRON_ENABLED,
+      key: env.TOKEN_ENCRYPTION_KEY,
+      isMaintenance: () => readMaintenance().enabled,
+      cronEnabled: env.TASK_CRON_ENABLED,
       assets,
-      !!env.GAME_WS_ALLOWED_HOSTS?.includes(battlefieldHost),
+      battlefieldEnabled: !!env.GAME_WS_ALLOWED_HOSTS?.includes(battlefieldHost),
       definitions,
-      env.GAME_DIRECT_RENEWAL &&
+      renew:
+        env.GAME_DIRECT_RENEWAL &&
         env.WECHAT_DIRECT_SCAN &&
         !env.AUTHORIZED_GAME_ORIGIN &&
         env.GAME_WS_ENDPOINT === "wss://xxz-xyzw.hortorgames.com/agent"
-        ? directRenewal(db, env.TOKEN_ENCRYPTION_KEY, adapter, wechat, api.log)
-        : undefined,
-      options.wait,
-    );
+          ? directRenewal(db, env.TOKEN_ENCRYPTION_KEY, adapter, wechat, api.log)
+          : undefined,
+      wait: options.wait,
+    });
+    api.addHook("onClose", tasks.close);
     taskRoutes(api, db, tasks, options.dailyConfigTransport);
     shareRoutes(api, db, env.JWT_REFRESH_SECRET);
     settingsRoutes(api, db, tasks);
-    automationRoutes(api, db, tasks, definitions);
+    const previews = createTaskPreviews(db, definitions);
+    automationRoutes(api, db, tasks, previews);
     gameOperationRoutes(api, db, tasks, auth, options.dailyConfigTransport, options.wait);
     duelSeriesRoutes(api, db, tasks, auth);
     snowRoutes(api, db, tasks, auth, definitions, options.wait);
     gameRoutes(api, db, tasks, {
+      previews,
       secureCookies: env.NODE_ENV === "production",
       wait: options.wait,
     });

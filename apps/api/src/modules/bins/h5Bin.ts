@@ -1,3 +1,4 @@
+import type { VerifiedH5Identity } from "../../ports/gameSession.js";
 import { and, eq, isNull } from "drizzle-orm";
 import type { H5Identity, H5IdentityQuery } from "@xyzw/contracts";
 import { bon, H5_BIN_MAX_BYTES, prepareH5Bin, unpack } from "@xyzw/protocol";
@@ -66,10 +67,6 @@ type TargetIdentity = Pick<H5Identity, "gameRoleId" | "serverId"> & {
   account?: string | null;
   conflicting?: boolean;
 };
-export type VerifiedH5Identity = Required<
-  Pick<H5Identity, "gameRoleId" | "serverId">
->;
-
 function expectedIdentity(db: Db, key: string, role: Role): TargetIdentity {
   const scan = db
     .select()

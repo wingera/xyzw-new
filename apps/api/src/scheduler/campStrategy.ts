@@ -1,3 +1,4 @@
+import type { ReadTeam } from "../ports/taskPreviews.js";
 import { z } from "zod";
 import { dayNumber, weekStart, shanghaiDay } from "../core/gameCalendar.js";
 import { numericId } from "../config/gameRules.js";
@@ -20,7 +21,6 @@ import type { Send } from "../core/gameCommand.js";
 type Target = CampStrategyPreview["targets"][number];
 type Row = NonNullable<ReturnType<typeof parseCampRoster>["targets"]>[number];
 type Team = ReturnType<typeof parseCampTeam>;
-type ReadTeam = (id: number) => Promise<unknown>;
 // Reference UI estimates. Never use a missing tier or unknown node as a zero score.
 const campfire = [
   [2, 3, 4, 1, 2, 3, 1, 2, 3],

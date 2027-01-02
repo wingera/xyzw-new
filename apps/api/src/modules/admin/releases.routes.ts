@@ -7,7 +7,7 @@ import * as c from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
 import { users } from "../../db/schema/auth.js";
 import { notifications, releases } from "../../db/schema/persistence.js";
-import { identity } from "../../plugins/auth.js";
+import { identity } from "../../http/identity.js";
 import { iso } from "../../core/time.js";
 import { accountRateLimit } from "../../http/rateLimit.js";
 import { conflict, missing } from "../../core/errors.js";

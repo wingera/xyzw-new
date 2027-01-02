@@ -4,13 +4,13 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
 import { presets } from "../../../db/schema/game.js";
 import type { Db } from "../../../db/client.js";
-import { identity } from "../../../plugins/auth.js";
+import { identity } from "../../../http/identity.js";
 import { accountRateLimit } from "../../../http/rateLimit.js";
 import { success, response } from "../../../http/response.js";
 import { conflict } from "../../../core/errors.js";
 import { h5RequestConfig, h5Cookie } from "../../../http/h5.js";
 import { H5_TTL_SECONDS, type H5Api } from "./h5Runtime.js";
-import { gameRouteOptions, type GameAccess } from "../sessions/interactive.http.js";
+import { gameRouteOptions, type GameAccess } from "../../../http/gameAccess.js";
 
 export type PlayerAccess = Pick<
   H5Api,

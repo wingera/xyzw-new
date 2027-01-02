@@ -2,10 +2,10 @@ import type { FastifyRequest, FastifyReply } from "fastify";
 import type { EnterBattlefield } from "@xyzw/shared";
 import { CsrfHeaderSchema, RoleParamsSchema } from "@xyzw/contracts";
 import type { z } from "zod";
-import { identity } from "../../../plugins/auth.js";
-import { conflict } from "../../../core/errors.js";
-import type { GameSessions } from "../../../ports/gameSession.js";
-import type { Send } from "../../../core/gameCommand.js";
+import { identity } from "./identity.js";
+import { conflict } from "../core/errors.js";
+import type { GameSessions } from "../ports/gameSession.js";
+import type { Send } from "../core/gameCommand.js";
 
 export function gameRouteOptions() {
   return {

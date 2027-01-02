@@ -1,3 +1,4 @@
+import type { VerifiedH5Identity } from "../../../ports/gameSession.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { H5GamePreferencesSchema, type H5GamePreferences } from "@xyzw/contracts";
@@ -16,7 +17,6 @@ import {
   readH5Bin,
   selectH5Bin,
   verifyH5File,
-  type VerifiedH5Identity,
 } from "../../bins/h5Bin.js";
 
 export const H5_TTL_SECONDS = 60;

@@ -1,7 +1,7 @@
-import { validateCron } from "./schedules/cron.js";
+import { validateCron } from "../modules/task-control/cron.js";
 import cron, { type ScheduledTask } from "node-cron";
 import { and, eq, isNull } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
+import type { Logger } from "pino";
 import { z } from "zod";
 import type { GameModuleKey } from "@xyzw/shared";
 import {
@@ -54,7 +54,7 @@ function describeDispatchError(err: unknown) {
 }
 
 export function createSystemSchedulesController(opts: {
-  app: FastifyInstance;
+  logger: Pick<Logger, "error" | "warn">;
   db: Db;
   cronEnabled: boolean;
   isClosing: () => boolean;
@@ -62,7 +62,7 @@ export function createSystemSchedulesController(opts: {
   gameBusy: (roleId: string) => boolean;
   start: (role: Role, modules: GameModuleKey[], scope?: ScheduleScope) => void;
 }) {
-  const { app, db, cronEnabled, isClosing, isMaintenance, gameBusy, start } =
+  const { logger, db, cronEnabled, isClosing, isMaintenance, gameBusy, start } =
     opts;
   const timers = new Map<string, Timer>();
   const rolePatterns = new Map<string, string>();
@@ -157,7 +157,7 @@ export function createSystemSchedulesController(opts: {
       } catch (err) {
         if (!(err instanceof ApiError)) {
           const { errorName, reason } = describeDispatchError(err);
-          app.log.error(
+          logger.error(
             { roleId: id, errorName, reason },
             `调度失败（${errorName}: ${reason}）`,
           );
@@ -247,7 +247,7 @@ export function createSystemSchedulesController(opts: {
           timerFor("0 12 * * 5").switches.add(sw.taskKey);
         } else timerFor(pattern).switches.add(sw.taskKey);
       } catch {
-        app.log.warn("无效的开关调度计划，已跳过");
+        logger.warn("无效的开关调度计划，已跳过");
       }
     }
     for (const [pattern, timer] of timers) removeUnused(pattern, timer);

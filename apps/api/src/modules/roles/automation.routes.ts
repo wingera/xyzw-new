@@ -1,23 +1,20 @@
-import { previewExtras } from "../../scheduler/automation/extras.js";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
-import { identity } from "../../plugins/auth.js";
-import { gameAccess } from "../game/sessions/interactive.http.js";
+import { identity } from "../../http/identity.js";
+import { gameAccess } from "../../http/gameAccess.js";
 import { success, response } from "../../http/response.js";
 import { accountRateLimit } from "../../http/rateLimit.js";
 import type { Db } from "../../db/client.js";
 import type { GameSessions } from "../../ports/gameSession.js";
-import type { Definitions } from "../../config/gameRules.js";
-import { previewTorch } from "../../scheduler/automation/torch.js";
-import { previewAutomation } from "../../scheduler/automation/runner.js";
+import type { AutomationPreviews } from "../../ports/taskPreviews.js";
 import { readAutomation, saveAutomation } from "./automationApproval.js";
 
 export function automationRoutes(
   instance: FastifyInstance,
   db: Db,
   tasks: GameSessions,
-  definitions: Definitions,
+  previews: AutomationPreviews,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const path = "/api/v1/roles/:roleId/settings/automation";
@@ -75,7 +72,7 @@ export function automationRoutes(
       return success(
         req,
         await interactive(reply, role, (send) =>
-          previewAutomation(db, role, send, definitions, req.body),
+          previews.automation(role, send, req.body),
         ),
       );
     },
@@ -96,7 +93,7 @@ export function automationRoutes(
       return success(
         req,
         await interactive(reply, role, (send) =>
-          previewExtras(db, role, send, definitions, req.body),
+          previews.extras(role, send, req.body),
         ),
       );
     },
@@ -117,7 +114,7 @@ export function automationRoutes(
       return success(
         req,
         await interactive(reply, role, (send) =>
-          previewTorch(db, role, send, definitions, req.body.itemId),
+          previews.torch(role, send, req.body.itemId),
         ),
       );
     },

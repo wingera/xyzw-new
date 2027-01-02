@@ -1,3 +1,4 @@
+import type { H5Identity } from "@xyzw/contracts";
 import type { EnterBattlefield } from "@xyzw/shared";
 import type { Send } from "../core/gameCommand.js";
 import type { Role } from "../db/schema/roles.js";
@@ -19,3 +20,7 @@ export interface GameSessions {
     options?: GameSessionOptions,
   ): Promise<T>;
 }
+
+export type VerifiedH5Identity = Required<
+  Pick<H5Identity, "gameRoleId" | "serverId">
+>;

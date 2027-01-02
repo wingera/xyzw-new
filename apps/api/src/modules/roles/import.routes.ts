@@ -9,8 +9,9 @@ import type { Env } from "../../config/env.js";
 import type { Db } from "../../db/client.js";
 import { roles as roleTable, type Role } from "../../db/schema/roles.js";
 import { scannedRoles } from "../../db/schema/game.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
-import { identity, type Sessions } from "../../plugins/auth.js";
+import type { ImportAccess } from "../../ports/taskControl.js";
+import { identity } from "../../http/identity.js";
+import type { Sessions } from "../../plugins/auth.js";
 import { iso } from "../../core/time.js";
 import { ApiError, missing, conflict } from "../../core/errors.js";
 import { success, response } from "../../http/response.js";
@@ -45,7 +46,7 @@ import {
 } from "../../infrastructure/remote.js";
 import { external, grant, type Entry } from "./imports/model.js";
 import { createImportProvider } from "./imports/provider.js";
-import { createRoleImporter, type ImportAccess } from "./imports/roleImport.service.js";
+import { createRoleImporter } from "./imports/roleImport.service.js";
 
 type Scan = {
   session: string;
@@ -64,7 +65,7 @@ export function importRoutes(
   db: Db,
   env: Env,
   adapter: GameProtocolAdapter,
-  tasks: ImportAccess & Pick<Scheduler, "reserveDirectScan">,
+  tasks: ImportAccess,
   auth: Sessions,
   exchange: Exchange,
   wechatTransport: HttpTransport,

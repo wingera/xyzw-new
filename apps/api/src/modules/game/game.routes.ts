@@ -9,19 +9,19 @@ import type { Db } from "../../db/client.js";
 import { iso } from "../../core/time.js";
 import { success, response } from "../../http/response.js";
 import { conflict, ApiError } from "../../core/errors.js";
-import { gameAccess, gameRouteOptions } from "./sessions/interactive.http.js";
+import { gameAccess, gameRouteOptions } from "../../http/gameAccess.js";
 import { shanghaiDay } from "../../core/gameCalendar.js";
 import { saltMap } from "./reports.js";
 import { arenaRoutes } from "./arena/arena.routes.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
+import type { PushControl } from "../../ports/taskControl.js";
 import { readPushLineups, savePushLineups, previewPushLineups } from "./pushLineups.js";
 import { readPushLogs } from "./pushLogs.js";
 import { readCampStrategy, saveCampStrategy } from "./campStrategy.js";
-import { previewStrategy } from "../../scheduler/campStrategy.js";
-import { previewCamp } from "../../scheduler/camp.js";
+import type { CampPreviews } from "../../ports/taskPreviews.js";
 import { resourceBatchService } from "./resources/resourceBatches.js";
 import { verifyBatch } from "./resources/resourceBatchExecution.js";
-import { lastResources, sample } from "./resources.js";
+import { lastResources } from "../task-control/resourceSnapshot.js";
+import { sample } from "./resources.js";
 import { action } from "./actions.js";
 import type { PaceWait } from "./battles.js";
 import { monthlyPeriod, monthlyStatus } from "./monthly.js";
@@ -33,8 +33,8 @@ import { queryRoutes } from "./war/queries.routes.js";
 export function gameRoutes(
   instance: FastifyInstance,
   db: Db,
-  tasks: GameSessions & PlayerAccess & Pick<Scheduler, "pushStatus" | "pushSnapshot">,
-  options: { secureCookies?: boolean; wait?: PaceWait } = {},
+  tasks: GameSessions & PlayerAccess & PushControl,
+  options: { previews: CampPreviews; secureCookies?: boolean; wait?: PaceWait },
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const { base, headers, params, config } = gameRouteOptions();
@@ -201,7 +201,7 @@ export function gameRoutes(
     },
     async (req, reply) => {
       const role = own(req);
-      const result = await previewStrategy(role.id, req.body.strategy, (work) =>
+      const result = await options.previews.strategy(role.id, req.body.strategy, (work) =>
         interactive(reply, role, async (send) =>
           work(await send("club_getinfo"), (targetId) =>
             send("club_gettargetteam", { targetId }),
@@ -224,7 +224,7 @@ export function gameRoutes(
     },
     async (req, reply) => {
       const role = own(req);
-      const result = await previewCamp(
+      const result = await options.previews.camp(
         role.id,
         req.body.reserveCount ?? 0,
         () => interactive(reply, role, (send) => send("club_getinfo")),
