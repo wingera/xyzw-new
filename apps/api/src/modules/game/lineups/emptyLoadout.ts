@@ -10,7 +10,7 @@ import {
   type parseCurrentLineups,
 } from "@xyzw/protocol";
 import { formatHeroLabel } from "@xyzw/shared";
-import { stale } from "../lineupReview.js";
+import { stale } from "./lineupReview.js";
 
 type Hero = TeamSnapshot["heroes"][number];
 type Slots = Pick<ReturnType<typeof parseCurrentLineups>, "state" | "slotInfo">;

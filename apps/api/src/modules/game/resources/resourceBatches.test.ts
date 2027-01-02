@@ -8,15 +8,15 @@ import {
 } from "@xyzw/shared";
 import * as c from "@xyzw/contracts";
 import { commands, type CommandName } from "@xyzw/protocol";
-import { account, fixture, key } from "../../test/client.js";
-import { openDatabase } from "../../db/client.js";
-import { resourceBatches } from "../../db/schema/game.js";
+import { account, fixture, key } from "../../../test/client.js";
+import { openDatabase } from "../../../db/client.js";
+import { resourceBatches } from "../../../db/schema/game.js";
 import {
   executeResourceBatch,
   newResourceBatch,
 } from "./resourceBatchExecution.js";
 import { interruptAbandonedBatches } from "./resourceBatches.js";
-import { readBatchBalances } from "./resources.js";
+import { readBatchBalances } from "../resources.js";
 
 function latch() {
   let release!: () => void;
@@ -1102,7 +1102,7 @@ test("resource batches apply Monster pacing (2500ms chest / 1112ms arena) and en
   let tickets = 5;
   let levelId = 401;
   let battleSeq = 0;
-  const send: import("../../core/gameCommand.js").Send = async (command, payload) => {
+  const send: import("../../../core/gameCommand.js").Send = async (command, payload) => {
     switch (command) {
       case "role_getroleinfo":
         return {

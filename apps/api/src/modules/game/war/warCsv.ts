@@ -1,5 +1,5 @@
 import type { AllianceHint, MonthlyReports } from "@xyzw/contracts";
-import { encodeCsv } from "./csv.js";
+import { encodeCsv } from "../csv.js";
 import { pillEstimate } from "./warRules.js";
 
 function alliance(hint: AllianceHint | null) {

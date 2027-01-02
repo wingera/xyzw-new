@@ -2,22 +2,22 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { H5GamePreferencesSchema, type H5GamePreferences } from "@xyzw/contracts";
 import type { GameFileCacheName, H5AuthContext, H5CachedFile, H5CachedFileQuery, H5Context, H5IdentityQuery, H5Lease } from "@xyzw/contracts";
-import type { Db } from "../../db/client.js";
-import type { gameData } from "../../config/gameData.js";
-import { h5GamePreferences } from "../../db/schema/game.js";
-import { sessions } from "../../db/schema/auth.js";
-import type { Role } from "../../db/schema/roles.js";
-import { iso } from "../../core/time.js";
-import { ApiError, conflict, missing } from "../../core/errors.js";
-import { equal } from "../../infrastructure/crypto.js";
-import { paused, readSettings } from "../roles/settings.js";
+import type { Db } from "../../../db/client.js";
+import type { gameData } from "../../../config/gameData.js";
+import { h5GamePreferences } from "../../../db/schema/game.js";
+import { sessions } from "../../../db/schema/auth.js";
+import type { Role } from "../../../db/schema/roles.js";
+import { iso } from "../../../core/time.js";
+import { ApiError, conflict, missing } from "../../../core/errors.js";
+import { equal } from "../../../infrastructure/crypto.js";
+import { paused, readSettings } from "../../roles/settings.js";
 import {
   h5Identity,
   readH5Bin,
   selectH5Bin,
   verifyH5File,
   type VerifiedH5Identity,
-} from "../bins/h5Bin.js";
+} from "../../bins/h5Bin.js";
 
 export const H5_TTL_SECONDS = 60;
 const lifetime = H5_TTL_SECONDS * 1000;
@@ -527,3 +527,5 @@ export function createH5Runtime({
     },
   };
 }
+
+export type H5Api = ReturnType<typeof createH5Runtime>["api"];

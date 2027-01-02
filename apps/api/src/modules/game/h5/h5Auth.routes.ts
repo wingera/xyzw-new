@@ -2,12 +2,11 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import * as c from "@xyzw/contracts";
-import { identity } from "../../plugins/auth.js";
-import { h5RequestConfig, h5Cookie } from "../../http/h5.js";
-import { ApiError, missing } from "../../core/errors.js";
-import type { GameFileCache } from "../game-assets/fileCache.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
-import { H5_TTL_SECONDS } from "./h5Runtime.js";
+import { identity } from "../../../plugins/auth.js";
+import { h5RequestConfig, h5Cookie } from "../../../http/h5.js";
+import { ApiError, missing } from "../../../core/errors.js";
+import type { GameFileCache } from "../../game-assets/fileCache.js";
+import { H5_TTL_SECONDS, type H5Api } from "./h5Runtime.js";
 
 // The reference H5 shell expects a { success, data } body and reads the
 // session cookie whose name it sends in X-H5-Cookie. Responses are therefore
@@ -26,7 +25,15 @@ function secretOf(cookies: Record<string, string | undefined>, name: string) {
 
 export function h5AuthRoutes(
   instance: FastifyInstance,
-  tasks: Scheduler,
+  tasks: Pick<
+    H5Api,
+    | "h5AuthContext"
+    | "checkH5CachedFile"
+    | "saveH5Preferences"
+    | "h5Heartbeat"
+    | "publishedBundle"
+    | "h5Bundle"
+  >,
   secure: boolean,
   cache?: GameFileCache,
 ) {

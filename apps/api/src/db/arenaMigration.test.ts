@@ -24,8 +24,8 @@ import {
   savePreferences,
   syncArenaRecords,
 } from "../modules/game/arena/store.js";
-import { newResourceBatch } from "../modules/game/resourceBatchExecution.js";
-import { interruptAbandonedBatches } from "../modules/game/resourceBatches.js";
+import { newResourceBatch } from "../modules/game/resources/resourceBatchExecution.js";
+import { interruptAbandonedBatches } from "../modules/game/resources/resourceBatches.js";
 
 test("0026 to 0027 preserves existing arena batches, preferences and records across restarts without replay", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "xyzw-arena-"));

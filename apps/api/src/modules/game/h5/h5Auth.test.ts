@@ -2,22 +2,22 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import * as c from "@xyzw/contracts";
 import { bon, unpack, prepareH5Bin } from "@xyzw/protocol";
-import { fixture, account, key, env } from "../../test/client.js";
+import { fixture, account, key, env } from "../../../test/client.js";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { readEnv } from "../../config/env.js";
-import { gameData } from "../../config/gameData.js";
-import { openDatabase } from "../../db/client.js";
-import { auditLogs } from "../../db/schema/auth.js";
-import { presets } from "../../db/schema/game.js";
-import { h5Login, h5File, uploadH5File as upload } from "../../test/h5.js";
-import { AssetCatalog } from "../game-assets/catalog.js";
-import { GameFileCache } from "../game-assets/fileCache.js";
-import { storageRoot } from "../game-assets/files.js";
-import { UPSTREAM_MANIFEST_URL } from "../game-assets/remoteSync.js";
+import { readEnv } from "../../../config/env.js";
+import { gameData } from "../../../config/gameData.js";
+import { openDatabase } from "../../../db/client.js";
+import { auditLogs } from "../../../db/schema/auth.js";
+import { presets } from "../../../db/schema/game.js";
+import { h5Login, h5File, uploadH5File as upload } from "../../../test/h5.js";
+import { AssetCatalog } from "../../game-assets/catalog.js";
+import { GameFileCache } from "../../game-assets/fileCache.js";
+import { storageRoot } from "../../game-assets/files.js";
+import { UPSTREAM_MANIFEST_URL } from "../../game-assets/remoteSync.js";
 
 const DEVICE = "device-0123456789abcdef";
 const OTHER_DEVICE = "device-fedcba9876543210";
@@ -1061,7 +1061,7 @@ test("H5 requires explicit prerequisites, orders them and pins compatibility to 
 });
 
 test("bundled deploy/h5-scripts/manifest.json loads all 26 H5 scripts cleanly without d1", () => {
-  const manifest = join(process.cwd(), "../../deploy/h5-scripts/manifest.json");
+  const manifest = join(import.meta.dirname, "../../../../../../deploy/h5-scripts/manifest.json");
   const loaded = gameData({ H5_FEATURE_MANIFEST: manifest });
   assert.equal(loaded.features.length, 26);
   assert.equal(loaded.bundles.size, 26);
@@ -1076,7 +1076,7 @@ test("bundled deploy/h5-scripts/manifest.json loads all 26 H5 scripts cleanly wi
 });
 
 test("bundled deploy/study-answers.json loads cleanly by default outside test env and allows empty opt-out", () => {
-  const answersPath = join(process.cwd(), "../../deploy/study-answers.json");
+  const answersPath = join(import.meta.dirname, "../../../../../../deploy/study-answers.json");
   const loaded = gameData({ STUDY_ANSWERS_PATH: answersPath });
   assert.equal(loaded.answers.size, 581);
 

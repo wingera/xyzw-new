@@ -29,7 +29,7 @@ import { safeAvatarUrl } from "../../core/avatar.js";
 import { z } from "zod";
 import { battlefield } from "./reports.js";
 import { shanghaiDay } from "../../core/gameCalendar.js";
-import { guessAlliance } from "./warRules.js";
+import { guessAlliance } from "./war/warRules.js";
 
 export async function gameContacts(
   roleId: string,

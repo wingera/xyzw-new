@@ -1,11 +1,20 @@
 import type { FastifyRequest, FastifyReply } from "fastify";
 import type { EnterBattlefield } from "@xyzw/shared";
-import type { RoleParamsSchema } from "@xyzw/contracts";
+import { CsrfHeaderSchema, RoleParamsSchema } from "@xyzw/contracts";
 import type { z } from "zod";
 import { identity } from "../../../plugins/auth.js";
 import { conflict } from "../../../core/errors.js";
 import type { GameSessions } from "../../../ports/gameSession.js";
 import type { Send } from "../../../core/gameCommand.js";
+
+export function gameRouteOptions() {
+  return {
+    base: "/api/v1/game/roles/:roleId",
+    params: RoleParamsSchema,
+    headers: CsrfHeaderSchema.loose(),
+    config: { rateLimit: { max: 12, timeWindow: "1 minute" } },
+  };
+}
 
 export function gameAccess(tasks: GameSessions) {
   const own = (

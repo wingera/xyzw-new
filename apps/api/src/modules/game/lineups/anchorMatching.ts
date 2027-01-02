@@ -8,8 +8,8 @@ import {
 } from "@xyzw/contracts";
 import { parseLineupQuenches } from "@xyzw/protocol";
 import { formatHeroLabel } from "@xyzw/shared";
-import type { lineupInventory } from "../lineupAssets.js";
-import { stale } from "../lineupReview.js";
+import type { lineupInventory } from "./lineupAssets.js";
+import { stale } from "./lineupReview.js";
 
 type Hero = TeamSnapshot["heroes"][number];
 type Inventory = ReturnType<typeof lineupInventory>;

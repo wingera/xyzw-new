@@ -5,12 +5,12 @@ import {
   type ResourceBatchReason,
   type ResourceBatchStart,
 } from "@xyzw/contracts";
-import { iso } from "../../core/time.js";
-import { consumeResourceGroup, resourceGroupSize } from "./actions.js";
-import type { Send } from "../../core/gameCommand.js";
-import { readProfileRoleId } from "../wechat/direct.js";
-import { hasArenaOptions, type ArenaSelection } from "./arena/targeting.js";
-import { formation, FormationUnconfirmed } from "./formation.js";
+import { iso } from "../../../core/time.js";
+import { consumeResourceGroup, resourceGroupSize } from "../actions.js";
+import type { Send } from "../../../core/gameCommand.js";
+import { readProfileRoleId } from "../../wechat/direct.js";
+import { hasArenaOptions, type ArenaSelection } from "../arena/targeting.js";
+import { formation, FormationUnconfirmed } from "../formation.js";
 import {
   ARENA_HELPER_PACE_MS,
   ARENA_MAX_FREE_PER_DAY,
@@ -23,15 +23,15 @@ import {
   MONTHLY_FISH_PACE_MS,
   RESOURCE_CONSUME_PACE_MS,
   type PaceWait,
-} from "./battles.js";
-import { monthlyPeriod, readFishingProgress, readProgress } from "./monthly.js";
+} from "../battles.js";
+import { monthlyPeriod, readFishingProgress, readProgress } from "../monthly.js";
 import {
   freeFishingRemaining,
   checkFishingBalance,
   returnedNormalRods,
-} from "./fishing.js";
-import { shanghaiDay } from "../../core/gameCalendar.js";
-import { readBatchBalances } from "./resources.js";
+} from "../fishing.js";
+import { shanghaiDay } from "../../../core/gameCalendar.js";
+import { readBatchBalances } from "../resources.js";
 
 type Line = ResourceBatch["lines"][number];
 export function appendBatchLog(batch: ResourceBatch, message: string) {

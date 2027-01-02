@@ -14,7 +14,7 @@ import type { PaceWait } from "../battles.js";
 import { operationRules } from "./rules.js";
 import { createOperationService } from "./service.js";
 import { operationOptions } from "./options.js";
-import { fullLineupRoutes } from "../fullLineup.routes.js";
+import { fullLineupRoutes } from "../lineups/fullLineup.routes.js";
 
 export function gameOperationRoutes(
   instance: FastifyInstance,

@@ -27,7 +27,7 @@ import {
   pillEstimate,
   saltKillDeathRatio,
   saltPills,
-} from "./warRules.js";
+} from "./war/warRules.js";
 import { shanghaiDay, recentDay } from "../../core/gameCalendar.js";
 import { iso } from "../../core/time.js";
 import { safeAvatarUrl } from "../../core/avatar.js";

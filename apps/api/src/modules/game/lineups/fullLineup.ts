@@ -3,19 +3,19 @@ import { z } from "zod";
 import * as c from "@xyzw/contracts";
 import { formatFishLabel, formatHeroLabel } from "@xyzw/shared";
 import { growthOf, operationHero, pearlOf } from "@xyzw/protocol";
-import type { Send } from "../../core/gameCommand.js";
+import type { Send } from "../../../core/gameCommand.js";
 import { readLineupAssets, type LineupObservation } from "./lineupAssets.js";
 import { applyLineup, same } from "./lineups.js";
-import { quoteGrowth } from "./lineups/growthBudget.js";
-import { planExchanges, exchangeLabel, checkExchangeResult, type Exchange } from "./lineups/exchanges.js";
+import { quoteGrowth } from "./growthBudget.js";
+import { planExchanges, exchangeLabel, checkExchangeResult, type Exchange } from "./exchanges.js";
 import { reviewLineup, stale, type Target } from "./lineupReview.js";
-import { fingerprint } from "./operations/inspection.js";
+import { fingerprint } from "../operations/inspection.js";
 import {
   operationVersion,
   rows,
   type OperationRulesLoader,
-} from "./operations/rules.js";
-import { research } from "./operations/research.js";
+} from "../operations/rules.js";
+import { research } from "../operations/research.js";
 
 const stageOrder: c.FullLineupStage[] = [
   "team",

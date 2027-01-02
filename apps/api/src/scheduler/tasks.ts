@@ -49,7 +49,7 @@ import { readCampStrategy } from "../modules/game/campStrategy.js";
 import { runCamp } from "./camp.js";
 import { runApex } from "./apex.js";
 import { syncCamp } from "../modules/game/reports.js";
-import { createH5Runtime } from "../modules/game/h5Runtime.js";
+import { createH5Runtime } from "../modules/game/h5/h5Runtime.js";
 import type { VerifiedH5Identity } from "../modules/bins/h5Bin.js";
 import {
   renewableReads,

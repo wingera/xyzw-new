@@ -5,8 +5,8 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import * as c from "@xyzw/contracts";
 import { H5_BIN_MAX_BYTES } from "@xyzw/protocol";
-import { fixture, account, key } from "../../test/client.js";
-import { h5Login, h5File, uploadH5File as upload } from "../../test/h5.js";
+import { fixture, account, key } from "../../../test/client.js";
+import { h5Login, h5File, uploadH5File as upload } from "../../../test/h5.js";
 
 async function setup(t: TestContext, linked = false) {
   t.mock.timers.enable({

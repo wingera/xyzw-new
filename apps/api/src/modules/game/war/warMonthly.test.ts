@@ -5,7 +5,7 @@ import * as c from "@xyzw/contracts";
 import { guessAlliance, saltPills } from "./warRules.js";
 import { saltSchedule } from "./saltSchedule.js";
 import { monthlyReports } from "./warMonthly.js";
-import { shanghaiDay } from "../../core/gameCalendar.js";
+import { shanghaiDay } from "../../../core/gameCalendar.js";
 const roleId = randomUUID();
 const query = {
   roleId,

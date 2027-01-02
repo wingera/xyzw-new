@@ -21,8 +21,8 @@ import {
   checkLoginServer,
   readLoginServer,
   readProfileRoleId,
-} from "../wechat/direct.js";
-import type { Send } from "../../core/gameCommand.js";
+} from "../../wechat/direct.js";
+import type { Send } from "../../../core/gameCommand.js";
 import { readLineupState } from "./lineups.js";
 
 const id = z.int().positive();

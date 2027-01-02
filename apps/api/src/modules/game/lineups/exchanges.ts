@@ -14,8 +14,8 @@ import {
   type OperationActor,
 } from "@xyzw/protocol";
 import { formatFishLabel, formatHeroLabel } from "@xyzw/shared";
-import { lineupInventory, type LineupObservation } from "../lineupAssets.js";
-import { stale } from "../lineupReview.js";
+import { lineupInventory, type LineupObservation } from "./lineupAssets.js";
+import { stale } from "./lineupReview.js";
 import { fingerprint } from "../operations/inspection.js";
 import { anchorSource, complete, describeMatch } from "./anchorMatching.js";
 import {

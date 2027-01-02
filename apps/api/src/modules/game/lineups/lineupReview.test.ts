@@ -8,9 +8,9 @@ import {
   createStubProtocolAdapter,
   type GameProtocolAdapter,
 } from "@xyzw/shared";
-import { fixture, account, env, key } from "../../test/client.js";
-import { openDatabase } from "../../db/client.js";
-import { lineupApplications } from "../../db/schema/game.js";
+import { fixture, account, env, key } from "../../../test/client.js";
+import { openDatabase } from "../../../db/client.js";
+import { lineupApplications } from "../../../db/schema/game.js";
 import { createLineupApplications } from "./lineupApplications.js";
 
 async function setup(t: TestContext, crystals = false, quenches = false) {

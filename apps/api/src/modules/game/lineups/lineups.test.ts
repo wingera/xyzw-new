@@ -6,7 +6,7 @@ import {
 } from "@xyzw/shared";
 import { commands, type CommandName } from "@xyzw/protocol";
 import * as c from "@xyzw/contracts";
-import { fixture, account, key } from "../../test/client.js";
+import { fixture, account, key } from "../../../test/client.js";
 import { applyLineup } from "./lineups.js";
 
 test("cloud sync follows the deployed team after saving, even when the preset is stale", async (t) => {

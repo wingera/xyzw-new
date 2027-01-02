@@ -11,7 +11,7 @@ import {
 } from "@xyzw/protocol";
 import { iso } from "../../core/time.js";
 import { safeAvatarUrl } from "../../core/avatar.js";
-import { guessAlliance } from "./warRules.js";
+import { guessAlliance } from "./war/warRules.js";
 import type { Send } from "../../core/gameCommand.js";
 
 export async function readRanking(

@@ -6,8 +6,8 @@ import {
   type TeamSnapshot,
   type LineupStep,
 } from "@xyzw/contracts";
-import { ApiError } from "../../core/errors.js";
-import type { Send } from "../../core/gameCommand.js";
+import { ApiError } from "../../../core/errors.js";
+import type { Send } from "../../../core/gameCommand.js";
 
 const conflict = (message: string) => new ApiError(409, "CONFLICT", message);
 export async function readLineupState(send: Send) {
