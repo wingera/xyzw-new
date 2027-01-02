@@ -7,7 +7,7 @@ import { accountRateLimit } from "../../../plugins/security.js";
 import { conflict, success } from "../../../plugins/errorHandler.js";
 import type { Scheduler } from "../../../scheduler/tasks.js";
 import { response } from "../../auth/auth.routes.js";
-import type { WechatTransport } from "../../wechat/transport.js";
+import type { HttpTransport } from "../../../infrastructure/transport.js";
 import type { Send } from "../actions.js";
 import type { PaceWait } from "../battles.js";
 import { operationRules } from "./rules.js";
@@ -20,7 +20,7 @@ export function gameOperationRoutes(
   db: Db,
   tasks: Scheduler,
   auth: Sessions,
-  transport?: WechatTransport,
+  transport?: HttpTransport,
   wait?: PaceWait,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();

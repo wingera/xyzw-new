@@ -10,7 +10,7 @@ import {
   type Session,
   type User,
 } from "../db/schema/auth.js";
-import { digest, randomToken } from "../modules/auth/crypto.js";
+import { digest, randomToken } from "../infrastructure/crypto.js";
 import { unauthorized, ApiError } from "./errorHandler.js";
 import { currentPlan } from "../modules/admin/accessCodes.js";
 

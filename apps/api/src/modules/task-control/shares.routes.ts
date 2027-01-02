@@ -10,7 +10,7 @@ import { identity, iso } from "../../plugins/auth.js";
 import { accountRateLimit } from "../../plugins/security.js";
 import { ApiError, missing, success } from "../../plugins/errorHandler.js";
 import { response } from "../auth/auth.routes.js";
-import { digest } from "../auth/crypto.js";
+import { digest } from "../../infrastructure/crypto.js";
 
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 function generateCode() {

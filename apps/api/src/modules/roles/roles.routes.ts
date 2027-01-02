@@ -30,7 +30,7 @@ import {
   conflict,
   missing,
 } from "../../plugins/errorHandler.js";
-import { seal } from "../auth/crypto.js";
+import { seal } from "../../infrastructure/crypto.js";
 import { response } from "../auth/auth.routes.js";
 import type { Scheduler } from "../../scheduler/tasks.js";
 import {
@@ -41,15 +41,15 @@ import {
   dailyOutcomes,
 } from "../../db/schema/game.js";
 import { lastResources } from "../game/resources.js";
-import { safeAvatarUrl } from "./avatar.js";
+import { safeAvatarUrl } from "../../core/avatar.js";
 import { displayGameRoleId } from "./profile.js";
 import { settingsMeta } from "./settings.js";
 import { invalidateAutomation } from "./automationApproval.js";
 import type { Env } from "../../config/env.js";
 import type { Sessions } from "../../plugins/auth.js";
 import { importRoutes } from "./import.routes.js";
-import type { Exchange } from "./remote.js";
-import type { WechatTransport } from "../wechat/transport.js";
+import type { Exchange } from "../../infrastructure/remote.js";
+import type { HttpTransport } from "../../infrastructure/transport.js";
 
 // The BIN tab and the text importer share the same JSON route. A binary
 // prefix is neither a complete file upload nor a usable role token.
@@ -90,7 +90,7 @@ export function roleRoutes(
   tasks: Scheduler,
   auth: Sessions,
   exchange: Exchange,
-  wechatTransport: WechatTransport,
+  wechatTransport: HttpTransport,
 ) {
   const key = env.TOKEN_ENCRYPTION_KEY;
   importRoutes(

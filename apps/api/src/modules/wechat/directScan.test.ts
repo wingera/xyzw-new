@@ -15,7 +15,7 @@ import {
   type LoginTokenDiagnostic,
   type ServerListDiagnostic,
 } from "./direct.js";
-import type { WechatTransport } from "./transport.js";
+import type { HttpTransport } from "../../infrastructure/transport.js";
 
 const combUser = { uid: 20001, nickname: "ScanTester", token: "raw-scan-secret" };
 const qrHtml =
@@ -41,7 +41,7 @@ function gameReply(data: unknown, code = 0) {
 function fakeTransport(options: {
   serverList?: () => ReturnType<typeof reply>;
   authUser?: () => ReturnType<typeof reply>;
-} = {}): WechatTransport {
+} = {}): HttpTransport {
   return async (input) => {
     const { hostname, pathname } = input.url;
     if (hostname === "open.weixin.qq.com" && pathname === "/connect/app/qrconnect")
@@ -73,7 +73,7 @@ function fakeTransport(options: {
 
 function setup(
   t: TestContext,
-  transport: WechatTransport,
+  transport: HttpTransport,
   adapter?: GameProtocolAdapter,
 ) {
   return fixture(t, undefined, {

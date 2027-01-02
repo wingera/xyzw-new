@@ -11,7 +11,7 @@ import {
   rolePower,
 } from "../wechat/direct.js";
 import { storedGameRoleId } from "../wechat/roleFiles.js";
-import { readAvatarUrl } from "./avatar.js";
+import { readAvatarUrl } from "../../core/avatar.js";
 
 export function saveRoleProfile(
   db: Db,

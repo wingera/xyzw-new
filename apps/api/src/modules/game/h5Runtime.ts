@@ -9,7 +9,7 @@ import { sessions } from "../../db/schema/auth.js";
 import type { Role } from "../../db/schema/roles.js";
 import { iso } from "../../plugins/auth.js";
 import { ApiError, conflict, missing } from "../../plugins/errorHandler.js";
-import { equal } from "../auth/crypto.js";
+import { equal } from "../../infrastructure/crypto.js";
 import { paused, readSettings } from "../roles/settings.js";
 import {
   h5Identity,

@@ -1,12 +1,8 @@
 import { resolve4 } from "node:dns/promises";
 import { request } from "node:https";
-import {
-  checkHost,
-  publicAddress,
-  upstreamError,
-} from "../roles/remote.js";
+import { checkHost, publicAddress, upstreamError } from "./remote.js";
 
-export type WechatTransportRequest = {
+export type HttpTransportRequest = {
   url: URL;
   method?: "GET" | "POST";
   headers?: Record<string, string>;
@@ -17,21 +13,21 @@ export type WechatTransportRequest = {
   redirects?: number;
 };
 
-export type WechatTransportResponse = {
+export type HttpTransportResponse = {
   status: number;
   headers: Record<string, string | string[] | undefined>;
   body: Buffer;
 };
 
-export type WechatTransport = (
-  request: WechatTransportRequest,
-) => Promise<WechatTransportResponse>;
+export type HttpTransport = (
+  request: HttpTransportRequest,
+) => Promise<HttpTransportResponse>;
 
-export class WechatTimeoutError extends Error {}
+export class TransportTimeoutError extends Error {}
 
 function deadline<T>(value: Promise<T>, timeoutMs: number) {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new WechatTimeoutError()), timeoutMs).unref();
+    const timer = setTimeout(() => reject(new TransportTimeoutError()), timeoutMs).unref();
     value.then(
       (result) => {
         clearTimeout(timer);
@@ -48,14 +44,14 @@ function deadline<T>(value: Promise<T>, timeoutMs: number) {
 function once(
   url: URL,
   ip: string,
-  input: WechatTransportRequest,
-): Promise<WechatTransportResponse> {
+  input: HttpTransportRequest,
+): Promise<HttpTransportResponse> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const fail = () => {
       if (settled) return;
       settled = true;
-      reject(signal.aborted ? new WechatTimeoutError() : upstreamError());
+      reject(signal.aborted ? new TransportTimeoutError() : upstreamError());
     };
     const signal = AbortSignal.timeout(input.timeoutMs);
     signal.addEventListener("abort", fail, { once: true });
@@ -115,12 +111,12 @@ function once(
  * HTTPS-only transport with an exact host allowlist, public IPv4 pinning,
  * manual redirects, a hard timeout and a response size cap.
  */
-export const secureTransport: WechatTransport = async (input) => {
+export const secureTransport: HttpTransport = async (input) => {
   let url = input.url;
   const expiresAt = performance.now() + input.timeoutMs;
   function remaining() {
     const ms = Math.ceil(expiresAt - performance.now());
-    if (ms <= 0) throw new WechatTimeoutError();
+    if (ms <= 0) throw new TransportTimeoutError();
     return ms;
   }
   for (let hop = 0; ; hop++) {

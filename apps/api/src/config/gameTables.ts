@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  secureTransport,
-  type WechatTransport,
-} from "../modules/wechat/transport.js";
+import { secureTransport, type HttpTransport } from "../infrastructure/transport.js";
 
 export const gameTableVersion = z.string().regex(/^[a-zA-Z0-9_-]{1,96}$/);
 const host = "xxz-xyzw-res.hortorgames.com";
@@ -113,7 +110,7 @@ function verified(
 export async function readGameTable(
   version: string,
   name: TableName,
-  transport: WechatTransport = secureTransport,
+  transport: HttpTransport = secureTransport,
 ) {
   gameTableVersion.parse(version);
   nameSchema.parse(name);

@@ -1,7 +1,7 @@
 import { gameTableVersion, readGameTable } from "../../config/gameTables.js";
 import { z } from "zod";
 import type { Send } from "../game/actions.js";
-import { secureTransport, type WechatTransport } from "../wechat/transport.js";
+import { secureTransport, type HttpTransport } from "../../infrastructure/transport.js";
 
 const version = z.object({
   dataBundleVer: gameTableVersion,
@@ -25,7 +25,7 @@ const definitions = z.object({
       .pipe(rows),
   ]),
 });
-async function read(ver: string, transport: WechatTransport) {
+async function read(ver: string, transport: HttpTransport) {
   const { DailyTaskConf: tasks } = definitions.parse(
     await readGameTable(ver, "config", transport),
   );
@@ -36,7 +36,7 @@ async function read(ver: string, transport: WechatTransport) {
     throw Error("Ambiguous daily definitions");
   return new Map(tasks.map((row) => [row.completeCondition, row]));
 }
-export function dailyDefinitions(transport: WechatTransport = secureTransport) {
+export function dailyDefinitions(transport: HttpTransport = secureTransport) {
   let cached: { version: string; pending: ReturnType<typeof read> } | undefined;
   return async (send: Send) => {
     const ver = version.safeParse(await send("system_getdatabundlever")).data

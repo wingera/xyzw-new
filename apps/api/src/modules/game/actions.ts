@@ -39,7 +39,7 @@ import { freeFishingRemaining, checkFishingBalance, returnedNormalRods } from ".
 import { readBatchBalances } from "./resources.js";
 import { ApiError, conflict } from "../../plugins/errorHandler.js";
 import { readProfileRoleId } from "../wechat/direct.js";
-import { safeAvatarUrl } from "../roles/avatar.js";
+import { safeAvatarUrl } from "../../core/avatar.js";
 import {
   ARENA_HELPER_PACE_MS,
   arenaLevelAllowed,

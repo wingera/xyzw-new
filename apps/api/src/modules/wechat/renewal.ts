@@ -10,7 +10,7 @@ import { bindings } from "../../db/schema/game.js";
 import { roles, type Role } from "../../db/schema/roles.js";
 import { iso } from "../../plugins/auth.js";
 import { conflict } from "../../plugins/errorHandler.js";
-import { seal } from "../auth/crypto.js";
+import { seal } from "../../infrastructure/crypto.js";
 import {
   checkProfileServer,
   readLoginRoleId,
@@ -25,7 +25,7 @@ import {
   storedGameIdentity,
   type ScanSourceDiagnostic,
 } from "./roleFiles.js";
-import type { WechatTransport } from "./transport.js";
+import type { HttpTransport } from "../../infrastructure/transport.js";
 
 // No name matching or inference from an empty payload. A new command must be
 // reviewed before it can be repeated on a freshly authenticated connection.
@@ -58,7 +58,7 @@ export function directRenewal(
   db: Db,
   key: string,
   adapter: GameProtocolAdapter,
-  transport: WechatTransport,
+  transport: HttpTransport,
   log?: Pick<FastifyBaseLogger, "warn">,
 ) {
   // The scheduler owns the single-flight reservation. Also throttle sequential

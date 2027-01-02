@@ -12,7 +12,7 @@ import type { Env } from "../../config/env.js";
 import { challenges, users, type User } from "../../db/schema/auth.js";
 import { iso, type Sessions } from "../../plugins/auth.js";
 import { invalid, conflict, ApiError } from "../../plugins/errorHandler.js";
-import { digest, hashPassword, randomToken } from "./crypto.js";
+import { digest, hashPassword, randomToken } from "../../infrastructure/crypto.js";
 import { createMfa } from "./mfa.service.js";
 import { consume, currentPlan, readAccessPolicy } from "../admin/accessCodes.js";
 

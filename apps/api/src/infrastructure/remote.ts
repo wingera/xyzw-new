@@ -2,7 +2,7 @@ import { resolve4 } from "node:dns/promises";
 import { request } from "node:https";
 import { BlockList, isIP } from "node:net";
 import type { z } from "zod";
-import { ApiError } from "../../plugins/errorHandler.js";
+import { ApiError } from "../plugins/errorHandler.js";
 
 const excluded = new BlockList();
 for (const [address, prefix] of [

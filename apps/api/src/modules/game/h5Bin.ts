@@ -11,7 +11,7 @@ import type { Db } from "../../db/client.js";
 import type { Role } from "../../db/schema/roles.js";
 import { bins } from "../../db/schema/workbench.js";
 import { ApiError, missing } from "../../plugins/errorHandler.js";
-import { unsealBytes } from "../auth/crypto.js";
+import { unsealBytes } from "../../infrastructure/crypto.js";
 
 function linked(role: Role, id?: string) {
   return and(

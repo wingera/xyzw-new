@@ -12,7 +12,7 @@ import {
 } from "@xyzw/contracts";
 import { bon, unpack } from "@xyzw/protocol";
 import { ApiError } from "../../plugins/errorHandler.js";
-import { digest, sealBytes } from "../auth/crypto.js";
+import { digest, sealBytes } from "../../infrastructure/crypto.js";
 import { previewContext, previewItem } from "./binPreview.js";
 import {
   GameResponseError,
@@ -23,7 +23,7 @@ import {
   type ServerListDiagnostic,
 } from "./direct.js";
 import { accountDigest, type SameRoleConflictReason } from "./roleFiles.js";
-import type { WechatTransport } from "./transport.js";
+import type { HttpTransport } from "../../infrastructure/transport.js";
 
 export type BinImportConflictReason =
   | "preview_invalid"
@@ -211,7 +211,7 @@ export async function previewStandaloneSingleBin(params: {
   filename: string;
   bytes: Buffer;
   expiresAt: string;
-  transport: WechatTransport;
+  transport: HttpTransport;
   onDiagnostic?: (diag: ServerListDiagnostic) => void;
 }) {
   const { key, owner, session, filename, bytes, expiresAt, transport, onDiagnostic } =
@@ -297,7 +297,7 @@ export async function previewStandaloneBatchBins(params: {
   owner: string;
   session: string;
   expiresAt: string;
-  transport: WechatTransport;
+  transport: HttpTransport;
   onDiagnostic?: (diag: ServerListDiagnostic) => void;
 }) {
   const { req, key, owner, session, expiresAt, transport, onDiagnostic } = params;

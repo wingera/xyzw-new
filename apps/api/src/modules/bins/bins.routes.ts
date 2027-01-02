@@ -11,7 +11,7 @@ import type { Db } from "../../db/client.js";
 import { accountRateLimit } from "../../plugins/security.js";
 import { identity, iso, type Sessions } from "../../plugins/auth.js";
 import { success, ApiError, missing } from "../../plugins/errorHandler.js";
-import { sealBytes, unsealBytes } from "../auth/crypto.js";
+import { sealBytes, unsealBytes } from "../../infrastructure/crypto.js";
 import { response } from "../auth/auth.routes.js";
 import { binMetadata } from "../wechat/roleFiles.js";
 import { compareMetadata, h5Identity, verifyH5File } from "../game/h5Bin.js";

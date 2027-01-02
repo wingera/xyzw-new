@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { GameOperationKind } from "@xyzw/contracts";
 import { gameTableVersion, readGameTable } from "../../../config/gameTables.js";
-import type { WechatTransport } from "../../wechat/transport.js";
+import type { HttpTransport } from "../../../infrastructure/transport.js";
 import type { Send } from "../actions.js";
 
 const primary = z.object({
@@ -54,7 +54,7 @@ export async function operationVersion(kind: GameOperationKind, send: Send) {
     .object({ dataBundleVer: gameTableVersion })
     .parse(await send("system_getdatabundlever")).dataBundleVer;
 }
-export function operationRules(transport?: WechatTransport) {
+export function operationRules(transport?: HttpTransport) {
   let activeVersion: string | undefined;
   const pending = new Map<Table, Promise<OperationRules>>();
   function read(version: string, table: Table) {

@@ -23,7 +23,7 @@ import {
 } from "@xyzw/contracts";
 import { createGameProtocolAdapter, battlefieldHost } from "@xyzw/protocol";
 import { roleRoutes } from "./modules/roles/roles.routes.js";
-import { exchange, type Exchange } from "./modules/roles/remote.js";
+import { exchange, type Exchange } from "./infrastructure/remote.js";
 import { settingsRoutes } from "./modules/roles/settings.routes.js";
 import { gameAssetRoutes } from "./modules/game-assets/gameAssets.routes.js";
 import { pruneArenaHistory } from "./modules/game/arena/store.js";
@@ -32,7 +32,7 @@ import type { PaceWait } from "./modules/game/battles.js";
 import { gameOperationRoutes } from "./modules/game/operations/operations.routes.js";
 import { duelSeriesRoutes } from "./modules/game/duelSeries.js";
 import { h5AuthRoutes } from "./modules/game/h5Auth.routes.js";
-import { secureTransport } from "./modules/wechat/transport.js";
+import { secureTransport } from "./infrastructure/transport.js";
 import { directRenewal } from "./modules/wechat/renewal.js";
 import { accountRoutes } from "./modules/account/account.routes.js";
 import { binRoutes } from "./modules/bins/bins.routes.js";

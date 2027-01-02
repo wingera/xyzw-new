@@ -4,9 +4,9 @@ import type { GameProtocolAdapter } from "@xyzw/shared";
 import { bon, decodeLoginFrame, pack } from "@xyzw/protocol";
 import { z } from "zod";
 import { ApiError } from "../../plugins/errorHandler.js";
-import { upstreamError } from "../roles/remote.js";
-import { readAvatarUrl } from "../roles/avatar.js";
-import { type WechatTransport } from "./transport.js";
+import { upstreamError } from "../../infrastructure/remote.js";
+import { readAvatarUrl } from "../../core/avatar.js";
+import type { HttpTransport } from "../../infrastructure/transport.js";
 export {
   AccountExchangeError,
   createQrCode,
@@ -460,7 +460,7 @@ function decodeGameBin<S extends z.ZodType>(
 
 /** Read the account's role list from the game login service. */
 export async function listGameRoles(
-  transport: WechatTransport,
+  transport: HttpTransport,
   combUser: Record<string, unknown>,
   onDiagnostic?: (diag: ServerListDiagnostic) => void,
 ): Promise<DirectRole[]> {
@@ -578,7 +578,7 @@ export type LoginTokenDiagnostic = {
 
 /** Exchange one role's BIN for the WebSocket login token JSON. */
 export async function roleLoginToken(
-  transport: WechatTransport,
+  transport: HttpTransport,
   bin: Buffer,
   serverId: number,
   expectedRoleId?: string,

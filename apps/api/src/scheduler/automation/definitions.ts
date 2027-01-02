@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  secureTransport,
-  type WechatTransport,
-} from "../../modules/wechat/transport.js";
+import { secureTransport, type HttpTransport } from "../../infrastructure/transport.js";
 
 import { gameTableVersion, readGameTable } from "../../config/gameTables.js";
 export const dataVersion = z.object({ dataBundleVer: gameTableVersion });
@@ -77,7 +74,7 @@ export function ruleView<K extends keyof Rules, T extends object>(
   };
 }
 export function automationDefinitions(
-  transport: WechatTransport = secureTransport,
+  transport: HttpTransport = secureTransport,
 ): Definitions {
   let cached: { version: string; pending: Promise<Rules> } | undefined;
   async function load(version: string) {

@@ -6,7 +6,7 @@ import type { Db } from "../../../db/client.js";
 import { arenaRecords, arenaWorkspaces } from "../../../db/schema/arena.js";
 import { iso } from "../../../plugins/auth.js";
 import { ApiError } from "../../../plugins/errorHandler.js";
-import { safeAvatarUrl } from "../../roles/avatar.js";
+import { safeAvatarUrl } from "../../../core/avatar.js";
 import { shanghaiDay } from "../reports.js";
 
 const retentionDays = 30;

@@ -29,7 +29,7 @@ import {
   saltPills,
 } from "./warRules.js";
 import { iso } from "../../plugins/auth.js";
-import { safeAvatarUrl } from "../roles/avatar.js";
+import { safeAvatarUrl } from "../../core/avatar.js";
 import { ApiError, conflict } from "../../plugins/errorHandler.js";
 import type { Send } from "./actions.js";
 import type { EnterBattlefield } from "@xyzw/shared";

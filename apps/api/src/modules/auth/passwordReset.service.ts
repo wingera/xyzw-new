@@ -7,7 +7,7 @@ import type { Db } from "../../db/client.js";
 import { resets, users } from "../../db/schema/auth.js";
 import { iso, type Sessions } from "../../plugins/auth.js";
 import { ApiError, invalid } from "../../plugins/errorHandler.js";
-import { digest, equal, hashPassword } from "./crypto.js";
+import { digest, equal, hashPassword } from "../../infrastructure/crypto.js";
 
 export type Deliver = (email: string, code: string) => Promise<void>;
 export function smtp(env: Env): Deliver | undefined {

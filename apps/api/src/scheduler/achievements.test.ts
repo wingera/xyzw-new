@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { commands } from "@xyzw/protocol";
 import type { Send } from "../modules/game/actions.js";
-import type { WechatTransport } from "../modules/wechat/transport.js";
+import type { HttpTransport } from "../infrastructure/transport.js";
 import { claimAchievements } from "./achievements.js";
 
 test("achievements use the versioned table and verify every stage before continuing", async () => {
@@ -28,7 +28,7 @@ test("achievements use the versioned table and verify every stage before continu
     if (confirm) last++;
     return {};
   };
-  const fetch: WechatTransport = async (input) => {
+  const fetch: HttpTransport = async (input) => {
     assert.equal(input.url.pathname, "/data/v_23/config_ap.json");
     return {
       status: 200,

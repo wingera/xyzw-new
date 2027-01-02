@@ -25,7 +25,7 @@ import { iso } from "../../plugins/auth.js";
 import { conflict, missing } from "../../plugins/errorHandler.js";
 import { GameFailure } from "../../scheduler/gameFailure.js";
 import { readProfileRoleId } from "../wechat/direct.js";
-import { safeAvatarUrl } from "../roles/avatar.js";
+import { safeAvatarUrl } from "../../core/avatar.js";
 import { z } from "zod";
 import type { Send } from "./actions.js";
 import { battlefield, shanghaiDay } from "./reports.js";

@@ -10,7 +10,7 @@ import {
 } from "@xyzw/contracts";
 import { bon, unpack } from "@xyzw/protocol";
 import { ApiError, conflict } from "../../plugins/errorHandler.js";
-import { sealBytes } from "../auth/crypto.js";
+import { sealBytes } from "../../infrastructure/crypto.js";
 import { accountDigest, fileIdentity } from "./roleFiles.js";
 import type { DirectRole } from "./direct.js";
 

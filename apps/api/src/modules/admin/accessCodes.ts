@@ -12,7 +12,7 @@ import { codes, systemAccessSettings } from "../../db/schema/workbench.js";
 import { referrals } from "../../db/schema/account.js";
 import { users, type User } from "../../db/schema/auth.js";
 import { roles } from "../../db/schema/roles.js";
-import { digest } from "../auth/crypto.js";
+import { digest } from "../../infrastructure/crypto.js";
 import { iso } from "../../plugins/auth.js";
 import { conflict, missing } from "../../plugins/errorHandler.js";
 

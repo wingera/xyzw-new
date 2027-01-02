@@ -16,7 +16,7 @@ import {
   ApiError,
 } from "../../plugins/errorHandler.js";
 import { response } from "../auth/auth.routes.js";
-import { hashPassword } from "../auth/crypto.js";
+import { hashPassword } from "../../infrastructure/crypto.js";
 import {
   activate,
   activateRole,

@@ -10,7 +10,7 @@ import {
   parseTowerRanking,
 } from "@xyzw/protocol";
 import { iso } from "../../plugins/auth.js";
-import { safeAvatarUrl } from "../roles/avatar.js";
+import { safeAvatarUrl } from "../../core/avatar.js";
 import { guessAlliance } from "./warRules.js";
 import type { Send } from "./actions.js";
 

@@ -38,7 +38,7 @@ import { users } from "../db/schema/auth.js";
 import { iso } from "../plugins/auth.js";
 import { ApiError, missing, conflict } from "../plugins/errorHandler.js";
 import type { Hub } from "../realtime/hub.js";
-import { unseal } from "../modules/auth/crypto.js";
+import { unseal } from "../infrastructure/crypto.js";
 import { saveRoleProfile } from "../modules/roles/profile.js";
 import {
   paused,

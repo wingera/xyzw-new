@@ -7,7 +7,7 @@ import { CsrfHeaderSchema } from "@xyzw/contracts";
 import type { Env } from "../config/env.js";
 import type { Db } from "../db/client.js";
 import { auditLogs } from "../db/schema/auth.js";
-import { digest, equal, randomToken } from "../modules/auth/crypto.js";
+import { digest, equal, randomToken } from "../infrastructure/crypto.js";
 import { iso, type Sessions } from "./auth.js";
 import { ApiError } from "./errorHandler.js";
 

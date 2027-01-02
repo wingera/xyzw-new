@@ -44,7 +44,6 @@ const FORBIDDEN_ROOT_FILE_PATTERNS = [
 export const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
   "apps/api/src/modules/game/game.routes.ts": 1233,
   "apps/api/src/modules/roles/import.routes.ts": 1135,
-  "apps/api/src/modules/wechat/direct.test.ts": 1827,
   "apps/api/src/scheduler/tasks.ts": 931,
   "apps/web/src/features/account/pages/AccountPage.tsx": 894,
   "apps/web/src/features/admin/components/ManagedReleasesPanel.tsx": 658,

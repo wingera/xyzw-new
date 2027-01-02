@@ -9,7 +9,7 @@ import { roles } from "../../db/schema/roles.js";
 import type { Scheduler } from "../../scheduler/tasks.js";
 import { identity } from "../../plugins/auth.js";
 import { dailyDefinitions } from "./dailyDefinitions.js";
-import type { WechatTransport } from "../wechat/transport.js";
+import type { HttpTransport } from "../../infrastructure/transport.js";
 import { dailyStatus, refreshDailySnapshot } from "./dailyStatus.js";
 import { shanghaiDay } from "../game/reports.js";
 import {
@@ -25,7 +25,7 @@ export function taskRoutes(
   instance: FastifyInstance,
   db: Db,
   tasks: Scheduler,
-  transport?: WechatTransport,
+  transport?: HttpTransport,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   templateRoutes(instance, db);

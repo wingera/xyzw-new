@@ -22,7 +22,7 @@ import {
 import { response } from "../auth/auth.routes.js";
 import { upload, multipartOptions } from "../bins/bins.routes.js";
 import multipart from "@fastify/multipart";
-import { seal, unseal, sealBytes, unsealBytes } from "../auth/crypto.js";
+import { seal, unseal, sealBytes, unsealBytes } from "../../infrastructure/crypto.js";
 import { h5Identity } from "../game/h5Bin.js";
 import { paused, readSettings } from "./settings.js";
 import {
@@ -55,14 +55,14 @@ import {
   type BinImportSession,
   type DirectAccount,
 } from "../wechat/binDirect.js";
-import { secureTransport, type WechatTransport } from "../wechat/transport.js";
+import { secureTransport, type HttpTransport } from "../../infrastructure/transport.js";
 import {
   checkHost,
   validated,
   unavailable,
   upstreamError,
   type Exchange,
-} from "./remote.js";
+} from "../../infrastructure/remote.js";
 
 const external = c.CreateRoleRequestSchema.omit({
   autoTaskEnabled: true,
@@ -97,7 +97,7 @@ export function importRoutes(
   tasks: Scheduler,
   auth: Sessions,
   exchange: Exchange,
-  wechatTransport: WechatTransport,
+  wechatTransport: HttpTransport,
   insert: (owner: string, input: c.CreateRoleRequest) => Role | undefined,
   summary: (role: Role) => c.RoleSummary,
 ) {
