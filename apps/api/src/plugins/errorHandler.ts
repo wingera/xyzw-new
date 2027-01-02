@@ -1,34 +1,8 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
-import { ApiErrorBodySchema, type ErrorCode } from "@xyzw/contracts";
+import type { FastifyInstance } from "fastify";
+import { ApiErrorBodySchema } from "@xyzw/contracts";
 import { ZodError } from "zod";
-
-export class ApiError extends Error {
-  constructor(
-    readonly statusCode: number,
-    readonly code: ErrorCode,
-    message: string,
-    readonly details?: unknown[],
-  ) {
-    super(message);
-  }
-}
-export const unauthorized = () =>
-  new ApiError(401, "UNAUTHORIZED", "请重新登录");
-export const invalid = () =>
-  new ApiError(401, "AUTH_INVALID_CREDENTIALS", "账号、密码或验证码不正确");
-export const conflict = () =>
-  new ApiError(409, "CONFLICT", "当前状态不允许此操作");
-export const missing = () =>
-  new ApiError(404, "RESOURCE_NOT_FOUND", "资源不存在");
-export const meta = (req: FastifyRequest) => ({
-  requestId: req.id,
-  timestamp: new Date().toISOString(),
-});
-export const success = <T>(req: FastifyRequest, data: T) => ({
-  ok: true as const,
-  data,
-  meta: meta(req),
-});
+import { ApiError, missing } from "../core/errors.js";
+import { meta } from "../http/response.js";
 
 function mapError(err: unknown) {
   if (err instanceof ApiError) return err;

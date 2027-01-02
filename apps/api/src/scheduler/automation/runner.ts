@@ -13,16 +13,16 @@ import {
 } from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
 import type { Role } from "../../db/schema/roles.js";
-import type { Send } from "../../modules/game/actions.js";
+import type { Send } from "../../core/gameCommand.js";
 import {
   enabled,
   readAutomation,
   type AutomationState,
 } from "../../modules/roles/automationApproval.js";
-import { shanghaiDay } from "../../modules/game/reports.js";
-import { iso } from "../../plugins/auth.js";
-import { conflict } from "../../plugins/errorHandler.js";
-import type { Definitions } from "./definitions.js";
+import { shanghaiDay } from "../../core/gameCalendar.js";
+import { iso } from "../../core/time.js";
+import { conflict } from "../../core/errors.js";
+import type { Definitions } from "../../config/gameRules.js";
 import {
   inspector,
   MissingEvidence,

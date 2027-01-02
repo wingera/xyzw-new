@@ -2,21 +2,18 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { isNull, and, desc, eq, count, getTableColumns, inArray, lt, or, sql, type SQL } from "drizzle-orm";
-import { accountRateLimit } from "../../plugins/security.js";
+import { accountRateLimit } from "../../http/rateLimit.js";
 import * as c from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
 import { users } from "../../db/schema/auth.js";
 import { roles } from "../../db/schema/roles.js";
 import { codes, feedback, maintenance } from "../../db/schema/workbench.js";
-import { identity, iso, type Sessions } from "../../plugins/auth.js";
-import {
-  success,
-  missing,
-  conflict,
-  ApiError,
-} from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
-import { hashPassword } from "../auth/crypto.js";
+import { identity } from "../../http/identity.js";
+import type { Sessions } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
+import { success, response } from "../../http/response.js";
+import { missing, conflict, ApiError } from "../../core/errors.js";
+import { hashPassword } from "../../infrastructure/crypto.js";
 import {
   activate,
   activateRole,
@@ -26,7 +23,7 @@ import {
   readAccessPolicy,
   updateAccessPolicy,
 } from "./accessCodes.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
+import type { ScheduleAdmin } from "../../ports/taskControl.js";
 import type { Hub } from "../../realtime/hub.js";
 
 export function adminRoutes(
@@ -34,7 +31,7 @@ export function adminRoutes(
   db: Db,
   key: string,
   auth: Sessions,
-  tasks: Scheduler,
+  tasks: ScheduleAdmin,
   hub: Hub,
   read: () => c.MaintenanceConfig,
 ) {

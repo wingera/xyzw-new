@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, isNull } from "drizzle-orm";
-import type { FastifyBaseLogger } from "fastify";
+import type { Logger } from "pino";
 import type { GameProtocolAdapter } from "@xyzw/shared";
 import { automationReadNames, type CommandName } from "@xyzw/protocol";
 import type { Db } from "../../db/client.js";
 import { auditLogs } from "../../db/schema/auth.js";
 import { bindings } from "../../db/schema/game.js";
 import { roles, type Role } from "../../db/schema/roles.js";
-import { iso } from "../../plugins/auth.js";
-import { conflict } from "../../plugins/errorHandler.js";
-import { seal } from "../auth/crypto.js";
+import { iso } from "../../core/time.js";
+import { conflict } from "../../core/errors.js";
+import { seal } from "../../infrastructure/crypto.js";
 import {
   checkProfileServer,
   readLoginRoleId,
@@ -25,7 +25,7 @@ import {
   storedGameIdentity,
   type ScanSourceDiagnostic,
 } from "./roleFiles.js";
-import type { WechatTransport } from "./transport.js";
+import type { HttpTransport } from "../../infrastructure/transport.js";
 
 // No name matching or inference from an empty payload. A new command must be
 // reviewed before it can be repeated on a freshly authenticated connection.
@@ -58,8 +58,8 @@ export function directRenewal(
   db: Db,
   key: string,
   adapter: GameProtocolAdapter,
-  transport: WechatTransport,
-  log?: Pick<FastifyBaseLogger, "warn">,
+  transport: HttpTransport,
+  log?: Pick<Logger, "warn">,
 ) {
   // The scheduler owns the single-flight reservation. Also throttle sequential
   // attempts when the platform grant itself has expired. Never cache secrets.

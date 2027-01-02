@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { MarketPackKey } from "@xyzw/contracts";
-import { id, reward, uint, counts, hasVerifiedPrices } from "./definitions.js";
+import { id, reward, uint, counts, hasVerifiedPrices } from "../../config/gameRules.js";
 import {
   check,
   expense,

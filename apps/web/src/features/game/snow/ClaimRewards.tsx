@@ -11,7 +11,7 @@ import {
 } from "@xyzw/contracts";
 import { Button } from "@/components/ui/Button";
 import { Amount } from "./Item";
-import type { SpendProps } from "./Spend";
+import type { SpendProps } from "./spendTypes";
 
 function Rewards({
   task,

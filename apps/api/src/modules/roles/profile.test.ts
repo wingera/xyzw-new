@@ -13,7 +13,7 @@ import {
   RoleSummarySchema,
 } from "@xyzw/contracts";
 import { account, env, fixture, key } from "../../test/client.js";
-import { readAvatarUrl, safeAvatarUrl } from "./avatar.js";
+import { readAvatarUrl, safeAvatarUrl } from "../../core/avatar.js";
 
 test("avatars require a well-formed HTTPS domain and bounded URL", () => {
   const image = "https://cdn.example.com/avatar.png";

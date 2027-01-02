@@ -11,10 +11,10 @@ import {
 } from "@xyzw/protocol";
 import type { Db } from "../../../db/client.js";
 import type { Role } from "../../../db/schema/roles.js";
-import { iso } from "../../../plugins/auth.js";
-import { conflict } from "../../../plugins/errorHandler.js";
-import type { Send } from "../actions.js";
-import { shanghaiDay } from "../reports.js";
+import { iso } from "../../../core/time.js";
+import { conflict } from "../../../core/errors.js";
+import type { Send } from "../../../core/gameCommand.js";
+import { shanghaiDay } from "../../../core/gameCalendar.js";
 import { operationBinding, operationProfile } from "./planner.js";
 import { operationVersion, rows, type OperationRulesLoader } from "./rules.js";
 import { research } from "./research.js";

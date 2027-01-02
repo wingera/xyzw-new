@@ -1,4 +1,5 @@
-import { gameDate, type Send } from "../../modules/game/actions.js";
+import { gameDate } from "../../core/gameCalendar.js";
+import type { Send } from "../../core/gameCommand.js";
 import type { PaceWait } from "../../modules/game/battles.js";
 import { formation } from "../../modules/game/formation.js";
 import {

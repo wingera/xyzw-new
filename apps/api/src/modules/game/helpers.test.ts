@@ -7,7 +7,7 @@ import {
   type GameProtocolAdapter,
 } from "@xyzw/shared";
 import { account, fixture, key, env } from "../../test/client.js";
-import type { Send } from "./actions.js";
+import type { Send } from "../../core/gameCommand.js";
 import { dream, jar, points, greatRoute } from "./helpers.js";
 import { recruitWeek } from "./recruitWeek.js";
 

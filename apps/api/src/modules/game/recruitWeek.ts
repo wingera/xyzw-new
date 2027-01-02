@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { RoleAction } from "@xyzw/contracts";
-import { conflict } from "../../plugins/errorHandler.js";
-import type { Send } from "./actions.js";
+import { conflict } from "../../core/errors.js";
+import type { Send } from "../../core/gameCommand.js";
 
 const counter = z.int().nonnegative();
 const list = z.object({

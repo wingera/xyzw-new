@@ -6,16 +6,16 @@ import type { Db } from "../../db/client.js";
 import { users, auditLogs, type User } from "../../db/schema/auth.js";
 import { profiles, contacts, referrals } from "../../db/schema/account.js";
 import { logs, runs } from "../../db/schema/workbench.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
+import type { ScheduleMetrics } from "../../ports/taskControl.js";
 import type { Hub } from "../../realtime/hub.js";
-import { identity } from "../../plugins/auth.js";
-import { success, missing } from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
+import { identity } from "../../http/identity.js";
+import { success, response } from "../../http/response.js";
+import { missing } from "../../core/errors.js";
 
 export function accountRoutes(
   instance: FastifyInstance,
   db: Db,
-  tasks: Scheduler,
+  tasks: ScheduleMetrics,
   hub: Hub,
   maintenance: () => boolean,
   integrations: c.IntegrationStatus,

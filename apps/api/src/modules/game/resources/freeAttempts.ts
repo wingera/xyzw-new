@@ -1,4 +1,4 @@
-import { shanghaiDay } from "../reports.js";
+import { shanghaiDay } from "../../../core/gameCalendar.js";
 
 export function remainingFreeAttempts(
   counters: { lastAt: number; used: number } | null,

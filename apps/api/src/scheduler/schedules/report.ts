@@ -1,8 +1,8 @@
 import type { CommandName } from "@xyzw/protocol";
 import { ZodError } from "zod";
-import { ApiError } from "../../plugins/errorHandler.js";
+import { ApiError } from "../../core/errors.js";
 import { renewableReads } from "../../modules/wechat/renewal.js";
-import { GameFailure } from "../gameFailure.js";
+import { GameFailure } from "../../core/gameCommand.js";
 
 // Display-only classification. These additional queries must never expand
 // the allowlist for a credential refresh and second attempt.

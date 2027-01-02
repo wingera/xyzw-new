@@ -1,10 +1,7 @@
 import { gameTableVersion, readGameTable } from "../config/gameTables.js";
 import { z } from "zod";
-import type { Send } from "../modules/game/actions.js";
-import {
-  secureTransport,
-  type WechatTransport,
-} from "../modules/wechat/transport.js";
+import type { Send } from "../core/gameCommand.js";
+import { secureTransport, type HttpTransport } from "../infrastructure/transport.js";
 
 const positive = z.int().positive();
 const step = z.object({
@@ -39,7 +36,7 @@ const version = z.object({
 });
 type Definitions = Map<number, z.infer<typeof step>[]>;
 let cached: { version: string; value: Promise<Definitions> } | undefined;
-async function definitions(ver: string, transport: WechatTransport) {
+async function definitions(ver: string, transport: HttpTransport) {
   const config = table.parse(await readGameTable(ver, "config_ap", transport));
   const groups: Definitions = new Map();
   for (const row of config.AchievementTaskList) {
@@ -63,7 +60,7 @@ export async function claimAchievements(
   enabled: () => boolean,
   reserve: () => boolean,
   log: (message: string, level?: "warn") => void,
-  transport: WechatTransport = secureTransport,
+  transport: HttpTransport = secureTransport,
 ) {
   const status = state.safeParse(initial).data?.role.achievement;
   if (!status) {

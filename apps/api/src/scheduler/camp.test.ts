@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { commands } from "@xyzw/protocol";
 import { defaultCampStrategy, RoleSettingValuesSchema } from "@xyzw/contracts";
 import { runCamp } from "./camp.js";
-import type { Send } from "../modules/game/actions.js";
-import { shanghaiDay } from "../modules/game/reports.js";
+import type { Send } from "../core/gameCommand.js";
+import { shanghaiDay } from "../core/gameCalendar.js";
 
 function setup(initial: number, advance = true) {
   const settings = RoleSettingValuesSchema.parse({

@@ -1,9 +1,9 @@
 import type { GameOperationReady, TeamSnapshot } from "@xyzw/contracts";
 import { growthOf, operationHero } from "@xyzw/protocol";
-import { ApiError } from "../../../plugins/errorHandler.js";
-import type { Send } from "../actions.js";
-import type { LineupObservation } from "../lineupAssets.js";
-import { stale } from "../lineupReview.js";
+import { ApiError } from "../../../core/errors.js";
+import type { Send } from "../../../core/gameCommand.js";
+import type { LineupObservation } from "./lineupAssets.js";
+import { stale } from "./lineupReview.js";
 import { lineupGrowthBudget, type GrowthDelta } from "../operations/growth.js";
 import { Blocked } from "../operations/inspection.js";
 import {

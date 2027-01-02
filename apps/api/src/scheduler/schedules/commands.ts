@@ -1,7 +1,7 @@
 import type { GameModuleKey } from "@xyzw/shared";
-import { gameDate, type Send } from "../../modules/game/actions.js";
+import { gameDate } from "../../core/gameCalendar.js";
+import { type Send, GameFailure } from "../../core/gameCommand.js";
 import { defaultPaceWait, type PaceWait } from "../../modules/game/battles.js";
-import { GameFailure } from "../gameFailure.js";
 import { taskReads } from "./report.js";
 
 const PROFILE_INTERVAL_MS = 250;

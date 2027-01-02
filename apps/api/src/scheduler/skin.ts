@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { gameDate, type Send } from "../modules/game/actions.js";
-import { flags, id, type Definitions } from "./automation/definitions.js";
-import { GameFailure } from "./gameFailure.js";
+import { gameDate } from "../core/gameCalendar.js";
+import { type Send, GameFailure } from "../core/gameCommand.js";
+import { flags, id, type Definitions } from "../config/gameRules.js";
 import type { Settings } from "./shops.js";
 import { readSkinEvent } from "./skin/event.js";
 import { prepareSkinTeam } from "./skin/team.js";

@@ -6,26 +6,21 @@ import { isNull, and, eq, desc, count } from "drizzle-orm";
 import type { Db } from "../../db/client.js";
 import { configs, runs, logs } from "../../db/schema/workbench.js";
 import { roles } from "../../db/schema/roles.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
-import { identity } from "../../plugins/auth.js";
+import type { TaskControl } from "../../ports/taskControl.js";
+import { identity } from "../../http/identity.js";
 import { dailyDefinitions } from "./dailyDefinitions.js";
-import type { WechatTransport } from "../wechat/transport.js";
+import type { HttpTransport } from "../../infrastructure/transport.js";
 import { dailyStatus, refreshDailySnapshot } from "./dailyStatus.js";
-import { shanghaiDay } from "../game/reports.js";
-import {
-  success,
-  missing,
-  conflict,
-  ApiError,
-} from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
+import { shanghaiDay } from "../../core/gameCalendar.js";
+import { success, response } from "../../http/response.js";
+import { missing, conflict, ApiError } from "../../core/errors.js";
 import { templateRoutes } from "./templates.routes.js";
 
 export function taskRoutes(
   instance: FastifyInstance,
   db: Db,
-  tasks: Scheduler,
-  transport?: WechatTransport,
+  tasks: TaskControl,
+  transport?: HttpTransport,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   templateRoutes(instance, db);

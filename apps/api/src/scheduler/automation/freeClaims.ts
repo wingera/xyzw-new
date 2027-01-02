@@ -2,19 +2,13 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../db/client.js";
 import { dailyActions } from "../../db/schema/game.js";
-import { gameDate, type Send } from "../../modules/game/actions.js";
+import { gameDate } from "../../core/gameCalendar.js";
+import { type Send, GameFailure } from "../../core/gameCommand.js";
 import { defaultPaceWait, type PaceWait } from "../../modules/game/battles.js";
 import { progressToday } from "../../modules/task-control/dailyStatus.js";
-import { GameFailure } from "../gameFailure.js";
 import type { Settings } from "../shops.js";
 import { reserveOnce } from "./reservation.js";
-import {
-  dataVersion,
-  id,
-  table,
-  uint,
-  type Definitions,
-} from "./definitions.js";
+import { dataVersion, id, table, uint, type Definitions } from "../../config/gameRules.js";
 
 type ClaimContext = {
   send: Send;

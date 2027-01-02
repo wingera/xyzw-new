@@ -1,12 +1,6 @@
 import { z } from "zod";
-import {
-  id,
-  midnight,
-  numericId,
-  slashDate,
-  table,
-  uint,
-} from "./definitions.js";
+import { id, numericId, table, uint } from "../../config/gameRules.js";
+import { midnight, slashDate } from "../../core/gameCalendar.js";
 import {
   check,
   expense,

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GameFailure } from "../gameFailure.js";
+import { GameFailure } from "../../core/gameCommand.js";
 import { taskCommands } from "./commands.js";
 import { taskFailure } from "./report.js";
 

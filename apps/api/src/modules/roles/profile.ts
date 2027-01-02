@@ -1,5 +1,5 @@
 import { scannedRoles } from "../../db/schema/game.js";
-import { ApiError } from "../../plugins/errorHandler.js";
+import { ApiError } from "../../core/errors.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../db/client.js";
@@ -11,7 +11,7 @@ import {
   rolePower,
 } from "../wechat/direct.js";
 import { storedGameRoleId } from "../wechat/roleFiles.js";
-import { readAvatarUrl } from "./avatar.js";
+import { readAvatarUrl } from "../../core/avatar.js";
 
 export function saveRoleProfile(
   db: Db,

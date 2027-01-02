@@ -12,8 +12,7 @@ import {
   parseArenaTeam,
   parseOpponent,
 } from "@xyzw/protocol";
-import { GameFailure } from "../../../scheduler/gameFailure.js";
-import type { Send } from "../actions.js";
+import { GameFailure, type Send } from "../../../core/gameCommand.js";
 
 export interface ArenaSelection {
   options: ArenaSmartBattleOptions;

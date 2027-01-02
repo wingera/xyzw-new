@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { resourceBatchPlan } from "@xyzw/contracts";
-import { gameDate, type Send } from "../modules/game/actions.js";
+import { gameDate } from "../core/gameCalendar.js";
+import { type Send, GameFailure } from "../core/gameCommand.js";
 import {
   defaultPaceWait,
   RESOURCE_CONSUME_PACE_MS,
@@ -8,7 +9,6 @@ import {
 } from "../modules/game/battles.js";
 import { readBatchBalances } from "../modules/game/resources.js";
 import { progressToday } from "../modules/task-control/dailyStatus.js";
-import { GameFailure } from "./gameFailure.js";
 import type { ReadOptions, Settings } from "./shops.js";
 
 export class ChestDenied extends Error {

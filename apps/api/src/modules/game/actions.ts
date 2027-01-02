@@ -30,16 +30,16 @@ import {
   parseSelfPet,
   resolveOpponentPet,
   parsePushStage,
-  type CommandName,
 } from "@xyzw/protocol";
 import type { Db } from "../../db/client.js";
-import { iso } from "../../plugins/auth.js";
+import type { Send } from "../../core/gameCommand.js";
+import { gameDate } from "../../core/gameCalendar.js";
 import { monthlyPeriod, monthlyStatus, readFishingProgress } from "./monthly.js";
 import { freeFishingRemaining, checkFishingBalance, returnedNormalRods } from "./fishing.js";
 import { readBatchBalances } from "./resources.js";
-import { ApiError, conflict } from "../../plugins/errorHandler.js";
+import { ApiError, conflict } from "../../core/errors.js";
 import { readProfileRoleId } from "../wechat/direct.js";
-import { safeAvatarUrl } from "../roles/avatar.js";
+import { safeAvatarUrl } from "../../core/avatar.js";
 import {
   ARENA_HELPER_PACE_MS,
   arenaLevelAllowed,
@@ -54,10 +54,6 @@ import {
 import { pushLineupSession, PushStopped } from "./pushLineups.js";
 import { recruitWeek } from "./recruitWeek.js";
 
-export type Send = (
-  command: CommandName,
-  payload?: Record<string, unknown>,
-) => Promise<unknown>;
 const object = z.record(z.string(), z.unknown());
 const number = z.int().nonnegative();
 export async function apexProgress(send: Send) {
@@ -85,8 +81,6 @@ const list = z.union([
   z.array(object),
   z.record(z.string(), object).transform((v) => Object.values(v)),
 ]);
-export const gameDate = () =>
-  iso(Date.now() + 28800000).slice(0, 10).replaceAll("-", "/");
 export async function push(
   send: Send,
   log: (message: string, category: c.PushLogCategory) => void,

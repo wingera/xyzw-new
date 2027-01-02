@@ -1,6 +1,7 @@
+import type { ReadTeam } from "../ports/taskPreviews.js";
 import { z } from "zod";
-import { dayNumber, weekStart } from "./automation/inspect.js";
-import { numericId } from "./automation/definitions.js";
+import { dayNumber, weekStart, shanghaiDay } from "../core/gameCalendar.js";
+import { numericId } from "../config/gameRules.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   CAMP_DAILY_LIMIT,
@@ -14,14 +15,12 @@ import {
   parseCampTeam,
   parseCampParticipant,
 } from "@xyzw/protocol";
-import { shanghaiDay } from "../modules/game/reports.js";
-import { iso } from "../plugins/auth.js";
-import type { Send } from "../modules/game/actions.js";
+import { iso } from "../core/time.js";
+import type { Send } from "../core/gameCommand.js";
 
 type Target = CampStrategyPreview["targets"][number];
 type Row = NonNullable<ReturnType<typeof parseCampRoster>["targets"]>[number];
 type Team = ReturnType<typeof parseCampTeam>;
-type ReadTeam = (id: number) => Promise<unknown>;
 // Reference UI estimates. Never use a missing tier or unknown node as a zero score.
 const campfire = [
   [2, 3, 4, 1, 2, 3, 1, 2, 3],

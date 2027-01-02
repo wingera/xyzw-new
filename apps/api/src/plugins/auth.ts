@@ -8,30 +8,11 @@ import {
   sessions,
   challenges,
   type Session,
-  type User,
 } from "../db/schema/auth.js";
-import { digest, randomToken } from "../modules/auth/crypto.js";
-import { unauthorized, ApiError } from "./errorHandler.js";
-import { currentPlan } from "../modules/admin/accessCodes.js";
-
-declare module "fastify" {
-  interface FastifyRequest {
-    identity: { user: User; session: Session } | null;
-    actorId: string | null;
-  }
-  interface FastifyContextConfig {
-    public?: boolean;
-    admin?: boolean;
-    recheckAfterBody?: boolean;
-    auditRead?: boolean;
-  }
-}
-
-export const iso = (ms = Date.now()) => new Date(ms).toISOString();
-export function identity(req: FastifyRequest) {
-  if (!req.identity) throw unauthorized();
-  return req.identity;
-}
+import { digest, randomToken } from "../infrastructure/crypto.js";
+import { unauthorized, ApiError } from "../core/errors.js";
+import { iso } from "../core/time.js";
+import { currentPlan } from "../db/userPlan.js";
 
 export function createSessions(db: Db, env: Env) {
   const secure = env.NODE_ENV === "production";

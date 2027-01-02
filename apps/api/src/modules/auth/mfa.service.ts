@@ -13,9 +13,9 @@ import {
   users,
   type User,
 } from "../../db/schema/auth.js";
-import { iso } from "../../plugins/auth.js";
-import { conflict, invalid } from "../../plugins/errorHandler.js";
-import { digest, seal, unseal } from "./crypto.js";
+import { iso } from "../../core/time.js";
+import { conflict, invalid } from "../../core/errors.js";
+import { digest, seal, unseal } from "../../infrastructure/crypto.js";
 
 export function createMfa(db: Db, env: Env) {
   const key = env.TOKEN_ENCRYPTION_KEY;

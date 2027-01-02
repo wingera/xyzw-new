@@ -6,9 +6,9 @@ import type { Db } from "../../db/client.js";
 import { bins } from "../../db/schema/workbench.js";
 import { scannedRoles } from "../../db/schema/game.js";
 import { roles, type Role } from "../../db/schema/roles.js";
-import { conflict } from "../../plugins/errorHandler.js";
-import { iso } from "../../plugins/auth.js";
-import { digest, sealBytes, unsealBytes } from "../auth/crypto.js";
+import { conflict } from "../../core/errors.js";
+import { iso } from "../../core/time.js";
+import { digest, sealBytes, unsealBytes } from "../../infrastructure/crypto.js";
 import {
   directIdentifier as identifier,
   gameRoleId,

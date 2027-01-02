@@ -1,4 +1,4 @@
-import { automationDefinitions, type Definitions } from "./automation/definitions.js";
+import { automationDefinitions, type Definitions } from "../config/gameRules.js";
 import { z } from "zod";
 import { benefitKeys, BenefitUnconfirmed, claimBenefit } from "./automation/benefits.js";
 import { claimCodex, collectJar, JarDenied, refillJar } from "./automation/freeClaims.js";
@@ -10,9 +10,10 @@ import { fillMonthly, monthlyPeriod } from "../modules/game/monthly.js";
 import { freeArenaRemaining, InvalidArenaArea, type PaceWait } from "../modules/game/battles.js";
 import { ChestDenied, openDailyChests } from "./dailyChests.js";
 import type { Db } from "../db/client.js";
-import { gameDate, runScheduledResource, type Send } from "../modules/game/actions.js";
+import { gameDate, shanghaiDay } from "../core/gameCalendar.js";
+import { runScheduledResource } from "../modules/game/actions.js";
+import { type Send, GameFailure } from "../core/gameCommand.js";
 import { dream } from "../modules/game/helpers.js";
-import { shanghaiDay } from "../modules/game/reports.js";
 import {
   buyDreamItems, dreamRequested, dreamOptions, openDreamSession,
   weirdTowerSteps,
@@ -27,7 +28,7 @@ import {
 import { genieKeys, runGenie } from "./genie.js";
 import { runSkin, SkinFightUnconfirmed, type SkinReservation } from "./skin.js";
 import { runStay, stayKeys } from "./stay.js";
-import { GameFailure, unavailableReward } from "./gameFailure.js";
+import { unavailableReward } from "./optionalRewards.js";
 import { readAssets } from "../modules/game/resources.js";
 import { recordDailyOutcome } from "../modules/task-control/dailyStatus.js";
 import { claimAchievements } from "./achievements.js";

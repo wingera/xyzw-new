@@ -1,53 +1,32 @@
-import { createHash, randomUUID } from "node:crypto";
+import type { RoleImportStore } from "./roles.service.js";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { and, asc, eq, isNull, lte } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
-import { H5_BIN_MAX_BYTES } from "@xyzw/protocol";
 import type { GameProtocolAdapter } from "@xyzw/shared";
 import type { Env } from "../../config/env.js";
 import type { Db } from "../../db/client.js";
-import { roles as roleTable, type Role } from "../../db/schema/roles.js";
-import { bindings, scannedRoles } from "../../db/schema/game.js";
-import { bins } from "../../db/schema/workbench.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
-import { identity, iso, type Sessions } from "../../plugins/auth.js";
-import {
-  ApiError,
-  success,
-  missing,
-  conflict,
-} from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
-import { upload, multipartOptions } from "../bins/bins.routes.js";
+import type { ImportAccess } from "../../ports/taskControl.js";
+import { identity } from "../../http/identity.js";
+import type { Sessions } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
+import { ApiError, missing, conflict } from "../../core/errors.js";
+import { success, response } from "../../http/response.js";
+import { upload, multipartOptions, readBinBatch } from "../../http/binUpload.js";
 import multipart from "@fastify/multipart";
-import { seal, unseal, sealBytes, unsealBytes } from "../auth/crypto.js";
-import { h5Identity } from "../game/h5Bin.js";
+import { unsealBytes } from "../../infrastructure/crypto.js";
 import { paused, readSettings } from "./settings.js";
 import {
   AccountExchangeError,
-  accountBin,
   createQrCode,
-  currentGameProfile,
   exchangeLogin,
   GameResponseError,
   listGameRoles,
   pollQrCode,
-  roleLoginToken,
-  type DirectRole,
 } from "../wechat/direct.js";
-import {
-  binMetadata,
-  accountDigest,
-  linkRoleFile,
-  matchingRoleFiles,
-  recordScanIdentity,
-  refreshScannedBin,
-  sameImportedRole,
-  saveScannedBin,
-} from "../wechat/roleFiles.js";
-import { previewContext, type BinPreview } from "../wechat/binPreview.js";
+import { accountDigest } from "../wechat/roleFiles.js";
+import { previewContext } from "../wechat/binPreview.js";
 import {
   binImportConflict,
   previewStandaloneBatchBins,
@@ -55,24 +34,18 @@ import {
   type BinImportSession,
   type DirectAccount,
 } from "../wechat/binDirect.js";
-import { secureTransport, type WechatTransport } from "../wechat/transport.js";
+import type { HttpTransport } from "../../infrastructure/transport.js";
 import {
   checkHost,
   validated,
   unavailable,
   upstreamError,
   type Exchange,
-} from "./remote.js";
+} from "../../infrastructure/remote.js";
+import { external, grant, type Entry } from "./imports/model.js";
+import { createImportProvider } from "./imports/provider.js";
+import { createRoleImporter } from "./imports/roleImport.service.js";
 
-const external = c.CreateRoleRequestSchema.omit({
-  autoTaskEnabled: true,
-}).strict();
-const grant = z.string().min(16).max(4096);
-const binding = z.strictObject({
-  grant,
-  id: c.AuthorizedRoleSchema.shape.id,
-  origin: z.url(),
-});
 type Scan = {
   session: string;
   expiresAt: string;
@@ -83,23 +56,18 @@ type Scan = {
   approved: boolean;
   releaseScan?: () => void;
   failure?: string;
-  preview?: BinPreview;
-  direct?: {
-    combUser: Record<string, unknown>;
-    roles: Map<string, DirectRole>;
-  };
+  direct?: DirectAccount;
 };
 export function importRoutes(
   instance: FastifyInstance,
   db: Db,
   env: Env,
   adapter: GameProtocolAdapter,
-  tasks: Scheduler,
+  tasks: ImportAccess,
   auth: Sessions,
   exchange: Exchange,
-  wechatTransport: WechatTransport,
-  insert: (owner: string, input: c.CreateRoleRequest) => Role | undefined,
-  summary: (role: Role) => c.RoleSummary,
+  wechatTransport: HttpTransport,
+  { insert, summary }: RoleImportStore,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const headers = c.CsrfHeaderSchema.loose(),
@@ -129,22 +97,19 @@ export function importRoutes(
       return success(req, summary(row));
     },
   );
-  function fitName(label: string, suffix = "") {
-    const tail = suffix.slice(-48).replace(/^[\uDC00-\uDFFF]/u, "");
-    return (
-      label
-        .trim()
-        .slice(0, 64 - tail.length)
-        .replace(/[\uD800-\uDBFF]$/u, "")
-        .trimEnd() + tail
-    );
-  }
   const scans = new Map<string, Scan>();
   const binPreviews = new Map<string, BinImportSession>();
   const base = "/api/v1/wechat-proxy",
     byId = base + "/:scanId",
     params = c.ScanParamsSchema;
   const origin = env.AUTHORIZED_GAME_ORIGIN;
+  const { provider, sameOrigin, authorize, servers } = createImportProvider(
+    origin, env.AUTHORIZED_GAME_KEY, exchange,
+  );
+  const { save, bindingFor, providerRoles, exchangeRoleEntry, readLinkedServers } = createRoleImporter({
+    db, key: env.TOKEN_ENCRYPTION_KEY, origin, tasks, log: app.log,
+    adapter, wechatTransport, insert, summary,
+  });
   // A configured authorization service stays authoritative. Otherwise the
   // built-in WeChat/Hortor scan chain handles the flow directly.
   const directScan = !origin && env.WECHAT_DIRECT_SCAN;
@@ -165,26 +130,6 @@ export function importRoutes(
         supportsRescanRenewal: directScan,
       }),
   );
-  function provider<S extends z.ZodType>(
-    path: string,
-    body: object,
-    schema: S,
-  ) {
-    if (!origin || !env.AUTHORIZED_GAME_KEY) throw unavailable();
-    const url = new URL(path, origin);
-    checkHost(url, [new URL(origin).hostname]);
-    return validated(exchange(url, body, env.AUTHORIZED_GAME_KEY), schema);
-  }
-  function sameOrigin(value: string) {
-    const url = new URL(value);
-    return (
-      url.origin === origin &&
-      !url.username &&
-      !url.password &&
-      !url.hash &&
-      !url.search
-    );
-  }
   const cleanup = setInterval(() => {
     const now = iso();
     for (const [id, s] of scans) if (s.expiresAt <= now) scans.delete(id);
@@ -356,338 +301,6 @@ export function importRoutes(
       return success(req, { items });
     },
   );
-  async function authorize(
-    data: z.infer<typeof c.AuthorizedRolesSchema> & { grant: string },
-    ids: string[],
-    template: string,
-  ) {
-    const selected = ids.map((id) => {
-      const role = data.items.find((r) => r.id === id);
-      if (!role) throw conflict();
-      return role;
-    });
-    const result = await provider(
-      "/roles/authorize",
-      { grant: data.grant, ids },
-      z.strictObject({
-        items: z
-          .array(
-            z.strictObject({
-              id: c.AuthorizedRoleSchema.shape.id,
-              rawToken: external.shape.rawToken,
-            }),
-          )
-          .max(100),
-      }),
-    );
-    if (!origin) throw unavailable();
-    const issued = new Map(result.items.map((r) => [r.id, r.rawToken]));
-    if (issued.size !== ids.length || result.items.length !== ids.length)
-      throw upstreamError();
-    return selected.map(({ id, server, name, power }) => {
-      const rawToken = issued.get(id);
-      if (!rawToken) throw upstreamError();
-      const label = template.replace(/\{(server|name)\}/g, (_, key: string) =>
-        key === "server" ? server : name,
-      );
-      return {
-        id,
-        power,
-        input: external.parse({ name: fitName(label), server, rawToken }),
-        bind: { grant: data.grant, origin: origin! },
-      };
-    });
-  }
-  type Entry = {
-    id: string;
-    input: c.CreateRoleRequest;
-    avatarUrl?: string | null;
-    power?: number | null;
-    upload?: { filename: string; bytes: Buffer };
-    bind?: { grant: string; origin: string };
-    bin?: Buffer;
-    renew?: Pick<Role, "id" | "encrypted">;
-    direct?: DirectAccount;
-  };
-  function checkRoleAvailable(owner: string, gameRoleId: string) {
-    const existing = db
-      .select({ role: roleTable, serverId: scannedRoles.serverId })
-      .from(roleTable)
-      .innerJoin(scannedRoles, eq(scannedRoles.roleId, roleTable.id))
-      .where(
-        and(
-          eq(roleTable.userId, owner),
-          isNull(roleTable.deletedAt),
-          eq(scannedRoles.gameRoleId, gameRoleId),
-        ),
-      )
-      .all();
-    for (const { role } of existing) {
-      const state = tasks.h5State(role);
-      if (state === "paused") binImportConflict(app.log, "role_paused", { state });
-      if (state !== "ready") binImportConflict(app.log, "role_busy", { state });
-    }
-    return existing;
-  }
-
-  function hasMatchingLinkedBin(key: string, role: Role) {
-    const linked = and(eq(bins.userId, role.userId), eq(bins.roleId, role.id));
-    const files = db
-      .select({ id: bins.id, size: bins.sizeBytes })
-      .from(bins)
-      .where(and(linked, lte(bins.sizeBytes, H5_BIN_MAX_BYTES)))
-      .orderBy(asc(isNull(bins.scanGameRoleId)), bins.id)
-      .limit(100)
-      .all();
-    let remaining = H5_BIN_MAX_BYTES;
-    for (const { id, size } of files) {
-      if (size > remaining) continue;
-      remaining -= size;
-      if (h5Identity(db, key, role, { binId: id }).state === "matched")
-        return true;
-    }
-    return false;
-  }
-
-  // Provider selection IDs are scoped to the issuing origin and grant, not game role IDs.
-  function providerRoles(owner: string, grant: string) {
-    const matches = new Map<string, string>();
-    const candidates = db
-      .select({ id: roleTable.id, encrypted: bindings.encrypted })
-      .from(bindings)
-      .innerJoin(roleTable, eq(roleTable.id, bindings.roleId))
-      .where(and(eq(roleTable.userId, owner), isNull(roleTable.deletedAt)))
-      .all();
-    for (const candidate of candidates) {
-      const linked = binding.parse(
-        JSON.parse(
-          unseal(
-            env.TOKEN_ENCRYPTION_KEY,
-            "binding:" + owner + ":" + candidate.id,
-            candidate.encrypted,
-          ),
-        ),
-      );
-      if (linked.origin !== origin || linked.grant !== grant) continue;
-      if (matches.has(linked.id)) throw conflict();
-      matches.set(linked.id, candidate.id);
-    }
-    return matches;
-  }
-  function save(owner: string, entries: Entry[], defaultDirect?: Scan["direct"]) {
-    const saved = db.transaction(
-      () => {
-        const key = env.TOKEN_ENCRYPTION_KEY;
-        const filesByAccount = new Map<DirectAccount, ReturnType<typeof matchingRoleFiles>>();
-        const matchFiles = (src: DirectAccount) => {
-          let cached = filesByAccount.get(src);
-          if (!cached) {
-            cached = matchingRoleFiles(db, key, owner, src);
-            filesByAccount.set(src, cached);
-          }
-          return cached;
-        };
-        const active = and(
-          eq(roleTable.userId, owner),
-          isNull(roleTable.deletedAt),
-        );
-        const existing = db
-          .select({
-            id: roleTable.id,
-            server: roleTable.server,
-            name: roleTable.name,
-            gameRoleId: roleTable.gameRoleId,
-          })
-          .from(roleTable)
-          .where(active)
-          .all();
-        const names = new Set(
-          existing.map((r) => JSON.stringify([r.server, r.name])),
-        );
-        const issued = entries[0]?.bind;
-        const linked = issued ? providerRoles(owner, issued.grant) : undefined;
-        return entries.map(
-          ({ id, input, bind, avatarUrl, bin, power, upload, renew, direct: entryDirect }) => {
-            const direct = entryDirect ?? defaultDirect;
-            const account = direct
-              ? accountDigest(key, owner, direct.combUser.uid)
-              : null;
-            const selected = direct?.roles.get(id);
-            const providerRole = linked?.get(id);
-            const slot = selected ? Math.floor(selected.serverId / 1_000_000) : undefined;
-            const previous = selected
-              ? sameImportedRole(db, key, owner, input, selected, account, (reason) =>
-                  binImportConflict(app.log, reason, { slot }),
-                )
-              : providerRole
-                ? tasks.role(owner, providerRole)
-                : undefined;
-            // Only an explicit rescan of a previously verified identity can
-            // rotate its credential. Recheck after the asynchronous login.
-            if (
-              renew &&
-              (!selected ||
-                previous?.id !== renew.id ||
-                previous.encrypted !== renew.encrypted ||
-                (previous.gameRoleId && previous.gameRoleId !== selected.id) ||
-                tasks.h5State(previous) !== "ready")
-            )
-              binImportConflict(app.log, "renew_state_changed", { slot });
-            if (selected && !previous && existing.some((r) => r.gameRoleId === id))
-              binImportConflict(app.log, "existing_role_server_conflict", { slot });
-            let name = input.name;
-            for (
-              let index = 1;
-              names.has(JSON.stringify([input.server, name]));
-              index++
-            ) {
-              name = fitName(
-                input.name,
-                selected
-                  ? ` · ${id.slice(-32)}${index === 1 ? "" : `-${index}`}`
-                  : ` · ${index + 1}`,
-              );
-            }
-            const role = previous
-              ? undefined
-              : insert(owner, { ...input, name });
-            const target = previous ?? role;
-            if (!target) throw conflict();
-            names.add(JSON.stringify([target.server, target.name]));
-            if (selected || Number.isSafeInteger(power))
-              db.update(roleTable)
-                .set({
-                  encrypted: renew
-                    ? seal(
-                        key,
-                        "role:" + owner + ":" + target.id,
-                        input.rawToken,
-                      )
-                    : undefined,
-                  gameRoleId: selected?.id,
-                  power:
-                    Number.isSafeInteger(power) && power != null && power >= 0
-                      ? power
-                      : undefined,
-                  avatarUrl: avatarUrl ?? undefined,
-                })
-                .where(and(active, eq(roleTable.id, target.id)))
-                .run();
-            const refreshedTarget = selected ? { ...target, gameRoleId: selected.id } : target;
-            if (direct && selected && bin) {
-              const unique = [...direct.roles.values()].filter((c) => c.serverId === selected.serverId).length === 1;
-              recordScanIdentity(db, refreshedTarget, selected, unique ? account : null);
-              let linkedExisting = false;
-              if (!hasMatchingLinkedBin(key, refreshedTarget)) {
-                if (upload) {
-                  const fileId = randomUUID();
-                  const meta = binMetadata(key, owner, upload.bytes);
-                  db.insert(bins)
-                    .values({
-                      id: fileId, userId: owner, roleId: refreshedTarget.id, filename: upload.filename,
-                      sizeBytes: upload.bytes.length, sha256: createHash("sha256").update(upload.bytes).digest("hex"),
-                      uploadedAt: iso(), encrypted: sealBytes(key, "bin:" + owner + ":" + fileId, upload.bytes),
-                      ...(!meta.fileAccount && !meta.declaredRoleId ? { scanGameRoleId: selected.id } : {}),
-                      ...meta,
-                    })
-                    .run();
-                  const checked = h5Identity(db, key, refreshedTarget, { binId: fileId });
-                  if (checked.state !== "matched")
-                    binImportConflict(app.log, "upload_identity_unmatched", { fileState: checked.state, slot });
-                } else if (linkRoleFile(db, refreshedTarget, matchFiles(direct).get(id))) linkedExisting = true;
-                else saveScannedBin(db, key, refreshedTarget, selected.id, bin);
-              }
-              if (renew || linkedExisting) refreshScannedBin(db, key, refreshedTarget, selected, bin);
-            }
-            if (role && bind) {
-              const encrypted = seal(
-                env.TOKEN_ENCRYPTION_KEY,
-                "binding:" + owner + ":" + role.id,
-                JSON.stringify({ grant: bind.grant, id, origin: bind.origin }),
-              );
-              db.insert(bindings).values({ roleId: role.id, encrypted }).run();
-            }
-            const status: c.RoleImportOutcome["status"] = role
-              ? "imported"
-              : renew
-                ? "renewed"
-                : "skipped";
-            return {
-              created: role,
-              outcome: { candidateId: id, roleId: target.id, status },
-            };
-          },
-        );
-      },
-      { behavior: "immediate" },
-    );
-    const created = saved.flatMap(({ created }) => (created ? [created] : []));
-    created.forEach(tasks.roleChanged);
-    return {
-      items: created.map(summary),
-      importedCount: created.length,
-      skippedCount: saved.length - created.length,
-      outcomes: saved.map(({ outcome }) => outcome),
-    };
-  }
-  async function exchangeRoleEntry(
-    owner: string,
-    account: DirectAccount,
-    role: DirectRole,
-    template: string,
-    buffers: Buffer[],
-    recheck: () => void,
-    renewScanned: boolean,
-  ): Promise<Entry> {
-    recheck();
-    const saved = renewScanned
-      ? checkRoleAvailable(owner, role.id).find((r) => r.serverId === role.serverId)?.role
-      : undefined;
-    let avatarUrl: string | null = null;
-    const bin = accountBin(account.combUser, role.serverId);
-    buffers.push(bin);
-    const rawToken = await roleLoginToken(
-      wechatTransport,
-      bin,
-      role.serverId,
-      role.id,
-      async (login, returnedId) => {
-        if (returnedId && account.roles.has(returnedId)) return returnedId;
-        recheck();
-        checkRoleAvailable(owner, role.id);
-        let verifyReason: string | undefined;
-        const profile = await currentGameProfile(adapter, login, role.serverId, (diag) => {
-          verifyReason = diag.label;
-          app.log.warn({ event: "wechat.direct.verify_failed", ...diag });
-        });
-        avatarUrl = profile?.avatarUrl ?? null;
-        return { roleId: profile?.gameRoleId, reason: verifyReason };
-      },
-      {
-        allowMergedServer: true,
-        onDiagnostic: (diag) => app.log.warn({ event: "wechat.direct.authuser_failed", ...diag }),
-      },
-    );
-    const label = template.replace(/\{(server|name)\}/g, (_, key: string) =>
-      key === "server" ? role.server : role.name,
-    );
-    const sameName = [...account.roles.values()].some(
-      (other) => other.server === role.server && other.name === role.name && other.id !== role.id,
-    );
-    return {
-      id: role.id,
-      renew: saved && { id: saved.id, encrypted: saved.encrypted },
-      avatarUrl,
-      power: role.power,
-      bin,
-      direct: account,
-      input: external.parse({
-        name: fitName(label, sameName ? " · " + role.id : ""),
-        server: role.server,
-        rawToken,
-      }),
-    };
-  }
   async function directEntries(
     req: FastifyRequest,
     id: string,
@@ -798,7 +411,7 @@ export function importRoutes(
         requireDirectBin();
         const current = auth.current(req);
         const { preview, result } = await previewStandaloneBatchBins({
-          req,
+          readBatch: (visit) => readBinBatch(req, visit),
           key: env.TOKEN_ENCRYPTION_KEY,
           owner: current.user.id,
           session: current.session.id,
@@ -947,20 +560,6 @@ export function importRoutes(
   );
   const roleBase = "/api/v1/game/roles/:roleId",
     roleParams = c.RoleParamsSchema;
-  function bindingFor(owner: string, id: string) {
-    const row = db.select().from(bindings).where(eq(bindings.roleId, id)).get();
-    if (!row) return;
-    const account = binding.parse(
-      JSON.parse(
-        unseal(
-          env.TOKEN_ENCRYPTION_KEY,
-          "binding:" + owner + ":" + id,
-          row.encrypted,
-        ),
-      ),
-    );
-    return account.origin === origin ? account : undefined;
-  }
   function bound(req: FastifyRequest, id: string) {
     const owner = auth.current(req).user.id;
     const role = tasks.role(owner, id);
@@ -972,37 +571,9 @@ export function importRoutes(
   }
   function directServers(req: FastifyRequest, id: string) {
     const owner = auth.current(req).user.id;
-    const current = tasks.role(owner, id);
-    const scanRow = db
-      .select()
-      .from(scannedRoles)
-      .where(eq(scannedRoles.roleId, id))
-      .get();
-    if (!scanRow) return;
-    if (
-      !directScan ||
-      !scanRow.accountDigest ||
-      paused(readSettings(db, current))
-    )
-      throw conflict();
-    const rows = db
-      .select({
-        role: roleTable,
-        id: scannedRoles.gameRoleId,
-        serverId: scannedRoles.serverId,
-      })
-      .from(roleTable)
-      .innerJoin(scannedRoles, eq(roleTable.id, scannedRoles.roleId))
-      .where(
-        and(
-          eq(roleTable.userId, owner),
-          isNull(roleTable.deletedAt),
-          eq(scannedRoles.accountDigest, scanRow.accountDigest),
-        ),
-      )
-      .limit(c.MAX_AUTHORIZED_ROLES + 1)
-      .all();
-    if (rows.length > c.MAX_AUTHORIZED_ROLES) throw conflict();
+    const source = readLinkedServers(owner, id, directScan);
+    if (!source) return;
+    const { rows, scanRow } = source;
     const pair = freshDirect(req);
     const live = pair?.[1].direct;
     const approved =
@@ -1031,8 +602,6 @@ export function importRoutes(
         }));
     return { owner, rows, approved, items };
   }
-  const servers = (account: z.infer<typeof binding>) =>
-    provider("/roles/list", { grant: account.grant }, c.AuthorizedRolesSchema);
   app.get(
     roleBase + "/servers",
     {

@@ -16,12 +16,15 @@
   "scripts": {
     "dev:web": "npm -w @xyzw/web run dev",
     "dev:api": "npm -w @xyzw/api run dev",
-    "build": "npm -w @xyzw/shared run build && npm -w @xyzw/contracts run build && npm -w @xyzw/protocol run build && npm -w @xyzw/web run build && npm -w @xyzw/api run build",
-    "build:web": "npm -w @xyzw/web run build",
-    "build:api": "npm -w @xyzw/api run build",
-    "typecheck": "tsc -p scripts/tsconfig.json && npm -w @xyzw/shared run typecheck && npm -w @xyzw/contracts run typecheck && npm -w @xyzw/protocol run typecheck && npm -w @xyzw/web run typecheck && npm -w @xyzw/api run typecheck",
-    "test": "node --test scripts/sourceRelease.test.ts scripts/structureCheck.test.ts deploy/h5Dev.test.ts && npm --workspaces --if-present run test",
+    "build:common": "npm -w @xyzw/shared run build && npm -w @xyzw/contracts run build",
+    "build:packages": "npm run build:common && npm -w @xyzw/protocol run build",
+    "build": "npm run build:packages && npm -w @xyzw/web run build && npm -w @xyzw/api run build",
+    "build:web": "npm run build:common && npm -w @xyzw/web run build",
+    "build:api": "npm run build:packages && npm -w @xyzw/api run build",
+    "typecheck": "npm run build:packages && tsc -p scripts/tsconfig.json && npm -w @xyzw/web run typecheck && npm -w @xyzw/api run typecheck",
+    "test": "npm run build:packages && node --test scripts/sourceRelease.test.ts scripts/structureCheck.test.ts deploy/h5Dev.test.ts && npm --workspaces --if-present run test",
     "check:structure": "node scripts/structureCheck.ts",
+    "deps:report": "node scripts/dependencyGraph.ts",
     "release:check": "node scripts/sourceRelease.ts check",
     "release:source": "node scripts/sourceRelease.ts archive",
     "lint": "npm --workspaces --if-present run lint",
@@ -33,6 +36,10 @@
     }
   },
   "devDependencies": {
-    "drizzle-kit": "^0.31.1"
+    "@types/node": "^24.0.0",
+    "@xyzw/contracts": "*",
+    "@xyzw/shared": "*",
+    "drizzle-kit": "^0.31.1",
+    "typescript": "^7.1.2"
   }
 }

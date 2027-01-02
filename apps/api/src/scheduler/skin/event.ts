@@ -1,7 +1,14 @@
 import { z } from "zod";
-import type { Send } from "../../modules/game/actions.js";
-import { shanghaiDay } from "../../modules/game/reports.js";
-import { dataVersion, id, ruleView, table, type Definitions, type Rules } from "../automation/definitions.js";
+import type { Send } from "../../core/gameCommand.js";
+import { shanghaiDay } from "../../core/gameCalendar.js";
+import {
+  dataVersion,
+  id,
+  ruleView,
+  table,
+  type Definitions,
+  type Rules,
+} from "../../config/gameRules.js";
 
 const hours = z.object({
   actMultiTowerDailyStartTime: z.int().min(0).max(23),

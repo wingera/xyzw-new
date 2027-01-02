@@ -1,19 +1,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import type { z } from "zod";
 import * as c from "@xyzw/contracts";
 import type { Env } from "../../config/env.js";
 import type { Db } from "../../db/client.js";
-import { identity, type Sessions } from "../../plugins/auth.js";
-import { invalid, success } from "../../plugins/errorHandler.js";
+import { identity } from "../../http/identity.js";
+import type { Sessions } from "../../plugins/auth.js";
+import { invalid } from "../../core/errors.js";
+import { response, success } from "../../http/response.js";
 import { authService } from "./auth.service.js";
 import { passwordReset, type Deliver } from "./passwordReset.service.js";
-
-export const response = <T extends z.ZodType>(schema: T) => ({
-  200: c.createSuccessSchema(schema),
-  "4xx": c.ApiErrorBodySchema,
-  "5xx": c.ApiErrorBodySchema,
-});
 
 export function authRoutes(
   instance: FastifyInstance,
@@ -24,8 +19,8 @@ export function authRoutes(
   deliver?: Deliver,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
-  const auth = authService(db, env, sessions);
-  const reset = passwordReset(db, env, sessions, deliver);
+  const auth = authService(db, env, sessions.issue);
+  const reset = passwordReset(db, env, sessions.revokeAll, deliver);
   const config = (isPublic = false, max = 10) => ({
     public: isPublic,
     rateLimit: { max, timeWindow: "1 minute" },

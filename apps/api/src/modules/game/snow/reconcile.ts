@@ -10,7 +10,7 @@ import {
 } from "@xyzw/contracts";
 import type { Db } from "../../../db/client.js";
 import { operations, snowBatches } from "../../../db/schema/game.js";
-import { iso } from "../../../plugins/auth.js";
+import { iso } from "../../../core/time.js";
 import { tierGains, finishAfterReadback } from "./claims.js";
 import { cacheSnowItems, snowAction } from "./statistics.js";
 

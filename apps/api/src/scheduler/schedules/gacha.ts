@@ -2,8 +2,8 @@ import { and, eq, gte, isNull, like, lt } from "drizzle-orm";
 import type { Db } from "../../db/client.js";
 import { dailyActions } from "../../db/schema/game.js";
 import { logs, runs } from "../../db/schema/workbench.js";
-import { shanghaiDay } from "../../modules/game/reports.js";
-import { iso } from "../../plugins/auth.js";
+import { shanghaiDay } from "../../core/gameCalendar.js";
+import { iso } from "../../core/time.js";
 import { scheduleLogPrefix } from "./plan.js";
 
 export const gachaKey = "event.gachaWorkshop";

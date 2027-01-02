@@ -14,7 +14,7 @@ import {
   formatPowerCompact,
   formatPowerDisplay,
 } from "@/features/game/rankings";
-import type { HeroCultivationFields } from "@/features/game/rankings/duelMetrics";
+import type { SparringFormationHero } from "@/features/game/rankings/duelMetrics";
 import {
   CorsAvatarImage,
   getFactionStyle,
@@ -33,16 +33,8 @@ export {
   SideCultivationBadges,
   SparringPetStrip,
   type OpponentFormationBoardProps,
+  type SparringFormationHero,
 };
-
-export interface SparringFormationHero extends HeroCultivationFields {
-  slot: number;
-  heroId: number;
-  name?: string | null;
-  level?: number;
-  power?: string;
-  skinId?: number;
-}
 
 /**
  * 5v5 Sparring Formation Arena (Left Emerald Self vs Right Crimson Opponent,

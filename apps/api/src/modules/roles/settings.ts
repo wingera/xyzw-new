@@ -10,7 +10,7 @@ import {
 import type { Db } from "../../db/client.js";
 import { settings } from "../../db/schema/persistence.js";
 import type { Role } from "../../db/schema/roles.js";
-import { iso } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
 
 type SettingsOwner = Pick<Role, "id" | "createdAt">;
 const readers = new WeakMap<Db, ReturnType<typeof createReader>>();

@@ -5,10 +5,11 @@ import { isNull, and, eq, inArray } from "drizzle-orm";
 import type { Db } from "../../db/client.js";
 import { roles } from "../../db/schema/roles.js";
 import { settings } from "../../db/schema/persistence.js";
-import { identity, iso } from "../../plugins/auth.js";
-import { success, ApiError, missing } from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
+import { identity } from "../../http/identity.js";
+import { iso } from "../../core/time.js";
+import { success, response } from "../../http/response.js";
+import { ApiError, missing } from "../../core/errors.js";
+import type { RoleLifecycle } from "../../ports/taskControl.js";
 import {
   paused,
   readSettings,
@@ -19,7 +20,7 @@ import {
 export function settingsRoutes(
   instance: FastifyInstance,
   db: Db,
-  tasks: Scheduler,
+  tasks: Omit<RoleLifecycle, "unschedule">,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const headers = c.CsrfHeaderSchema.loose(),

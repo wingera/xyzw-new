@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { defaultCampStrategy, RoleSettingValuesSchema } from "@xyzw/contracts";
 import { commands } from "@xyzw/protocol";
-import type { Send } from "../modules/game/actions.js";
+import type { Send } from "../core/gameCommand.js";
 import { runCamp } from "./camp.js";
 
 function setup(t: TestContext) {

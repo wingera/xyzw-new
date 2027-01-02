@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { gameDate, type Send } from "../../modules/game/actions.js";
+import { gameDate, midnight } from "../../core/gameCalendar.js";
+import type { Send } from "../../core/gameCommand.js";
 import { signIn } from "../dailyState.js";
 import type { Settings } from "../shops.js";
-import { midnight, uint } from "./definitions.js";
+import { uint } from "../../config/gameRules.js";
 
 export const benefitKeys = [
   "daily.loginReward",

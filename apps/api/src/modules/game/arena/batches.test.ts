@@ -7,7 +7,7 @@ import { operations, resourceBatches } from "../../../db/schema/game.js";
 import {
   executeResourceBatch,
   newResourceBatch,
-} from "../resourceBatchExecution.js";
+} from "../resources/resourceBatchExecution.js";
 
 const smart = {
   teamId: 4,

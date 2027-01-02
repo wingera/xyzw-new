@@ -1,4 +1,4 @@
-import { upstreamError } from "../roles/remote.js";
+import { upstreamError } from "../../infrastructure/remote.js";
 
 // The Hortor login endpoint expects a legacy obfuscated JSON body: base64,
 // XOR against a key derived from this shuffled table, then base64 again. The

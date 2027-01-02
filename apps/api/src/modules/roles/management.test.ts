@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import * as c from "@xyzw/contracts";
 import { createStubProtocolAdapter } from "@xyzw/shared";
 import { account, env, fixture, key } from "../../test/client.js";
-import { shanghaiDay } from "../game/reports.js";
+import { shanghaiDay } from "../../core/gameCalendar.js";
 
 test("owner sorting, trash, restore conflicts and permanent removal keep inactive roles out of all plans", async (t) => {
   const client = fixture(t),

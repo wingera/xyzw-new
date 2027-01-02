@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import * as c from "@xyzw/contracts";
 import { arenaFixture, arenaNow, deferred } from "../../../test/arena.js";
 import { resourceBatches } from "../../../db/schema/game.js";
-import { newResourceBatch } from "../resourceBatchExecution.js";
+import { newResourceBatch } from "../resources/resourceBatchExecution.js";
 import { defaultPaceWait } from "../battles.js";
 
 test("a free arena win persists before a stop and unblocks a new request without replay", async (t) => {

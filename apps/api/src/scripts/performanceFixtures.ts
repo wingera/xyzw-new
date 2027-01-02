@@ -8,12 +8,12 @@ import { samples } from "../db/schema/game.js";
 import { roles } from "../db/schema/roles.js";
 import { settings } from "../db/schema/persistence.js";
 import { configs } from "../db/schema/workbench.js";
-import { digest as accessDigest } from "../modules/auth/crypto.js";
+import { digest as accessDigest } from "../infrastructure/crypto.js";
 import { AssetCatalog } from "../modules/game-assets/catalog.js";
 import { digest, storageRoot } from "../modules/game-assets/files.js";
 import { GameFileCache } from "../modules/game-assets/fileCache.js";
-import { iso } from "../plugins/auth.js";
-import { automationDefinitions } from "../scheduler/automation/definitions.js";
+import { iso } from "../core/time.js";
+import { automationDefinitions } from "../config/gameRules.js";
 import { key } from "../test/client.js";
 import { put, sampleTarget } from "../test/gameAssets.js";
 

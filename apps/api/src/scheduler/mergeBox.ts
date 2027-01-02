@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { RoleSettingValues } from "@xyzw/contracts";
-import type { Send } from "../modules/game/actions.js";
-import { shanghaiDay } from "../modules/game/reports.js";
+import type { Send } from "../core/gameCommand.js";
+import { shanghaiDay } from "../core/gameCalendar.js";
 import type { TowerStepRunner } from "./dungeon.js";
 
 const uint = z.int().nonnegative();

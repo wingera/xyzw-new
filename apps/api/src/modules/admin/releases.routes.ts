@@ -7,10 +7,11 @@ import * as c from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
 import { users } from "../../db/schema/auth.js";
 import { notifications, releases } from "../../db/schema/persistence.js";
-import { identity, iso } from "../../plugins/auth.js";
-import { accountRateLimit } from "../../plugins/security.js";
-import { conflict, success, missing } from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
+import { identity } from "../../http/identity.js";
+import { iso } from "../../core/time.js";
+import { accountRateLimit } from "../../http/rateLimit.js";
+import { conflict, missing } from "../../core/errors.js";
+import { success, response } from "../../http/response.js";
 import type { Hub } from "../../realtime/hub.js";
 
 type Release = typeof releases.$inferSelect;

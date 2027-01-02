@@ -1,107 +1,57 @@
-import { commandFailure, GameFailure } from "./gameFailure.js";
-import { taskFailure } from "./schedules/report.js";
-import { taskCommands } from "./schedules/commands.js";
-import { runExtras } from "./automation/extras.js";
-import { reserveOnce } from "./automation/reservation.js";
-import { torchSession } from "./automation/torch.js";
-import { readAutomation } from "../modules/roles/automationApproval.js";
-import {
-  automationDefinitions,
-  type Definitions,
-} from "./automation/definitions.js";
-import { runAutomation } from "./automation/runner.js";
-import { randomUUID } from "node:crypto";
-import { scheduledMessage, scheduledSettings, type ScheduleScope } from "./schedules/plan.js";
-import { isNull, and, eq, isNotNull, count, desc, placeholder } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
-import type {
-  GameModuleKey,
-  GameProtocolAdapter,
-  BattlefieldTarget,
-  EnterBattlefield,
-  TaskRunStatus,
-} from "@xyzw/shared";
-import type {
-  PushLogCategory,
-  UpdateTaskScheduleRequest,
-} from "@xyzw/contracts";
+import { GameFailure } from "../core/gameCommand.js";
+import type { Definitions } from "../config/gameRules.js";
+import type { ScheduleScope } from "./schedules/plan.js";
+import { isNull, and, eq, count, placeholder } from "drizzle-orm";
+import type { GameModuleKey, GameProtocolAdapter } from "@xyzw/shared";
 import type { Db } from "../db/client.js";
-import { configs, runs, logs } from "../db/schema/workbench.js";
-import {
-  createSystemSchedulesController,
-  invalidSchedule,
-  validateCron,
-} from "./systemSchedules.js";
+import { configs } from "../db/schema/workbench.js";
+import { createSystemSchedulesController } from "./systemSchedules.js";
+import { invalidSchedule } from "../modules/task-control/cron.js";
 import { roles, type Role } from "../db/schema/roles.js";
 import { scannedRoles } from "../db/schema/game.js";
 import { users } from "../db/schema/auth.js";
-import { iso } from "../plugins/auth.js";
-import { ApiError, missing, conflict } from "../plugins/errorHandler.js";
-import type { Hub } from "../realtime/hub.js";
-import { unseal } from "../modules/auth/crypto.js";
-import { saveRoleProfile } from "../modules/roles/profile.js";
-import {
-  paused,
-  readSettings,
-  recordLoginConflict,
-} from "../modules/roles/settings.js";
-import {
-  action,
-  apexProgress,
-  push,
-  type Send,
-} from "../modules/game/actions.js";
-import { defaultPaceWait, type PaceWait } from "../modules/game/battles.js";
-import { daily } from "./daily.js";
-import { operationBatch } from "../modules/task-control/operationLogs.js";
+import { ApiError, missing, conflict } from "../core/errors.js";
+import { paused, readSettings, recordLoginConflict } from "../modules/roles/settings.js";
+import type { PaceWait } from "../modules/game/battles.js";
 import type { gameData } from "../config/gameData.js";
-import { readPushLineups, PushStopped } from "../modules/game/pushLineups.js";
-import { readCampStrategy } from "../modules/game/campStrategy.js";
-import { runCamp } from "./camp.js";
-import { runApex } from "./apex.js";
-import { syncCamp } from "../modules/game/reports.js";
-import { createH5Runtime } from "../modules/game/h5Runtime.js";
-import type { VerifiedH5Identity } from "../modules/game/h5Bin.js";
-import {
-  renewableReads,
-  type DirectRenewal,
-} from "../modules/wechat/renewal.js";
+import { createH5Runtime } from "../modules/game/h5/h5Runtime.js";
+import type { DirectRenewal } from "../modules/wechat/renewal.js";
+import type { Logger } from "pino";
+import type { GameSessions, GameSessionOptions, VerifiedH5Identity } from "../ports/gameSession.js";
+import type { EmitTaskEvent } from "./runtime/events.js";
+import { createGameConnection } from "./runtime/gameConnection.js";
+import { createRunJournal, type Run } from "./runtime/runJournal.js";
+import { createTaskExecutor } from "./runtime/executor.js";
+import { createRolePlans } from "./schedules/rolePlans.js";
 
-type Run = typeof runs.$inferSelect;
-type Job = {
-  run: Run;
-  done?: Promise<void>;
-  position: number;
-  abort: AbortController;
-  pushing?: boolean;
+type SchedulerOptions = {
+  db: Db;
+  logger: Pick<Logger, "error" | "warn">;
+  emit: EmitTaskEvent;
+  adapter: GameProtocolAdapter;
+  key: string;
+  isMaintenance: () => boolean;
+  cronEnabled: boolean;
+  assets: ReturnType<typeof gameData>;
+  battlefieldEnabled: boolean;
+  definitions: Definitions;
+  renew?: DirectRenewal;
+  wait?: PaceWait;
 };
-export { validateCron };
-export function createScheduler(
-  app: FastifyInstance,
-  db: Db,
-  hub: Hub,
-  adapter: GameProtocolAdapter,
-  key: string,
-  isMaintenance: () => boolean,
-  cronEnabled: boolean,
-  assets: ReturnType<typeof gameData>,
-  battlefieldEnabled: boolean,
-  definitions: Definitions = automationDefinitions(),
-  renew?: DirectRenewal,
-  wait?: PaceWait,
-) {
-  const jobs = new Map<string, Job>();
-  async function connectGame(current: Role, battlefield?: BattlefieldTarget) {
-    const { id, userId } = current;
-    const token = unseal(key, "role:" + userId + ":" + id, current.encrypted);
-    try {
-      await adapter.connect(id, token, battlefield);
-    } catch {
-      throw new GameFailure("游戏 WSS 连接建立失败");
-    }
-  }
-  type OnCancel = (reconnectAfter?: string) => void;
-  const interactive = new Map<string, { owner: string; cancelled: boolean; onCancel?: OnCancel }>();
+
+export function createScheduler({
+  db, logger, emit, adapter, key, isMaintenance, cronEnabled,
+  assets, battlefieldEnabled, definitions, renew, wait,
+}: SchedulerOptions) {
+  const game = createGameConnection({ db, adapter, key, emit, renew });
+  const { connectGame, commandSession, connection } = game;
+  const journal = createRunJournal(db, emit);
+  const { jobs, transition, pushSnapshot } = journal;
+  const interactive = new Map<string, {
+    owner: string;
+    cancelled: boolean;
+    onCancel?: GameSessionOptions["onCancel"];
+  }>();
   let closing = false;
   const occupied = (id: string) => jobs.has(id) || interactive.has(id);
   const scanning = new Set<string>();
@@ -203,348 +153,12 @@ export function createScheduler(
     if (!row) throw missing();
     return row.role;
   }
-  function connection(owner: string, id: string, reconnectAfter?: string) {
-    hub.emit(owner, {
-      type: "role.connection.changed",
-      ts: iso(),
-      payload: {
-        roleId: id,
-        state: adapter.getStatus(id),
-        ...(reconnectAfter ? { reconnectAfter } : {}),
-      },
-    });
-  }
-  // One command session per reservation, including all modules of a task.
-  // After the first command no reconnect can replay work or stale readbacks.
-  function commandSession(
-    initial: Role,
-    check: () => void,
-    skipDailySnapshot = false,
-  ) {
-    let current = initial,
-      first = true,
-      blocked = false;
-    const send: Send = async (command, payload) => {
-      check();
-      if (blocked) throw commandFailure("游戏角色凭证已过期");
-      const mayRefresh = first && renewableReads.has(command);
-      first = false;
-      const issue = () => adapter.sendCommand(current.id, { command, payload });
-      let result = await issue();
-      check();
-      if (!result.ok && result.errorMessage === "游戏角色凭证已过期") {
-        // A caller may intentionally catch a failed optional read. Never
-        // let it continue on a disconnected or unverified replacement socket.
-        blocked = true;
-        const fresh =
-          renew && mayRefresh && result.command === command
-            ? await renew(current, check)
-            : undefined;
-        check();
-        if (fresh) {
-          current = fresh.role;
-          connection(current.userId, current.id);
-          result =
-            command === "role_getroleinfo"
-              ? { command, ok: true, data: fresh.profile }
-              : await issue();
-          check();
-          blocked = !result.ok || result.command !== command;
-        }
-      }
-      if (result.command !== command) throw commandFailure();
-      if (!result.ok) throw commandFailure(result.errorMessage);
-      if (command === "role_getroleinfo")
-        saveRoleProfile(db, current, result.data, { skipDailySnapshot });
-      return result.data;
-    };
-    return { send, current: () => current };
-  }
-  function append(
-    job: Pick<Job, "run" | "position">,
-    message: string,
-    level: "info" | "warn" | "error" = "info",
-    category?: PushLogCategory,
-  ) {
-    const entry = {
-      id: randomUUID(),
-      runId: job.run.id,
-      position: job.position++,
-      message,
-      level,
-      createdAt: iso(),
-    };
-    db.insert(logs)
-      .values({
-        ...entry,
-        pushCategory: category ?? null,
-        pushStage: category ? job.run.pushLevel : null,
-      })
-      .run();
-    return () =>
-      hub.emit(job.run.userId, {
-        type: "task.log.appended",
-        ts: entry.createdAt,
-        payload: { ...entry, roleId: job.run.roleId },
-      });
-  }
-  function log(
-    job: Job,
-    message: string,
-    level: "info" | "warn" | "error" = "info",
-    category?: PushLogCategory,
-  ) {
-    if (jobs.get(job.run.roleId) === job)
-      append(job, message, level, category)();
-  }
-  function transition(
-    job: Pick<Job, "run" | "position">,
-    status: TaskRunStatus,
-    message: string,
-    category: PushLogCategory = "progress",
-  ) {
-    const { id, roleId, userId } = job.run;
-    const terminal = status !== "running" && status !== "queued";
-    const publish = db.transaction(() => {
-      if (status !== "queued")
-        db.update(runs)
-          .set({
-            status,
-            summary: message,
-            finishedAt: terminal ? iso() : null,
-            activeRole: terminal ? null : roleId,
-          })
-          .where(and(eq(runs.id, id), eq(runs.activeRole, roleId)))
-          .run();
-      return append(
-        job,
-        message,
-        status === "failed"
-          ? "error"
-          : status === "cancelled"
-            ? "warn"
-            : "info",
-        job.run.hasPush ? category : undefined,
-      );
-    });
-    publish();
-    if (terminal) jobs.delete(roleId);
-    hub.emit(userId, {
-      type: "task.run.updated",
-      ts: iso(),
-      payload: { runId: id, roleId, status, message },
-    });
-  }
-  async function execute(
-    job: Job,
-    modules: GameModuleKey[],
-    scope?: ScheduleScope,
-  ) {
-    const { roleId: id, userId } = job.run;
-    const active = () => jobs.get(id) === job;
-    if (!active()) return;
-    transition(job, "running", "任务执行中");
-    const commands = taskCommands(
-      (message, level) =>
-        log(job, message, level, job.pushing ? "detail" : undefined),
-      job.abort.signal,
-      wait,
-    );
-    let failure: string | undefined, partialFailure: string | undefined;
-    let failureCategory: PushLogCategory = "connection";
-    try {
-      const current = role(userId, id);
-      if (
-        paused(readSettings(db, current)) ||
-        (job.run.trigger === "schedule" && !current.autoTaskEnabled)
-      ) {
-        transition(job, "cancelled", "角色已暂停或关闭计划");
-        return;
-      }
-      if (adapter.getStatus(id) === "unconfigured") {
-        connection(userId, id);
-        failure = "游戏协议未配置";
-        return;
-      }
-      const message = scope && scheduledMessage(scope);
-      if (message) log(job, message);
-      const connected = connectGame(current);
-      connection(userId, id);
-      await connected;
-      if (!active()) return;
-      connection(userId, id);
-      if (job.run.hasPush) log(job, "推图任务已连接游戏", "info", "connection");
-      failureCategory = "progress";
-      const batch = operationBatch(db, id, job.run);
-      const session = commandSession(current, () => {
-        if (
-          !active() ||
-          closing ||
-          isMaintenance() ||
-          paused(readSettings(db, current))
-        )
-          throw conflict();
-      });
-      for (const module of modules) {
-        if (paused(readSettings(db, current))) {
-          stop(id);
-          return;
-        }
-        const send = batch.wrap(commands.forModule(module, session.send), module);
-        const settings = () =>
-          scheduledSettings(readSettings(db, current).values, scope);
-        const v = settings();
-        const readOptions = () => readAutomation(db, current).approval.options;
-        if (
-          module === "daily-tasks" ||
-          module === "camp-challenge" ||
-          module === "apex-challenge"
-        ) {
-          await runAutomation(
-            db,
-            current,
-            module,
-            send,
-            definitions,
-            (text, level) => log(job, text, level),
-            scope?.keys,
-          );
-        }
-        switch (module) {
-          case "daily-tasks": {
-            const extras = !scope || scope.extras;
-            const runPhase = (phase: "hangup" | "arena" | "all") =>
-              runExtras(db, current, send, definitions,
-                (message, level) => log(job, message, level), phase);
-            if (!scope || scope.daily)
-              partialFailure = await daily(
-                db, id, settings, send,
-                (message, level) => log(job, message, level),
-                assets.answers,
-                definitions,
-                readOptions,
-                (ms, signal) => (wait ?? defaultPaceWait)(ms, signal ?? job.abort.signal),
-                () => runPhase("hangup"),
-              );
-            if (extras)
-              await runPhase(
-                readSettings(db, current).values["daily.claimHangup"]
-                  ? "arena"
-                  : "all",
-              );
-            break;
-          }
-          case "lineup-assistant":
-            await send("presetteam_getinfo");
-            if (v["lineup.defaultFormation"] !== "none")
-              await send("presetteam_saveteam", {
-                teamId: Number(v["lineup.defaultFormation"]),
-              });
-            break;
-          case "battle-reports":
-            await action(db, id, { actionId: "arena.records" }, send);
-            break;
-          case "legion-war":
-            await action(db, id, { actionId: "salt" }, send);
-            break;
-          case "camp-challenge":
-            if (
-              scope &&
-              !v["club.campAutoChallenge"] &&
-              !v["club.campClaimTasks"]
-            )
-              break;
-            await syncCamp(
-              db,
-              id,
-              send,
-              await runCamp(
-                send,
-                settings,
-                () => readCampStrategy(db, current),
-                (message) => log(job, message),
-                definitions,
-                readOptions,
-                (gameId, day) =>
-                  readAutomation(db, current).approval.gameRoleId === gameId &&
-                  reserveOnce(db, id, "club.campPetFallback", day),
-              ),
-            );
-            break;
-          case "apex-challenge": {
-            await runApex(db, id, send, settings, (message) =>
-              log(job, message),
-            );
-            const { rounds } = await apexProgress(send);
-            log(
-              job,
-              "逐鹿盐山已选队伍 " +
-                rounds.reduce((n, r) => n + r.picks, 0) +
-                " 支，涉及 " +
-                rounds.length +
-                " 个阶段",
-            );
-            break;
-          }
-          case "pushing-levels":
-            job.pushing = true;
-            log(job, "推图开始", "info", "progress");
-            failure = await push(
-              send,
-              (message, category) => log(job, message, "info", category),
-              job.abort.signal,
-              (level) => {
-                if (!active()) throw conflict();
-                job.run.pushLevel = level;
-                db.update(runs)
-                  .set({ pushLevel: level })
-                  .where(eq(runs.id, job.run.id))
-                  .run();
-              },
-              () => readPushLineups(db, current),
-              torchSession(db, current, send, definitions, (message) =>
-                log(job, message, "info", "progress"),
-              ),
-            );
-            job.pushing = false;
-            if (failure) {
-              failureCategory = "result";
-              return;
-            }
-            break;
-        }
-      }
-    } catch (error) {
-      if (error instanceof PushStopped) failureCategory = "lineup";
-      else if (error instanceof GameFailure) failureCategory = "connection";
-      failure =
-        error instanceof PushStopped
-          ? error.message
-          : taskFailure(error, commands.failedAt(error));
-    } finally {
-      failure ??= partialFailure;
-      if (active()) {
-        try {
-          await adapter.disconnect(id);
-        } catch {
-          failure = "连接清理失败";
-          failureCategory = "connection";
-        }
-        if (active()) {
-          connection(userId, id);
-          transition(
-            job,
-            failure ? "failed" : "succeeded",
-            failure ??
-              (job.run.trigger === "schedule" && commands.readsOnly
-                ? "已完成检查，未下发操作"
-                : "任务已完成"),
-            failure ? failureCategory : "progress",
-          );
-        }
-      }
-    }
-  }
+  const execute = createTaskExecutor({
+    db, adapter, game, journal, role, stop, definitions, wait,
+    answers: assets.answers,
+    unavailable: () => closing || isMaintenance(),
+  });
+
   function start(
     current: Role,
     trigger: Run["trigger"],
@@ -560,37 +174,15 @@ export function createScheduler(
         ?.enabledModules ?? ["daily-tasks"];
     const modules = [...new Set(selected)];
     if (!modules.length) throw invalidSchedule();
-    const run: Run = {
-      id: randomUUID(),
-      roleId: id,
-      roleName: current.name,
-      userId: current.userId,
-      trigger,
-      status: "queued",
-      startedAt: iso(),
-      finishedAt: null,
-      summary: "任务已排队",
-      activeRole: id,
-      hasPush: modules.includes("pushing-levels"),
-      pushLevel: null,
-    };
-    const job: Job = {
-      run,
-      position: 0,
-      abort: new AbortController(),
-      pushing: modules[0] === "pushing-levels",
-    };
-    if (!db.insert(runs).values(run).onConflictDoNothing().run().changes)
-      throw conflict();
-    jobs.set(id, job);
+    const job = journal.enqueue(current, trigger, modules);
     watchWindows();
-    transition(job, "queued", run.summary);
+    transition(job, "queued", job.run.summary);
     job.done = new Promise<void>((resolve) => setImmediate(resolve))
       .then(() => execute(job, modules, scope))
       .catch(() => {
-        app.log.error("任务状态写入失败");
+        logger.error("任务状态写入失败");
       });
-    return run;
+    return job.run;
   }
   const unsubscribe = adapter.onLoginConflict?.((id) => {
     const operation = interactive.get(id);
@@ -601,7 +193,7 @@ export function createScheduler(
       stop(id, until);
     } catch {
       stop(id);
-      app.log.error("顶号冷却写入失败");
+      logger.error("顶号冷却写入失败");
     }
   });
   function stop(id: string, reconnectAfter?: string) {
@@ -610,7 +202,7 @@ export function createScheduler(
       if (operation.cancelled) return true;
       operation.cancelled = true;
       operation.onCancel?.(reconnectAfter);
-      void adapter.disconnect(id).catch(() => app.log.error("工作台断开失败"));
+      void adapter.disconnect(id).catch(() => logger.error("工作台断开失败"));
       if (reconnectAfter) connection(operation.owner, id, reconnectAfter);
       return true;
     }
@@ -622,7 +214,7 @@ export function createScheduler(
       "cancelled",
       reconnectAfter ? "检测到重复登录，已暂停上号" : "任务已停止",
     );
-    void adapter.disconnect(id).catch(() => app.log.error("任务连接清理失败"));
+    void adapter.disconnect(id).catch(() => logger.error("任务连接清理失败"));
     connection(job.run.userId, id, reconnectAfter);
     return true;
   }
@@ -634,7 +226,7 @@ export function createScheduler(
       if (!owner || job.run.userId === owner) stop(id);
   }
   const sysSchedules = createSystemSchedulesController({
-    app,
+    logger,
     db,
     cronEnabled,
     isClosing: () => closing,
@@ -643,112 +235,16 @@ export function createScheduler(
     start: (target, modules, scope) =>
       start(target, "schedule", modules, scope),
   });
-  const { schedule, unschedule } = sysSchedules;
-  function save(current: Role, config: UpdateTaskScheduleRequest) {
-    const roleId = current.id;
-    const values = {
-      ...config,
-      cronExpression: validateCron(config.cronExpression),
-      updatedAt: iso(),
-    };
-    if (config.enabled && !config.enabledModules.length)
-      throw invalidSchedule();
-    db.transaction(() => {
-      db.insert(configs)
-        .values({ roleId, ...values })
-        .onConflictDoUpdate({ target: configs.roleId, set: values })
-        .run();
-      db.update(roles)
-        .set({ autoTaskEnabled: config.enabled })
-        .where(and(eq(roles.id, roleId), eq(roles.userId, current.userId)))
-        .run();
-    });
-    schedule(roleId, values);
-    if (!values.enabled && jobs.get(roleId)?.run.trigger === "schedule")
-      stop(roleId);
-    return { ...values, roleId, roleName: current.name };
-  }
-  type ScheduleOwner = Pick<Role, "id" | "userId" | "autoTaskEnabled">;
-  type ScheduleConfig = typeof configs.$inferSelect;
-  const configByRole = db.select().from(configs)
-    .where(eq(configs.roleId, placeholder("roleId"))).prepare();
-  function inSync(role: ScheduleOwner, config: ScheduleConfig | null | undefined) {
-    return config?.enabled === role.autoTaskEnabled &&
-      (!config.enabled || config.enabledModules.length > 0);
-  }
-  // Run in the role writer's transaction. Cron timers may only change after commit.
-  function syncConfig(current: ScheduleOwner) {
-    const config = configByRole.get({ roleId: current.id });
-    if (inSync(current, config)) return;
-    const next: typeof configs.$inferInsert = {
-      roleId: current.id,
-      enabled: current.autoTaskEnabled,
-      cronExpression: validateCron(config?.cronExpression ?? "0 8 * * *"),
-      enabledModules: config?.enabledModules.length
-        ? config.enabledModules
-        : ["daily-tasks"],
-      updatedAt: iso(),
-    };
-    db.insert(configs)
-      .values(next)
-      .onConflictDoUpdate({
-        target: configs.roleId,
-        set: {
-          enabled: next.enabled,
-          enabledModules: next.enabledModules,
-          updatedAt: next.updatedAt,
-        },
-      })
-      .run();
-  }
-  function roleChanged(current: ScheduleOwner) {
-    const config = configByRole.get({ roleId: current.id });
-    if (config) applyConfig(current, config);
-  }
-  function applyConfig(current: ScheduleOwner, config: ScheduleConfig) {
-    schedule(current.id, config);
-    if (!config.enabled && jobs.get(current.id)?.run.trigger === "schedule")
-      stop(current.id);
-    connection(current.userId, current.id);
-  }
-  // A single scheduler owns this SQLite database. Recover interrupted runs before loading timers.
-  for (const run of db
-    .select()
-    .from(runs)
-    .where(isNotNull(runs.activeRole))
-    .all()) {
-    transition(
-      {
-        run,
-        position:
-          db
-            .select({ n: count() })
-            .from(logs)
-            .where(eq(logs.runId, run.id))
-            .get()?.n ?? 0,
-      },
-      "cancelled",
-      "服务重启，任务已中止",
-    );
-  }
-  // Most roles already have a usable plan. Only repairs need a second read.
-  for (const { role, config } of db
-    .select({
-      role: { id: roles.id, userId: roles.userId, autoTaskEnabled: roles.autoTaskEnabled },
-      config: configs,
-    })
-    .from(roles)
-    .leftJoin(configs, eq(configs.roleId, roles.id))
-    .where(isNull(roles.deletedAt))
-    .all()) {
-    if (config && inSync(role, config)) applyConfig(role, config);
-    else {
-      syncConfig(role);
-      roleChanged(role);
-    }
-  }
+  const plans = createRolePlans({
+    db, schedule: sysSchedules.schedule, connection,
+    stopScheduled: (id) => {
+      if (jobs.get(id)?.run.trigger === "schedule") stop(id);
+    },
+  });
+  journal.recover();
+  plans.restore();
   sysSchedules.apply();
-  app.addHook("onClose", async () => {
+  async function close() {
     closing = true;
     unsubscribe?.();
     clearTimeout(windowTimer);
@@ -756,17 +252,10 @@ export function createScheduler(
     const pending = [...jobs.values()].map((job) => job.done);
     stopAll();
     await Promise.allSettled(pending);
-  });
-  async function withGame<T>(
-    current: Role,
-    work: (
-      send: Send,
-      enter: EnterBattlefield,
-      connectedRole: () => Role,
-    ) => Promise<T>,
-    signal: AbortSignal,
-    options: { onReserved?: () => void; skipDailySnapshot?: boolean; onCancel?: OnCancel } = {},
-  ) {
+  }
+  const withGame: GameSessions["withGame"] = async (
+    current, work, signal, options = {},
+  ) => {
     const { id, userId } = current;
     const op = { owner: userId, cancelled: false, onCancel: options.onCancel };
     function check() {
@@ -822,11 +311,11 @@ export function createScheduler(
       throw new ApiError(502, "PROTOCOL_ERROR", "游戏服务未返回有效结果");
     } finally {
       signal.removeEventListener("abort", cancel);
-      await adapter.disconnect(id).catch(() => app.log.error("工作台断开失败"));
+      await adapter.disconnect(id).catch(() => logger.error("工作台断开失败"));
       interactive.delete(id);
       connection(userId, id);
     }
-  }
+  };
   const stats = () => ({
     enabled: cronEnabled,
     enabledPlans:
@@ -864,50 +353,18 @@ export function createScheduler(
       logs: state.logs.map((l) => l.message),
     };
   }
-  function pushSnapshot(current: Role) {
-    const job = jobs.get(current.id);
-    const match = db
-      .select()
-      .from(runs)
-      .where(
-        and(
-          eq(runs.userId, current.userId),
-          eq(runs.roleId, current.id),
-          eq(runs.hasPush, true),
-          job?.pushing ? eq(runs.id, job.run.id) : undefined,
-        ),
-      )
-      .orderBy(desc(runs.startedAt), desc(runs.id))
-      .get();
-    const lines = match
-      ? db
-          .select()
-          .from(logs)
-          .where(eq(logs.runId, match.id))
-          .orderBy(desc(logs.position))
-          .limit(100)
-          .all()
-          .reverse()
-      : [];
-    return {
-      running: !!job?.pushing,
-      level: match?.pushLevel ?? null,
-      run: match ?? null,
-      logs: lines,
-    };
-  }
   return {
+    close,
     readSystemSchedules: sysSchedules.read,
     saveSystemSchedules: sysSchedules.save,
-    applySystemSchedules: sysSchedules.apply,
     role,
-    save,
+    save: plans.save,
     start,
     stop,
     stopAll,
-    roleChanged,
-    syncConfig,
-    unschedule,
+    roleChanged: plans.roleChanged,
+    syncConfig: plans.syncConfig,
+    unschedule: sysSchedules.unschedule,
     withGame,
     reserveDirectScan,
     ...h5.api,
@@ -917,4 +374,3 @@ export function createScheduler(
     pushSnapshot,
   };
 }
-export type Scheduler = ReturnType<typeof createScheduler>;

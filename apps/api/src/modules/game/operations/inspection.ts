@@ -13,8 +13,8 @@ import {
   type OperationActor,
   type RoleOperationRequest,
 } from "@xyzw/protocol";
-import { iso } from "../../../plugins/auth.js";
-import { shanghaiDay } from "../reports.js";
+import { iso } from "../../../core/time.js";
+import { shanghaiDay } from "../../../core/gameCalendar.js";
 import type { OperationRules } from "./rules.js";
 
 export class Blocked extends Error {

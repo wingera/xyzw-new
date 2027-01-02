@@ -10,7 +10,7 @@ import {
 import type { Db } from "../../db/client.js";
 import type { Role } from "../../db/schema/roles.js";
 import { runs, logs } from "../../db/schema/workbench.js";
-import { missing } from "../../plugins/errorHandler.js";
+import { missing } from "../../core/errors.js";
 const shanghaiTime = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
   year: "numeric",

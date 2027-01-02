@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readGameTable } from "./gameTables.js";
-import type { WechatTransport } from "../modules/wechat/transport.js";
-import { automationDefinitions } from "../scheduler/automation/definitions.js";
+import type { HttpTransport } from "../infrastructure/transport.js";
+import { automationDefinitions } from "./gameRules.js";
 import { dailyDefinitions } from "../modules/task-control/dailyDefinitions.js";
 import { claimAchievements } from "../scheduler/achievements.js";
 
@@ -50,7 +50,7 @@ function sample(name = "config") {
     [],
   ];
   const calls: string[] = [];
-  const transport: WechatTransport = async (input) => {
+  const transport: HttpTransport = async (input) => {
     const path = input.url.pathname;
     calls.push(path);
     assert.equal(input.url.origin, "https://xxz-xyzw-res.hortorgames.com");
@@ -167,7 +167,7 @@ test("bundle fallback fails closed on malformed paths, duplicate targets, identi
 });
 test("config paths cannot be supplied by callers and non-404 failures do not try other resources", async () => {
   let requests = 0;
-  const reject: WechatTransport = async () => {
+  const reject: HttpTransport = async () => {
     requests++;
     return { status: 503, headers: {}, body: Buffer.alloc(0) };
   };

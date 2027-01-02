@@ -7,17 +7,16 @@ import { openDatabase } from "../db/client.js";
 import { users } from "../db/schema/auth.js";
 import { dailyActions, operations } from "../db/schema/game.js";
 import { roles } from "../db/schema/roles.js";
-import type { Send } from "../modules/game/actions.js";
+import { type Send, GameFailure } from "../core/gameCommand.js";
 import {
   ARENA_HELPER_PACE_MS,
   MONTHLY_FISH_PACE_MS,
 } from "../modules/game/battles.js";
 import { operationBatch } from "../modules/task-control/operationLogs.js";
-import { iso } from "../plugins/auth.js";
-import type { Definitions } from "./automation/definitions.js";
+import { iso } from "../core/time.js";
+import type { Definitions } from "../config/gameRules.js";
 import { daily } from "./daily.js";
 import { openDreamSession } from "./dungeon.js";
-import { GameFailure } from "./gameFailure.js";
 import { runDailyArena, runFreeFishing } from "./progress.js";
 
 const offlineDefinitions: Definitions = async () => {

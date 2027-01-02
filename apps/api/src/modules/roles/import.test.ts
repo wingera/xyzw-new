@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import * as c from "@xyzw/contracts";
 import { fixture, env, account, key } from "../../test/client.js";
 import { h5Login, uploadH5File } from "../../test/h5.js";
-import { publicAddress, type Exchange } from "./remote.js";
+import { publicAddress, type Exchange } from "../../infrastructure/remote.js";
 
 test("authorized imports, owner-bound selection, launch and server changes", async (t) => {
   t.mock.timers.enable({

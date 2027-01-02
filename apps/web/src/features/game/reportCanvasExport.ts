@@ -1,11 +1,18 @@
-import type { ReportListItem } from "@/features/game/api";
-import type { WarReportDetail } from "@/features/game/components/WarStandingsDetail";
+import type { z } from "zod";
+import type {
+  DuelSeries,
+  ReportListItemSchema,
+  WarReportSchema,
+} from "@xyzw/contracts";
 import {
   aggregateBuildingsByClub,
   computeSaltMapBounds,
   parseSaltBuildingCoords,
   type SaltMapData,
 } from "@/features/game/saltMapUtils";
+
+type ReportListItem = z.infer<typeof ReportListItemSchema>;
+type WarReportDetail = z.infer<typeof WarReportSchema>;
 
 const SHANGHAI_FORMATTER = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Shanghai",
@@ -162,7 +169,7 @@ export function aggregateMonthlyWarReports(
   });
 }
 
-export function exportDuelSeriesPng(series: import("@xyzw/contracts").DuelSeries) {
+export function exportDuelSeriesPng(series: DuelSeries) {
   const { selection, rounds } = series;
   const columns = Math.max(1, Math.ceil(rounds.length / 100));
   const count = Math.ceil(rounds.length / columns);

@@ -3,15 +3,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import * as c from "@xyzw/contracts";
-import { accountRateLimit } from "../../plugins/security.js";
-import {
-  ApiError,
-  conflict,
-  meta,
-  missing,
-  success,
-} from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
+import { accountRateLimit } from "../../http/rateLimit.js";
+import { ApiError, conflict, missing } from "../../core/errors.js";
+import { meta, success, response } from "../../http/response.js";
 import { AssetFailure } from "./files.js";
 import { GameFileCache } from "./fileCache.js";
 import { detectKtx2Encoder, type Ktx2Runner, type Ktx2ToolName } from "./ktx2Transcode.js";

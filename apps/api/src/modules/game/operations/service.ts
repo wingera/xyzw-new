@@ -6,11 +6,11 @@ import * as c from "@xyzw/contracts";
 import type { Db } from "../../../db/client.js";
 import { gameOperations } from "../../../db/schema/game.js";
 import type { Role } from "../../../db/schema/roles.js";
-import { iso } from "../../../plugins/auth.js";
-import { ApiError, conflict, missing } from "../../../plugins/errorHandler.js";
+import { iso } from "../../../core/time.js";
+import { ApiError, conflict, missing } from "../../../core/errors.js";
 import { operationBatch } from "../../task-control/operationLogs.js";
-import type { Send } from "../actions.js";
-import { shanghaiDay } from "../reports.js";
+import type { Send } from "../../../core/gameCommand.js";
+import { shanghaiDay } from "../../../core/gameCalendar.js";
 import { inspectOperation, operationBinding } from "./planner.js";
 import { operationVersion, type OperationRulesLoader } from "./rules.js";
 

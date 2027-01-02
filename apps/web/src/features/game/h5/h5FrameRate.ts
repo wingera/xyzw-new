@@ -1,55 +1,25 @@
-import type { H5Preferences } from "./h5Preferences";
-import type { H5AudioControl } from "./h5Audio";
+import type {
+  H5CocosAudioEngine,
+  H5CocosDirector,
+  H5CocosGame,
+  H5CocosNamespace,
+  H5FpsOption,
+  H5FrameRateControllerState,
+  H5FrameWindow,
+} from "./h5RuntimeTypes";
 
-export const H5_FPS_OPTIONS = [15, 30, 60, 120] as const;
-export type H5FpsOption = (typeof H5_FPS_OPTIONS)[number];
+export type {
+  H5CocosAudioEngine,
+  H5CocosDirector,
+  H5CocosGame,
+  H5CocosNamespace,
+  H5FpsOption,
+  H5FrameWindow,
+};
+
+export const H5_FPS_OPTIONS = [15, 30, 60, 120] as const satisfies readonly H5FpsOption[];
 
 const H5_FPS_STORAGE_KEY = "xyzw.h5.targetFps";
-
-export interface H5CocosGame {
-  _prepared?: boolean;
-  _paused?: boolean;
-  _intervalId?: number;
-  _frameTime?: number;
-  config?: { frameRate?: number };
-  setFrameRate: (fps: number) => void;
-  getFrameRate?: () => number;
-  _setAnimFrame?: () => void;
-  _runMainLoop?: () => void;
-}
-
-export interface H5CocosDirector {
-  _maxParticleDeltaTime?: number;
-  mainLoop: (now?: number) => void;
-}
-
-export interface H5CocosAudioEngine {
-  getMusicVolume: () => number;
-  getEffectsVolume: () => number;
-  setMusicVolume: (volume: number) => void;
-  setEffectsVolume: (volume: number) => void;
-}
-
-export interface H5CocosNamespace {
-  game?: H5CocosGame;
-  director?: H5CocosDirector;
-  audioEngine?: H5CocosAudioEngine;
-}
-
-export interface H5FrameWindow extends Window {
-  cc?: H5CocosNamespace;
-  requestAnimFrame?: (cb: FrameRequestCallback) => number;
-  cancelAnimFrame?: (id: number) => void;
-  __xyzwFpsCtrl?: H5FrameRateControllerState;
-  __xyzwPreferences?: H5Preferences;
-  __xyzwAudio?: H5AudioControl;
-  __xyzwH5Abort?: AbortController;
-}
-
-interface H5FrameRateControllerState {
-  targetFps: H5FpsOption;
-  setTarget(fps: H5FpsOption): void;
-}
 
 export function isH5FpsOption(value: unknown): value is H5FpsOption {
   return (

@@ -5,9 +5,9 @@ import type { PasswordResetConfirm } from "@xyzw/contracts";
 import type { Env } from "../../config/env.js";
 import type { Db } from "../../db/client.js";
 import { resets, users } from "../../db/schema/auth.js";
-import { iso, type Sessions } from "../../plugins/auth.js";
-import { ApiError, invalid } from "../../plugins/errorHandler.js";
-import { digest, equal, hashPassword } from "./crypto.js";
+import { iso } from "../../core/time.js";
+import { ApiError, invalid } from "../../core/errors.js";
+import { digest, equal, hashPassword } from "../../infrastructure/crypto.js";
 
 export type Deliver = (email: string, code: string) => Promise<void>;
 export function smtp(env: Env): Deliver | undefined {
@@ -26,7 +26,7 @@ export function smtp(env: Env): Deliver | undefined {
 export function passwordReset(
   db: Db,
   env: Env,
-  sessions: Sessions,
+  revokeAll: (userId: string) => void,
   deliver?: Deliver,
 ) {
   const codeHash = (id: string, code: string) =>
@@ -102,7 +102,7 @@ export function passwordReset(
           .set({ passwordHash })
           .where(eq(users.id, user.id))
           .run();
-        sessions.revokeAll(user.id);
+        revokeAll(user.id);
       },
       { behavior: "immediate" },
     );

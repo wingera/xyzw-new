@@ -87,6 +87,37 @@ xyzw/
 └── scripts/                # 一键安装启动脚本（sh/bat）、结构校验、发布校验及共享资源离线/同步工具
 ```
 
+### 依赖方向与模块边界
+
+箭头从引用方指向被引用方。跨工作区统一导入包的公开入口。
+
+```mermaid
+flowchart TB
+    web["web · React"] --> contracts["contracts · Zod 契约"]
+    api["api · Fastify"] --> contracts
+    api --> protocol["protocol · 指令、BON、WSS"]
+    web --> shared["shared · 常量与适配器接口"]
+    api --> shared
+    contracts --> shared
+    protocol --> shared
+```
+
+`shared` 不依赖框架。`contracts` 定义请求、响应、事件和跨端校验规则。`protocol` 实现 `GameProtocolAdapter`，只有 API 可以使用它。前端不会通过共享入口加载服务端协议实现。
+
+后端在 [app.ts](apps/api/src/app.ts) 创建具体实例，组装路由、定时器和实时事件推送，并注册关闭钩子。以角色任务为例，HTTP 路由通过 [TaskControl](apps/api/src/ports/taskControl.ts) 提交任务，调度器协调角色占用，执行器调用业务服务，任务日志和状态落库后再推送给账号。
+
+| 代码位置（相对 `apps/api/src`） | 职责与依赖 |
+| --- | --- |
+| `modules/**/*.routes.ts`、`http/`、`plugins/`、`realtime/` | 校验请求、识别用户、处理断连、返回响应。路由只组合本域的子路由，公共 HTTP 逻辑从 `http/` 引入。 |
+| `ports/` | 只声明调用方需要的能力，如游戏会话、计划管理和任务预览。业务模块通过这里的类型接收实现。 |
+| `scheduler/` | 负责互斥、取消和调度。`runtime/` 分管连接、执行与运行记录，`schedules/` 处理计划。事件和日志通过参数传入。 |
+| `modules/` 内的服务 | 处理业务校验、执行和持久化。服务不导入 Fastify、路由、调度器或 WebSocket 实现。 |
+| `core/`、`config/`、`db/`、`infrastructure/` | 分别存放纯逻辑与错误、配置与规则、数据库访问和外部 I/O。公共时间、游戏日历与指令类型可直接导入。 |
+
+运行 `npm run deps:report` 可查看每个工作区的直接依赖、API 目录关系和循环引用成员。用 `npm run --silent deps:report -- --json` 可获取逐文件结果。扫描涵盖业务源码的静态导入、再导出及字面量动态导入和 `require`，排除测试、声明和运维脚本。循环按强连通分组统计，同组文件不代表一条按显示顺序排列的调用链。
+
+`npm run check:structure` 校验依赖声明与层级，阻止跨包源码引用、所有工作区含类型的文件循环以及 API 目录循环。
+
 ---
 
 ## 安装方法
@@ -221,9 +252,11 @@ TASK_CRON_ENABLED=false npm run dev:api
 | `npm run dev:api` | 启动后端开发服务（支持文件热重载与自动加载 `.env`） |
 | `npm run dev:web` | 启动前端 Vite 开发服务器（含内置 H5 开发入口与 API/WS 代理） |
 | `npm run build` | 按依赖顺序编译全部共享包与前后端生产产物 |
-| `npm run typecheck` | 全仓严格 TypeScript 类型检查 |
-| `npm run test` | 运行根目录脚本测试、部署测试及各子工作区单元测试 |
-| `npm run check:structure` | 校验目录边界、文件体量与反腐化工程约束 |
+| `npm run build:web` / `npm run build:api` | 先构建本端依赖的工作区包，再构建对应应用 |
+| `npm run typecheck` | 先编译三个共享包，再检查脚本和两端源码，避免读取旧声明 |
+| `npm run test` | 先编译共享包，再运行脚本、部署、API、Web、契约及协议测试 |
+| `npm run deps:report` | 输出实际导入关系与循环引用分组，可通过 `-- --json` 读取明细 |
+| `npm run check:structure` | 校验工作区依赖、后端分层、循环引用、文件体量与目录边界 |
 | `npm run release:check` | 发布前检查源码清单、H5 资源完整性及敏感凭据泄露风险 |
 | `npm run release:source` | 将当前 `HEAD` 打包为纯净源码归档至 `deploy/build/` |
 | `npm run clean` | 清理所有应用与子包的 `dist` 构建产物 |

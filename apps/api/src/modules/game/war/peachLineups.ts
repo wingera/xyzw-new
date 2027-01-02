@@ -1,22 +1,12 @@
-import { and, eq } from "drizzle-orm";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import * as c from "@xyzw/contracts";
+import type * as c from "@xyzw/contracts";
 import {
   parseOpponentProfile,
   parsePeachTeam,
   type ParsedOpponentProfile,
 } from "@xyzw/protocol";
-import { reports } from "../../../db/schema/game.js";
-import type { Role } from "../../../db/schema/roles.js";
-import { iso } from "../../../plugins/auth.js";
-import { conflict, missing, success } from "../../../plugins/errorHandler.js";
-import { GameFailure } from "../../../scheduler/gameFailure.js";
-import { response } from "../../auth/auth.routes.js";
-import type { Send } from "../actions.js";
+import { GameFailure, type Send } from "../../../core/gameCommand.js";
 
 const BATCH_CONCURRENCY = 3;
-const MAX_BATCH_MEMBERS = 50;
 
 function mergePeachTeamWithProfile(
   parsed: NonNullable<ReturnType<typeof parsePeachTeam>>,
@@ -189,130 +179,4 @@ export async function queryPeachOpponentLineups(
     memberId,
     team: results.get(memberId) ?? null,
   }));
-}
-
-export function registerPeachLineupRoutes(
-  app: FastifyInstance,
-  deps: {
-    base: string;
-    config: Record<string, unknown>;
-    params: typeof c.RoleParamsSchema;
-    headers: unknown;
-    own: (req: FastifyRequest & { params: { roleId: string } }) => Role;
-    findPeachReport: (userId: string, roleId: string, reportId: string) => unknown;
-    interactive: <T>(
-      reply: FastifyReply,
-      role: Role,
-      work: (send: Send) => Promise<T>,
-    ) => Promise<T>;
-  },
-) {
-  const typed = app.withTypeProvider<ZodTypeProvider>();
-  const { base, config, params, headers, own, findPeachReport, interactive } =
-    deps;
-
-  function loadVerifiedPeachReport(
-    role: Role,
-    reportId: string,
-    expectedUpdatedAt: string,
-  ) {
-    const raw = findPeachReport(role.userId, role.id, reportId);
-    const report = c.WarReportSchema.safeParse(raw).data;
-    if (
-      !report ||
-      report.mode !== "peach" ||
-      report.roleId !== role.id ||
-      report.id !== reportId
-    )
-      throw missing();
-    if (report.updatedAt !== expectedUpdatedAt) throw conflict();
-    return report;
-  }
-
-  typed.post(
-    base + "/peach/lineup",
-    {
-      config,
-      schema: {
-        params,
-        headers,
-        body: c.PeachLineupRequestSchema,
-        response: response(c.PeachLineupSchema),
-      },
-    },
-    async (req, reply) => {
-      const role = own(req);
-      const { reportId, memberId, expectedUpdatedAt } = req.body;
-      const report = loadVerifiedPeachReport(role, reportId, expectedUpdatedAt);
-      if (!report.opponent?.members.some((m) => m.id === memberId))
-        throw missing();
-      const targetId = Number(memberId);
-      const team = await interactive(reply, role, (send) =>
-        queryPeachOpponentTeam(send, targetId),
-      );
-      return success(req, {
-        roleId: role.id,
-        reportId,
-        memberId,
-        source: "current" as const,
-        checkedAt: iso(),
-        team,
-      });
-    },
-  );
-
-  typed.post(
-    base + "/peach/lineups",
-    {
-      config,
-      schema: {
-        params,
-        headers,
-        body: c.PeachLineupsRequestSchema,
-        response: response(c.PeachLineupsSchema),
-      },
-    },
-    async (req, reply) => {
-      const role = own(req);
-      const { reportId, expectedUpdatedAt, memberIds } = req.body;
-      const report = loadVerifiedPeachReport(role, reportId, expectedUpdatedAt);
-      const opponentIds = new Set(
-        (report.opponent?.members ?? [])
-          .map((m) => m.id)
-          .filter(
-            (id): id is string =>
-              typeof id === "string" &&
-              c.PeachLineupRequestSchema.shape.memberId.safeParse(id).success,
-          ),
-      );
-      let targetMemberIds: string[];
-      if (memberIds !== undefined) {
-        if (memberIds.some((id) => !opponentIds.has(id))) throw missing();
-        targetMemberIds = memberIds;
-      } else {
-        targetMemberIds = [...opponentIds].slice(0, MAX_BATCH_MEMBERS);
-      }
-      const items =
-        targetMemberIds.length === 0
-          ? []
-          : await interactive(reply, role, (send) =>
-              queryPeachOpponentLineups(send, targetMemberIds),
-            );
-      return success(req, {
-        roleId: role.id,
-        reportId,
-        source: "current" as const,
-        checkedAt: iso(),
-        items,
-      });
-    },
-  );
-}
-
-export function peachReportFilter(roleId: string, reportId: string) {
-  return and(
-    eq(reports.id, reportId),
-    eq(reports.roleId, roleId),
-    eq(reports.mode, "peach"),
-  );
 }

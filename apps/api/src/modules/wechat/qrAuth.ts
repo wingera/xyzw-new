@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { ApiError } from "../../plugins/errorHandler.js";
-import { upstreamError } from "../roles/remote.js";
+import { ApiError } from "../../core/errors.js";
+import { upstreamError } from "../../infrastructure/remote.js";
 import { encodeLoginPayload } from "./cipher.js";
 import {
   secureTransport,
-  WechatTimeoutError,
-  type WechatTransport,
-} from "./transport.js";
+  TransportTimeoutError,
+  type HttpTransport,
+} from "../../infrastructure/transport.js";
 
 const WX_ORIGIN = "https://open.weixin.qq.com";
 const WX_HOSTS = ["open.weixin.qq.com"] as const;
@@ -64,7 +64,7 @@ function text(body: Buffer) {
 
 /** Ask WeChat for a new login QR code and extract its polling UUID. */
 export async function createQrCode(
-  transport: WechatTransport = secureTransport,
+  transport: HttpTransport = secureTransport,
 ): Promise<{ uuid: string; qrUrl: string }> {
   const url = new URL(WX_ORIGIN + "/connect/app/qrconnect");
   url.searchParams.set("appid", APP_ID);
@@ -114,7 +114,7 @@ export async function createQrCode(
 
 /** One poll of WeChat's long-poll status endpoint. */
 export async function pollQrCode(
-  transport: WechatTransport,
+  transport: HttpTransport,
   uuid: string,
 ): Promise<QrPoll> {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(uuid)) throw upstreamError();
@@ -122,7 +122,7 @@ export async function pollQrCode(
   url.searchParams.set("uuid", uuid);
   url.searchParams.set("f", "url");
   url.searchParams.set("_", String(Date.now()));
-  let response: Awaited<ReturnType<WechatTransport>>;
+  let response: Awaited<ReturnType<HttpTransport>>;
   try {
     response = await transport({
       url,
@@ -137,7 +137,7 @@ export async function pollQrCode(
       redirects: 0,
     });
   } catch (error) {
-    if (error instanceof WechatTimeoutError) return { status: "pending" };
+    if (error instanceof TransportTimeoutError) return { status: "pending" };
     throw upstreamError();
   }
   if (response.status !== 200) throw upstreamError();
@@ -178,7 +178,7 @@ export class AccountExchangeError extends ApiError {
 
 /** Exchange a scanned WeChat code for the Hortor account object. */
 export async function exchangeLogin(
-  transport: WechatTransport,
+  transport: HttpTransport,
   code: string,
 ): Promise<Record<string, unknown>> {
   if (!/^[A-Za-z0-9]{8,128}$/.test(code)) throw upstreamError();
@@ -225,7 +225,7 @@ export async function exchangeLogin(
     redirects: 0,
   }).catch((error: unknown) => {
     throw new AccountExchangeError(
-      error instanceof WechatTimeoutError ? "timeout" : "connection",
+      error instanceof TransportTimeoutError ? "timeout" : "connection",
     );
   });
   if (response.status !== 200)

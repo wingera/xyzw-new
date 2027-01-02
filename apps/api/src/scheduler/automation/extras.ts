@@ -10,17 +10,17 @@ import {
 import type { Db } from "../../db/client.js";
 import { dailyActions } from "../../db/schema/game.js";
 import type { Role } from "../../db/schema/roles.js";
-import { iso } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
 import {
   arenaSession,
   checkArenaBalance,
   freeArenaRemaining,
 } from "../../modules/game/battles.js";
-import { conflict } from "../../plugins/errorHandler.js";
-import type { Send } from "../../modules/game/actions.js";
+import { conflict } from "../../core/errors.js";
+import type { Send } from "../../core/gameCommand.js";
 import { monthlyPeriod, readProgress } from "../../modules/game/monthly.js";
 import { readAutomation } from "../../modules/roles/automationApproval.js";
-import { id, table, uint, type Definitions } from "./definitions.js";
+import { id, table, uint, type Definitions } from "../../config/gameRules.js";
 import {
   check,
   inspector,
