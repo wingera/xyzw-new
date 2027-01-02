@@ -1,3 +1,4 @@
+import { checkDependencies, type DependencyViolation } from "./dependencyRules.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,7 +96,7 @@ export const LEGACY_DIR_CEILINGS: Readonly<Record<string, number>> = {
 
 export interface StructureViolation {
   rule:
-    | "boundary-import"
+    | DependencyViolation["rule"]
     | "js-business-file"
     | "file-line-limit"
     | "dir-density"
@@ -129,57 +130,6 @@ export interface StructureCheckResult {
   violations: StructureViolation[];
 }
 
-const IMPORT_SPECIFIER_RE =
-  /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
-
-function extractImportSpecifiers(source: string): string[] {
-  const specs: string[] = [];
-  for (const match of source.matchAll(IMPORT_SPECIFIER_RE)) {
-    const spec = match[1] ?? match[2];
-    if (spec) specs.push(spec);
-  }
-  return specs;
-}
-
-function checkImportBoundary(relPath: string, spec: string): string | null {
-  if (relPath.startsWith("apps/web/src/")) {
-    if (
-      spec === "@xyzw/protocol" ||
-      spec.startsWith("@xyzw/protocol/") ||
-      spec.includes("packages/protocol") ||
-      spec === "@xyzw/api" ||
-      spec.startsWith("@xyzw/api/") ||
-      spec.includes("apps/api")
-    ) {
-      return `前端禁止引入服务端或协议包：${spec}`;
-    }
-  } else if (
-    relPath.startsWith("packages/shared/src/") ||
-    relPath.startsWith("packages/contracts/src/")
-  ) {
-    if (
-      spec === "@xyzw/protocol" ||
-      spec.startsWith("@xyzw/protocol/") ||
-      spec === "@xyzw/web" ||
-      spec === "@xyzw/api" ||
-      spec.includes("apps/web") ||
-      spec.includes("apps/api")
-    ) {
-      return `共享包禁止反向依赖应用或协议包：${spec}`;
-    }
-  } else if (relPath.startsWith("packages/protocol/src/")) {
-    if (
-      spec === "@xyzw/web" ||
-      spec === "@xyzw/api" ||
-      spec.includes("apps/web") ||
-      spec.includes("apps/api")
-    ) {
-      return `协议包禁止反向依赖应用层：${spec}`;
-    }
-  }
-  return null;
-}
-
 function toPosix(path: string): string {
   return path.replace(/\\/g, "/");
 }
@@ -190,7 +140,7 @@ function walkSourceTree(
   violations: StructureViolation[],
   lineCeilings: Readonly<Record<string, number>>,
   dirCeilings: Readonly<Record<string, number>>,
-  stats: { checkedFiles: number }
+  stats: { checkedFiles: number; sources: Map<string, string> }
 ): void {
   if (!existsSync(currentDir)) return;
   const entries = readdirSync(currentDir, { withFileTypes: true });
@@ -254,16 +204,7 @@ function walkSourceTree(
       });
     }
 
-    for (const spec of extractImportSpecifiers(content)) {
-      const boundaryError = checkImportBoundary(rel, spec);
-      if (boundaryError) {
-        violations.push({
-          rule: "boundary-import",
-          path: rel,
-          message: boundaryError,
-        });
-      }
-    }
+    stats.sources.set(rel, content);
 
     if (
       !isTest &&
@@ -300,7 +241,7 @@ export function runStructureCheck(
 ): StructureCheckResult {
   const absRoot = resolve(rootDir);
   const violations: StructureViolation[] = [];
-  const stats = { checkedFiles: 0 };
+  const stats = { checkedFiles: 0, sources: new Map<string, string>() };
   const lineCeilings = options?.lineCeilings ?? LEGACY_LINE_CEILINGS;
   const dirCeilings = options?.dirCeilings ?? LEGACY_DIR_CEILINGS;
 
@@ -353,6 +294,7 @@ export function runStructureCheck(
     }
   }
 
+  violations.push(...checkDependencies(absRoot, stats.sources));
   return {
     ok: violations.length === 0,
     checkedFiles: stats.checkedFiles,

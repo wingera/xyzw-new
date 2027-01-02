@@ -1,4 +1,5 @@
 import { globSync, readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { API } from "typescript/sync";
@@ -169,17 +170,16 @@ export function dependencyGraph(sources: ReadonlyMap<string, string>) {
     ),
   };
 }
-export type DependencyGraph = ReturnType<typeof dependencyGraph>;
 
 function report(root: string) {
   const sources = new Map<string, string>();
-  for (const pattern of ["apps/*/src/**/*.ts", "apps/*/src/**/*.tsx", "packages/*/src/**/*.ts", "packages/*/src/**/*.tsx"]) {
+  for (const pattern of ["apps/*/src/**/*.ts{,x}", "packages/*/src/**/*.ts{,x}"]) {
     for (const path of globSync(pattern, { cwd: root })) {
       const file = path.replaceAll("\\", "/");
       if (productionSource(file)) sources.set(file, readFileSync(join(root, path), "utf8"));
     }
   }
-  const graph = dependencyGraph(sources);
+  const graph = dependencyGraph(new Map([...sources].sort(([a], [b]) => a.localeCompare(b))));
   if (process.argv.includes("--json")) {
     console.log(JSON.stringify(graph, null, 2));
     return;
@@ -193,7 +193,7 @@ function report(root: string) {
       if (workspaceOf(edge.from) !== name) continue;
       const to = edge.target && workspaceOf(edge.target);
       if (to && to !== name) used.add(to);
-      if (!edge.target && !edge.specifier.startsWith("node:"))
+      if (!edge.target && !isBuiltin(edge.specifier))
         vendors.add(packageName(edge.specifier));
     }
     const size = graph.files.filter((path) => workspaceOf(path) === name).length;
