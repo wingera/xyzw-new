@@ -1,24 +1,18 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
-import type { Db } from "../../db/client.js";
-import { duelSeries as table, reports } from "../../db/schema/game.js";
-import type { Role } from "../../db/schema/roles.js";
-import { identity } from "../../http/identity.js";
-import type { Sessions } from "../../plugins/auth.js";
-import { iso } from "../../core/time.js";
-import { ApiError, conflict, missing } from "../../core/errors.js";
-import { success, response } from "../../http/response.js";
-import { accountRateLimit } from "../../http/rateLimit.js";
-import type { GameSessions } from "../../ports/gameSession.js";
-import { readProfileRoleId } from "../wechat/direct.js";
-import type { Send } from "../../core/gameCommand.js";
-import { readBattleVersion } from "./battles.js";
-import { peachLive } from "./gameQueries.js";
-import { saveDuelReport } from "./reports.js";
+import type { Db } from "../../../db/client.js";
+import { duelSeries as table, reports } from "../../../db/schema/game.js";
+import type { Role } from "../../../db/schema/roles.js";
+import { iso } from "../../../core/time.js";
+import { ApiError, conflict, missing } from "../../../core/errors.js";
+import type { GameSessions } from "../../../ports/gameSession.js";
+import { readProfileRoleId } from "../../wechat/direct.js";
+import type { Send } from "../../../core/gameCommand.js";
+import { readBattleVersion } from "../battles.js";
+import { peachLive } from "../gameQueries.js";
+import { saveDuelReport } from "../reports.js";
 
 async function checkPeach(
   db: Db,
@@ -55,14 +49,7 @@ async function checkPeach(
     throw new ApiError(409, "CONFLICT", "蟠桃对手名单已变化，请重新读取");
 }
 
-export function duelSeriesRoutes(
-  instance: FastifyInstance,
-  db: Db,
-  tasks: GameSessions,
-  auth: Sessions,
-) {
-  const app = instance.withTypeProvider<ZodTypeProvider>();
-  const base = "/api/v1/game/roles/:roleId/duel-series";
+export function createDuelSeries(db: Db, tasks: Pick<GameSessions, "withGame">) {
   const running = new Map<
     string,
     { series: c.DuelSeries; controller: AbortController; done: Promise<void> }
@@ -218,94 +205,36 @@ export function duelSeriesRoutes(
       if (reserved) running.set(role.id, { series: s, controller, done });
     });
   }
-  app.addHook("onClose", async () => {
+
+  async function close() {
     const jobs = [...running.values()];
     for (const job of jobs) job.controller.abort();
     await Promise.allSettled(jobs.map((j) => j.done));
-  });
-  const headers = c.CsrfHeaderSchema.loose();
-  app.post(
-    base,
-    {
-      config: { ...accountRateLimit(12), recheckAfterBody: true },
-      schema: {
-        params: c.RoleParamsSchema,
-        headers,
-        body: c.StartDuelSeriesSchema,
-        response: response(c.DuelSeriesSchema),
-      },
-    },
-    async (req) => {
-      const caller = identity(req);
-      const role = tasks.role(caller.user.id, req.params.roleId);
-      return success(
-        req,
-        await start(role, req.body, () => {
-          const current = auth.current(req);
-          if (
-            current.user.id !== role.userId ||
-            current.session.family !== caller.session.family
-          )
-            throw conflict();
-        }),
-      );
-    },
-  );
-  app.get(
-    base,
-    {
-      schema: {
-        params: c.RoleParamsSchema,
-        response: response(c.DuelSeriesLookupSchema),
-      },
-    },
-    async (req) => {
-      const role = tasks.role(identity(req).user.id, req.params.roleId);
-      const latest = db
-        .select()
-        .from(table)
-        .where(eq(table.roleId, role.id))
-        .orderBy(desc(table.id))
-        .limit(1)
-        .get();
-      return success(req, { series: latest?.snapshot ?? null });
-    },
-  );
-  app.get(
-    base + "/:requestId",
-    {
-      schema: {
-        params: c.RoleRequestParamsSchema,
-        response: response(c.DuelSeriesSchema),
-      },
-    },
-    async (req) => {
-      const role = tasks.role(identity(req).user.id, req.params.roleId);
-      const s = read(role.id, req.params.requestId);
-      if (!s) throw missing();
-      return success(req, s);
-    },
-  );
-  app.post(
-    base + "/:requestId/stop",
-    {
-      config: accountRateLimit(20),
-      schema: {
-        params: c.RoleRequestParamsSchema,
-        headers,
-        response: response(c.DuelSeriesSchema),
-      },
-    },
-    async (req) => {
-      const role = tasks.role(identity(req).user.id, req.params.roleId);
-      const s = running.get(role.id)?.series;
-      if (s?.requestId === req.params.requestId && s.status === "running") {
-        s.status = "stopping";
-        save(s);
-      }
-      const snapshot = read(role.id, req.params.requestId);
-      if (!snapshot) throw missing();
-      return success(req, snapshot);
-    },
-  );
+  }
+
+  function latest(roleId: string) {
+    return db
+      .select()
+      .from(table)
+      .where(eq(table.roleId, roleId))
+      .orderBy(desc(table.id))
+      .limit(1)
+      .get()?.snapshot ?? null;
+  }
+
+  function get(roleId: string, requestId: string) {
+    const snapshot = read(roleId, requestId);
+    if (!snapshot) throw missing();
+    return snapshot;
+  }
+
+  function stop(roleId: string, requestId: string) {
+    const s = running.get(roleId)?.series;
+    if (s?.requestId === requestId && s.status === "running") {
+      s.status = "stopping";
+      save(s);
+    }
+    return get(roleId, requestId);
+  }
+  return { start, latest, get, stop, close };
 }

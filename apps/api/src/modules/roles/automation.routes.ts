@@ -1,7 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
-import { identity } from "../../http/identity.js";
 import { gameAccess } from "../../http/gameAccess.js";
 import { success, response } from "../../http/response.js";
 import { accountRateLimit } from "../../http/rateLimit.js";
@@ -17,6 +16,7 @@ export function automationRoutes(
   previews: AutomationPreviews,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
+  const { own, interactive } = gameAccess(tasks);
   const path = "/api/v1/roles/:roleId/settings/automation";
   const params = c.RoleParamsSchema,
     headers = c.CsrfHeaderSchema.loose();
@@ -29,8 +29,7 @@ export function automationRoutes(
     async (req) =>
       success(
         req,
-        readAutomation(db, tasks.role(identity(req).user.id, req.params.roleId))
-          .approval,
+        readAutomation(db, own(req)).approval,
       ),
   );
   app.put(
@@ -47,14 +46,9 @@ export function automationRoutes(
     async (req) =>
       success(
         req,
-        saveAutomation(
-          db,
-          tasks.role(identity(req).user.id, req.params.roleId),
-          req.body,
-        ),
+        saveAutomation(db, own(req), req.body),
       ),
   );
-  const { interactive } = gameAccess(tasks);
   const inspectConfig = { ...accountRateLimit(10), recheckAfterBody: true };
   app.post(
     path + "/preview",
@@ -68,7 +62,7 @@ export function automationRoutes(
       },
     },
     async (req, reply) => {
-      const role = tasks.role(identity(req).user.id, req.params.roleId);
+      const role = own(req);
       return success(
         req,
         await interactive(reply, role, (send) =>
@@ -89,7 +83,7 @@ export function automationRoutes(
       },
     },
     async (req, reply) => {
-      const role = tasks.role(identity(req).user.id, req.params.roleId);
+      const role = own(req);
       return success(
         req,
         await interactive(reply, role, (send) =>
@@ -110,7 +104,7 @@ export function automationRoutes(
       },
     },
     async (req, reply) => {
-      const role = tasks.role(identity(req).user.id, req.params.roleId);
+      const role = own(req);
       return success(
         req,
         await interactive(reply, role, (send) =>

@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
 import type { Db } from "../../../db/client.js";
-import { identity } from "../../../http/identity.js";
+import { identity, sessionGuard } from "../../../http/identity.js";
 import type { Sessions } from "../../../plugins/auth.js";
 import { accountRateLimit } from "../../../http/rateLimit.js";
 import { conflict } from "../../../core/errors.js";
@@ -46,14 +46,10 @@ export function gameOperationRoutes(
   ) {
     const role = own(req),
       family = identity(req).session.family;
+    const requireSession = sessionGuard(req, auth.current, role.userId);
     function recheck() {
-      const active = auth.current(req);
-      if (
-        active.user.id !== role.userId ||
-        active.session.family !== family ||
-        reply.raw.destroyed
-      )
-        throw conflict();
+      requireSession();
+      if (reply.raw.destroyed) throw conflict();
     }
     async function connect<T>(work: (send: Send) => Promise<T>) {
       recheck();

@@ -1,14 +1,12 @@
+import type { RoleImportStore } from "./roles.service.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
 import type { GameProtocolAdapter } from "@xyzw/shared";
 import type { Env } from "../../config/env.js";
 import type { Db } from "../../db/client.js";
-import { roles as roleTable, type Role } from "../../db/schema/roles.js";
-import { scannedRoles } from "../../db/schema/game.js";
 import type { ImportAccess } from "../../ports/taskControl.js";
 import { identity } from "../../http/identity.js";
 import type { Sessions } from "../../plugins/auth.js";
@@ -69,8 +67,7 @@ export function importRoutes(
   auth: Sessions,
   exchange: Exchange,
   wechatTransport: HttpTransport,
-  insert: (owner: string, input: c.CreateRoleRequest) => Role | undefined,
-  summary: (role: Role) => c.RoleSummary,
+  { insert, summary }: RoleImportStore,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const headers = c.CsrfHeaderSchema.loose(),
@@ -109,7 +106,7 @@ export function importRoutes(
   const { provider, sameOrigin, authorize, servers } = createImportProvider(
     origin, env.AUTHORIZED_GAME_KEY, exchange,
   );
-  const { save, bindingFor, providerRoles, exchangeRoleEntry } = createRoleImporter({
+  const { save, bindingFor, providerRoles, exchangeRoleEntry, readLinkedServers } = createRoleImporter({
     db, key: env.TOKEN_ENCRYPTION_KEY, origin, tasks, log: app.log,
     adapter, wechatTransport, insert, summary,
   });
@@ -574,37 +571,9 @@ export function importRoutes(
   }
   function directServers(req: FastifyRequest, id: string) {
     const owner = auth.current(req).user.id;
-    const current = tasks.role(owner, id);
-    const scanRow = db
-      .select()
-      .from(scannedRoles)
-      .where(eq(scannedRoles.roleId, id))
-      .get();
-    if (!scanRow) return;
-    if (
-      !directScan ||
-      !scanRow.accountDigest ||
-      paused(readSettings(db, current))
-    )
-      throw conflict();
-    const rows = db
-      .select({
-        role: roleTable,
-        id: scannedRoles.gameRoleId,
-        serverId: scannedRoles.serverId,
-      })
-      .from(roleTable)
-      .innerJoin(scannedRoles, eq(roleTable.id, scannedRoles.roleId))
-      .where(
-        and(
-          eq(roleTable.userId, owner),
-          isNull(roleTable.deletedAt),
-          eq(scannedRoles.accountDigest, scanRow.accountDigest),
-        ),
-      )
-      .limit(c.MAX_AUTHORIZED_ROLES + 1)
-      .all();
-    if (rows.length > c.MAX_AUTHORIZED_ROLES) throw conflict();
+    const source = readLinkedServers(owner, id, directScan);
+    if (!source) return;
+    const { rows, scanRow } = source;
     const pair = freshDirect(req);
     const live = pair?.[1].direct;
     const approved =

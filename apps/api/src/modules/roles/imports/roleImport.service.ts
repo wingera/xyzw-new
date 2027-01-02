@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ImportAccess } from "../../../ports/taskControl.js";
 import { and, asc, eq, isNull, lte } from "drizzle-orm";
-import type * as c from "@xyzw/contracts";
+import * as c from "@xyzw/contracts";
+import type { RoleImportStore } from "../roles.service.js";
+import { paused, readSettings } from "../settings.js";
 import { H5_BIN_MAX_BYTES } from "@xyzw/protocol";
 import type { GameProtocolAdapter } from "@xyzw/shared";
 import type { Db } from "../../../db/client.js";
@@ -33,7 +35,7 @@ import type { HttpTransport } from "../../../infrastructure/transport.js";
 import type { Logger } from "pino";
 import { binding, external, fitName, type Entry } from "./model.js";
 
-type ImportDependencies = {
+type ImportDependencies = RoleImportStore & {
   db: Db;
   key: string;
   origin?: string;
@@ -41,8 +43,6 @@ type ImportDependencies = {
   log: Pick<Logger, "warn">;
   adapter: GameProtocolAdapter;
   wechatTransport: HttpTransport;
-  insert: (owner: string, input: c.CreateRoleRequest) => Role | undefined;
-  summary: (role: Role) => c.RoleSummary;
 };
 
 export function createRoleImporter({
@@ -342,5 +342,40 @@ export function createRoleImporter({
     return account.origin === origin ? account : undefined;
   }
 
-  return { save, bindingFor, providerRoles, exchangeRoleEntry };
+  function readLinkedServers(owner: string, id: string, directScan: boolean) {
+    const current = tasks.role(owner, id);
+    const scanRow = db
+      .select()
+      .from(scannedRoles)
+      .where(eq(scannedRoles.roleId, id))
+      .get();
+    if (!scanRow) return;
+    if (
+      !directScan ||
+      !scanRow.accountDigest ||
+      paused(readSettings(db, current))
+    )
+      throw conflict();
+    const rows = db
+      .select({
+        role: roleTable,
+        id: scannedRoles.gameRoleId,
+        serverId: scannedRoles.serverId,
+      })
+      .from(roleTable)
+      .innerJoin(scannedRoles, eq(roleTable.id, scannedRoles.roleId))
+      .where(
+        and(
+          eq(roleTable.userId, owner),
+          isNull(roleTable.deletedAt),
+          eq(scannedRoles.accountDigest, scanRow.accountDigest),
+        ),
+      )
+      .limit(c.MAX_AUTHORIZED_ROLES + 1)
+      .all();
+    if (rows.length > c.MAX_AUTHORIZED_ROLES) throw conflict();
+    return { rows, scanRow };
+  }
+
+  return { save, bindingFor, providerRoles, exchangeRoleEntry, readLinkedServers };
 }

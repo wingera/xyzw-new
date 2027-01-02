@@ -4,7 +4,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
 import type { Db } from "../../../db/client.js";
 import { lineupRestores as table, lineups } from "../../../db/schema/game.js";
-import { identity } from "../../../http/identity.js";
+import { identity, sessionGuard } from "../../../http/identity.js";
 import type { Sessions } from "../../../plugins/auth.js";
 import { iso } from "../../../core/time.js";
 import { accountRateLimit } from "../../../http/rateLimit.js";
@@ -87,14 +87,10 @@ export function fullLineupRoutes(
       updatedAt: version,
       snapshot: preset.snapshot,
     };
+    const requireSession = sessionGuard(req, auth.current, role.userId);
     function recheck() {
-      const active = auth.current(req);
-      if (
-        active.user.id !== role.userId ||
-        active.session.family !== caller.session.family ||
-        get()?.updatedAt !== version
-      )
-        throw conflict();
+      requireSession();
+      if (get()?.updatedAt !== version) throw conflict();
     }
     return {
       role,

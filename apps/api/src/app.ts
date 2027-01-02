@@ -31,7 +31,7 @@ import { pruneArenaHistory } from "./modules/game/arena/store.js";
 import { gameRoutes } from "./modules/game/game.routes.js";
 import type { PaceWait } from "./modules/game/battles.js";
 import { gameOperationRoutes } from "./modules/game/operations/operations.routes.js";
-import { duelSeriesRoutes } from "./modules/game/duelSeries.routes.js";
+import { duelSeriesRoutes } from "./modules/game/duels/duelSeries.routes.js";
 import { h5AuthRoutes } from "./modules/game/h5/h5Auth.routes.js";
 import { secureTransport } from "./infrastructure/transport.js";
 import { directRenewal } from "./modules/wechat/renewal.js";
