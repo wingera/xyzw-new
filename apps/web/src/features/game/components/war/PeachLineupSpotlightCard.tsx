@@ -20,7 +20,6 @@ import {
   HeroSkinPortrait,
   formatCompactSkinTag,
 } from "@/features/game/components/hero/HeroSkinPortrait";
-import type { SparringFormationHero } from "@/features/game/rankings/SparringFormationCards";
 import {
   createDuelFlowController,
   createEmptyDuelFlowState,
@@ -33,7 +32,10 @@ import {
   getFactionStyle,
   getHeroMonogram,
 } from "@/features/game/rankings/OpponentFormationBoard";
-import { formatHolyBeastBadge } from "@/features/game/rankings/duelMetrics";
+import {
+  formatHolyBeastBadge,
+  type SparringFormationHero,
+} from "@/features/game/rankings/duelMetrics";
 import {
   formatLosslessPower,
   formatShanghaiDateTime,

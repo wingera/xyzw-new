@@ -9,6 +9,15 @@ export interface HeroCultivationFields {
   holyBeastStars?: number;
 }
 
+export interface SparringFormationHero extends HeroCultivationFields {
+  slot: number;
+  heroId: number;
+  name?: string | null;
+  level?: number;
+  power?: string;
+  skinId?: number;
+}
+
 export interface HolyBeastBadge {
   active: boolean;
   stars: number;

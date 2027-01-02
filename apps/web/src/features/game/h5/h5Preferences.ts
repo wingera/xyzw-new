@@ -1,13 +1,7 @@
 import type { H5GamePreferences, H5PreferenceContext } from "@xyzw/contracts";
-import type { H5FpsOption, H5FrameWindow } from "./h5FrameRate";
+import type { H5FpsOption, H5FrameWindow, H5Preferences } from "./h5RuntimeTypes";
 
-export interface H5Preferences {
-  readonly fps: H5FpsOption;
-  readonly failed: boolean;
-  chooseFps(fps: H5FpsOption): void;
-  subscribe(listener: () => void): () => void;
-  flush(): Promise<void> | undefined;
-}
+export type { H5Preferences };
 
 // Serialized into bridge.js. This closure owns the runtime headers and only
 // sees writes from this launch's temporary localStorage, never sessionStorage.

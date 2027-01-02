@@ -1,4 +1,6 @@
-import type { InspectedH5CommandFrame } from "./h5BonInspect";
+import type { CapturedCommand, InspectedH5CommandFrame } from "./h5DebugTypes";
+
+export type { CapturedCommand };
 
 const MAX_BON_DEPTH = 64;
 const MAX_SKELETON_ARRAY_SAMPLES = 16;
@@ -15,14 +17,6 @@ export interface CompactDebugOptions {
   maxObjectKeys?: number;
   maxStringLen?: number;
   maxNodes?: number;
-}
-
-export interface CapturedCommand {
-  id: number;
-  dir: "out" | "in";
-  at: number;
-  url: string;
-  frame: InspectedH5CommandFrame;
 }
 
 export function formatHexPreview(bytes: Uint8Array, maxBytes = 16): string {

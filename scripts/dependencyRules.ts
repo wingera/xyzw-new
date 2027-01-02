@@ -153,12 +153,8 @@ export function checkDependencies(root: string, sources: ReadonlyMap<string, str
     if (message) add(from, message + "：" + specifier);
   }
 
-  // The web workspace has existing type-only back references. Report them,
-  // but enforce its runtime graph and both graphs in server/shared code.
-  for (const group of [
-    ...graph.runtimeCycles.filter(([first]) => first && workspaceOf(first) === "web"),
-    ...graph.allCycles.filter(([first]) => first && workspaceOf(first) !== "web"),
-  ]) add(group[0]!, "循环引用涉及 " + group.join(", "), "dependency-cycle");
+  for (const group of graph.allCycles)
+    add(group[0]!, "循环引用涉及 " + group.join(", "), "dependency-cycle");
   for (const group of graph.apiDomainCycles)
     add("apps/api/src", "后端目录相互依赖 " + group.join(", "), "dependency-cycle");
   return violations;

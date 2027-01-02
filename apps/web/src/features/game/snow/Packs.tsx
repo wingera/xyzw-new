@@ -13,7 +13,7 @@ import {
 } from "@xyzw/contracts";
 import { Button } from "@/components/ui/Button";
 import { Amount, fmt, ItemIcon, Gains } from "./Item";
-import type { SpendProps } from "./Spend";
+import type { SpendProps } from "./spendTypes";
 
 type PackStats = SnowTotals["packs"][SnowPackKey];
 function goldRatio(stats?: PackStats) {

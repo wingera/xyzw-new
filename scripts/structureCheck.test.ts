@@ -210,11 +210,14 @@ test("detects server cycles through .js source resolution and domain cycles acro
   assert.ok(errors.some((v) => v.message.includes("modules/a, modules/b")));
 });
 
-test("web type edges are reported separately, lazy runtime cycles through @/ are blocked", (t) => {
+test("web type-only and lazy runtime cycles through @/ are both blocked", (t) => {
   const { root, put } = makeWorkspace(t);
   put("apps/web/src/a.ts", 'import type { B } from "@/b";');
   put("apps/web/src/b/index.tsx", 'export * from "../a";');
-  assert.deepEqual(runStructureCheck(root).violations, []);
+  const typeErrors = runStructureCheck(root).violations;
+  assert.equal(typeErrors.length, 1);
+  assert.equal(typeErrors[0]?.rule, "dependency-cycle");
+  assert.match(typeErrors[0]!.message, /b\/index\.tsx/);
   put("apps/web/src/a.ts", 'export const load = () => import("@/b");');
   const errors = runStructureCheck(root).violations;
   assert.equal(errors.length, 1);

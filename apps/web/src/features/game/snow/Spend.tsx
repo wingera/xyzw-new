@@ -31,12 +31,9 @@ import { ClaimReview } from "./ClaimRewards";
 import { GoldPreview } from "./Packs";
 import { BoxBalance, ExchangePreview } from "./BoxReturns";
 import { Amount, fmt, ItemIcon, itemInfo } from "./Item";
+import type { SpendProps } from "./spendTypes";
 
-export type SpendProps = {
-  data: SnowOverview;
-  disabled: boolean;
-  review: (plan: SnowPlan) => void;
-};
+export type { SpendProps };
 const field =
   "h-9 min-w-0 rounded-[9px] border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2 text-center text-[14px] font-semibold tabular-nums focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)]";
 const parse = (text: string) => (/^\d{1,6}$/.test(text) ? Number(text) : NaN);
