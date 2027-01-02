@@ -9,8 +9,8 @@ import { logs, runs } from "../../db/schema/workbench.js";
 import type { Scheduler } from "../../scheduler/tasks.js";
 import type { Hub } from "../../realtime/hub.js";
 import { identity } from "../../plugins/auth.js";
-import { success, missing } from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
+import { success, response } from "../../http/response.js";
+import { missing } from "../../core/errors.js";
 
 export function accountRoutes(
   instance: FastifyInstance,

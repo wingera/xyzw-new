@@ -7,8 +7,8 @@ import {
   type LineupAssetDiff,
   type LineupStep,
 } from "@xyzw/contracts";
-import { ApiError } from "../../plugins/errorHandler.js";
-import type { Send } from "./actions.js";
+import { ApiError } from "../../core/errors.js";
+import type { Send } from "../../core/gameCommand.js";
 import { applyLineup, same } from "./lineups.js";
 import { readLineupAssets } from "./lineupAssets.js";
 import {

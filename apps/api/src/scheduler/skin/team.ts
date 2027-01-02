@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { commands, parseLineupSlots, parsePushSlots } from "@xyzw/protocol";
-import type { Send } from "../../modules/game/actions.js";
-import { id, numericId, uint } from "../automation/definitions.js";
+import type { Send } from "../../core/gameCommand.js";
+import { id, numericId, uint } from "../../config/gameRules.js";
 
 const profile = z.object({ role: z.object({
   roleId: numericId.transform(Number).pipe(id),

@@ -23,15 +23,11 @@ import {
 import type { Db } from "../../db/client.js";
 import { roles, type Role } from "../../db/schema/roles.js";
 import { settings as roleSettings } from "../../db/schema/persistence.js";
-import { identity, iso } from "../../plugins/auth.js";
-import {
-  ApiError,
-  success,
-  conflict,
-  missing,
-} from "../../plugins/errorHandler.js";
+import { identity, type Sessions } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
+import { ApiError, conflict, missing } from "../../core/errors.js";
+import { success, response } from "../../http/response.js";
 import { seal } from "../../infrastructure/crypto.js";
-import { response } from "../auth/auth.routes.js";
 import type { Scheduler } from "../../scheduler/tasks.js";
 import {
   bindings,
@@ -46,7 +42,6 @@ import { displayGameRoleId } from "./profile.js";
 import { settingsMeta } from "./settings.js";
 import { invalidateAutomation } from "./automationApproval.js";
 import type { Env } from "../../config/env.js";
-import type { Sessions } from "../../plugins/auth.js";
 import { importRoutes } from "./import.routes.js";
 import type { Exchange } from "../../infrastructure/remote.js";
 import type { HttpTransport } from "../../infrastructure/transport.js";

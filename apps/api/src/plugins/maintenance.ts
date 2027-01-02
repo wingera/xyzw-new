@@ -3,9 +3,9 @@ import { eq } from "drizzle-orm";
 import { MaintenanceConfigSchema } from "@xyzw/contracts";
 import { maintenance } from "../db/schema/workbench.js";
 import type { Db } from "../db/client.js";
-import { ApiError, success } from "./errorHandler.js";
-import { iso } from "./auth.js";
-import { response } from "../modules/auth/auth.routes.js";
+import { ApiError } from "../core/errors.js";
+import { success, response } from "../http/response.js";
+import { iso } from "../core/time.js";
 
 export function installMaintenance(app: FastifyInstance, db: Db) {
   db.insert(maintenance)

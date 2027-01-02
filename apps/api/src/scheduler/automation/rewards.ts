@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { commands } from "@xyzw/protocol";
-import { flags, id, numericId, reward, table, uint } from "./definitions.js";
+import { flags, id, numericId, reward, table, uint } from "../../config/gameRules.js";
 import {
   check,
   requireEvidence,

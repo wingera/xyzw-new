@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { commands } from "@xyzw/protocol";
 import { quizTable, resolveQuiz, weeklyQuiz } from "./study.js";
 import { mapById } from "../test/automation.js";
-import type { Send } from "../modules/game/actions.js";
+import type { Send } from "../core/gameCommand.js";
 
 function setup(t: TestContext) {
   t.mock.timers.enable({

@@ -1,7 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { parseArenaFreeCounters, parseFishingCounters } from "@xyzw/protocol";
-import { gameDate, type Send } from "../modules/game/actions.js";
+import { gameDate, midnight } from "../core/gameCalendar.js";
+import { type Send, GameFailure } from "../core/gameCommand.js";
 import { formation } from "../modules/game/formation.js";
 import {
   ARENA_HELPER_PACE_MS,
@@ -16,8 +17,7 @@ import { remainingFreeAttempts } from "../modules/game/resources/freeAttempts.js
 import { monthlyPeriod } from "../modules/game/monthly.js";
 import { returnedNormalRods } from "../modules/game/fishing.js";
 import { readBatchBalances } from "../modules/game/resources.js";
-import { dataVersion, midnight, type Definitions } from "./automation/definitions.js";
-import { GameFailure } from "./gameFailure.js";
+import { dataVersion, type Definitions } from "../config/gameRules.js";
 import type { Settings } from "./shops.js";
 
 export const GOLD_TOUCH_PACE_MS = 1200;

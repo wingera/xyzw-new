@@ -3,18 +3,11 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import * as c from "@xyzw/contracts";
 import { identity } from "../../plugins/auth.js";
-import { accountRateLimit } from "../../plugins/security.js";
-import { ApiError, missing } from "../../plugins/errorHandler.js";
+import { h5RequestConfig, h5Cookie } from "../../http/h5.js";
+import { ApiError, missing } from "../../core/errors.js";
 import type { GameFileCache } from "../game-assets/fileCache.js";
 import type { Scheduler } from "../../scheduler/tasks.js";
 import { H5_TTL_SECONDS } from "./h5Runtime.js";
-
-export function h5RequestConfig(max = 12) {
-  return { ...accountRateLimit(max), recheckAfterBody: true, auditRead: true };
-}
-export function h5Cookie(secure: boolean) {
-  return { httpOnly: true, sameSite: "lax" as const, secure, path: "/api/h5" };
-}
 
 // The reference H5 shell expects a { success, data } body and reads the
 // session cookie whose name it sends in X-H5-Cookie. Responses are therefore

@@ -21,17 +21,17 @@ import {
 } from "@xyzw/protocol";
 import type { Db } from "../../db/client.js";
 import { reports } from "../../db/schema/game.js";
-import { GameFailure } from "../../scheduler/gameFailure.js";
+import { GameFailure, type Send } from "../../core/gameCommand.js";
 import {
   guessAlliance,
   pillEstimate,
   saltKillDeathRatio,
   saltPills,
 } from "./warRules.js";
-import { iso } from "../../plugins/auth.js";
+import { shanghaiDay, recentDay } from "../../core/gameCalendar.js";
+import { iso } from "../../core/time.js";
 import { safeAvatarUrl } from "../../core/avatar.js";
-import { ApiError, conflict } from "../../plugins/errorHandler.js";
-import type { Send } from "./actions.js";
+import { ApiError, conflict } from "../../core/errors.js";
 import type { EnterBattlefield } from "@xyzw/shared";
 
 function stableId(parts: unknown[]) {
@@ -43,17 +43,6 @@ function stableId(parts: unknown[]) {
     "8" + raw.slice(17, 20),
     raw.slice(20, 32),
   ].join("-");
-}
-export const shanghaiDay = (now = Date.now()) =>
-  iso(now + 8 * 3600000).slice(0, 10);
-export function shanghaiWeekday(date: string) {
-  return new Date(Date.parse(date + "T00:00:00Z")).getUTCDay();
-}
-export function recentDay(weekday: 0 | 6, now = Date.now()) {
-  const today = Date.parse(shanghaiDay(now));
-  return iso(
-    today - ((new Date(today).getUTCDay() + 7 - weekday) % 7) * 86400000,
-  ).slice(0, 10);
 }
 const PEACH_NO_DATA_MESSAGE =
   "游戏服务拒绝请求（出了点小问题，请尝试重启游戏解决）";

@@ -1,10 +1,11 @@
 import { and, desc, eq } from "drizzle-orm";
 import * as c from "@xyzw/contracts";
+import type { Role } from "../../db/schema/roles.js";
 import type { Db } from "../../db/client.js";
 import { resourceBatches as table } from "../../db/schema/game.js";
-import { iso } from "../../plugins/auth.js";
-import { conflict, missing } from "../../plugins/errorHandler.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
+import { iso } from "../../core/time.js";
+import { conflict, missing } from "../../core/errors.js";
+import type { GameSessions } from "../../ports/gameSession.js";
 import { operationBatch } from "../task-control/operationLogs.js";
 import { readArenaRecords } from "./arena/store.js";
 import { hasArenaOptions } from "./arena/targeting.js";
@@ -15,7 +16,6 @@ import {
   newResourceBatch,
 } from "./resourceBatchExecution.js";
 
-type Role = ReturnType<Scheduler["role"]>;
 const active = (batch: c.ResourceBatch) =>
   batch.status === "running" || batch.status === "stopping";
 function saveBatch(db: Db, batch: c.ResourceBatch) {
@@ -61,7 +61,7 @@ export function interruptAbandonedBatches(db: Db) {
 
 export function resourceBatchService(
   db: Db,
-  tasks: Scheduler,
+  tasks: Pick<GameSessions, "withGame">,
   reportFailure: () => void,
   wait: PaceWait = defaultPaceWait,
 ) {

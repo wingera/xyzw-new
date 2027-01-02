@@ -6,7 +6,7 @@ import {
   type RoleAction,
   type MonthlyStopSchema,
 } from "@xyzw/contracts";
-import type { Send } from "./actions.js";
+import type { Send } from "../../core/gameCommand.js";
 import {
   arenaBalance,
   arenaLevelAllowed,
@@ -25,7 +25,7 @@ import {
   returnedNormalRods,
 } from "./fishing.js";
 import { formation } from "./formation.js";
-import { shanghaiDay } from "./reports.js";
+import { shanghaiDay } from "../../core/gameCalendar.js";
 
 type Fill = Extract<RoleAction, { actionId: "monthly.fill" }>;
 type Reason = z.infer<typeof MonthlyStopSchema>;

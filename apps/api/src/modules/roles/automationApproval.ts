@@ -12,8 +12,8 @@ import {
 import type { Db } from "../../db/client.js";
 import { roles, type Role } from "../../db/schema/roles.js";
 import { automationApprovals, scannedRoles } from "../../db/schema/game.js";
-import { ApiError, missing } from "../../plugins/errorHandler.js";
-import { iso } from "../../plugins/auth.js";
+import { ApiError, missing } from "../../core/errors.js";
+import { iso } from "../../core/time.js";
 import { readSettings } from "./settings.js";
 
 const numericId = z.string().regex(/^[1-9]\d{0,30}$/);

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { commands } from "@xyzw/protocol";
 import { fillMonthly, monthlyPeriod, monthlyStatus } from "./monthly.js";
-import type { Send } from "./actions.js";
+import type { Send } from "../../core/gameCommand.js";
 
 function setup() {
   const state = { fish: 302, arena: 238, active: 2, partial: false };

@@ -11,8 +11,9 @@ import {
   type User,
 } from "../db/schema/auth.js";
 import { digest, randomToken } from "../infrastructure/crypto.js";
-import { unauthorized, ApiError } from "./errorHandler.js";
-import { currentPlan } from "../modules/admin/accessCodes.js";
+import { unauthorized, ApiError } from "../core/errors.js";
+import { iso } from "../core/time.js";
+import { currentPlan } from "../db/userPlan.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -27,7 +28,6 @@ declare module "fastify" {
   }
 }
 
-export const iso = (ms = Date.now()) => new Date(ms).toISOString();
 export function identity(req: FastifyRequest) {
   if (!req.identity) throw unauthorized();
   return req.identity;

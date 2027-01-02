@@ -3,7 +3,7 @@ import { AuthorizedRoleSchema, MAX_AUTHORIZED_ROLES } from "@xyzw/contracts";
 import type { GameProtocolAdapter } from "@xyzw/shared";
 import { bon, decodeLoginFrame, pack } from "@xyzw/protocol";
 import { z } from "zod";
-import { ApiError } from "../../plugins/errorHandler.js";
+import { ApiError } from "../../core/errors.js";
 import { upstreamError } from "../../infrastructure/remote.js";
 import { readAvatarUrl } from "../../core/avatar.js";
 import type { HttpTransport } from "../../infrastructure/transport.js";

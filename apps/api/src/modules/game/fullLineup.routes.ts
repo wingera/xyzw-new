@@ -4,17 +4,13 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
 import { lineupRestores as table, lineups } from "../../db/schema/game.js";
-import { identity, iso, type Sessions } from "../../plugins/auth.js";
-import { accountRateLimit } from "../../plugins/security.js";
-import {
-  ApiError,
-  conflict,
-  missing,
-  success,
-} from "../../plugins/errorHandler.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
-import { response } from "../auth/auth.routes.js";
-import type { Send } from "./actions.js";
+import { identity, type Sessions } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
+import { accountRateLimit } from "../../http/rateLimit.js";
+import { ApiError, conflict, missing } from "../../core/errors.js";
+import { success, response } from "../../http/response.js";
+import type { GameSessions } from "../../ports/gameSession.js";
+import type { Send } from "../../core/gameCommand.js";
 import type { PaceWait } from "./battles.js";
 import { paceLineup } from "./lineups/pace.js";
 import { checkRestoreIdentity, fullLineupPreview, runFullLineup } from "./fullLineup.js";
@@ -29,7 +25,7 @@ import type { createOperationService } from "./operations/service.js";
 export function fullLineupRoutes(
   instance: FastifyInstance,
   db: Db,
-  tasks: Scheduler,
+  tasks: GameSessions,
   auth: Sessions,
   operations: ReturnType<typeof createOperationService>,
   load: OperationRulesLoader,

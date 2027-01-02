@@ -6,7 +6,7 @@ import {
   type Report,
   type AllianceName,
 } from "@xyzw/contracts";
-import { shanghaiDay } from "./reports.js";
+import { shanghaiDay } from "../../core/gameCalendar.js";
 import {
   guessAlliance,
   pillEstimate,

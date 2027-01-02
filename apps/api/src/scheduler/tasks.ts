@@ -1,14 +1,11 @@
-import { commandFailure, GameFailure } from "./gameFailure.js";
+import { commandFailure, GameFailure, type Send } from "../core/gameCommand.js";
 import { taskFailure } from "./schedules/report.js";
 import { taskCommands } from "./schedules/commands.js";
 import { runExtras } from "./automation/extras.js";
 import { reserveOnce } from "./automation/reservation.js";
 import { torchSession } from "./automation/torch.js";
 import { readAutomation } from "../modules/roles/automationApproval.js";
-import {
-  automationDefinitions,
-  type Definitions,
-} from "./automation/definitions.js";
+import { automationDefinitions, type Definitions } from "../config/gameRules.js";
 import { runAutomation } from "./automation/runner.js";
 import { randomUUID } from "node:crypto";
 import { scheduledMessage, scheduledSettings, type ScheduleScope } from "./schedules/plan.js";
@@ -27,16 +24,13 @@ import type {
 } from "@xyzw/contracts";
 import type { Db } from "../db/client.js";
 import { configs, runs, logs } from "../db/schema/workbench.js";
-import {
-  createSystemSchedulesController,
-  invalidSchedule,
-  validateCron,
-} from "./systemSchedules.js";
+import { createSystemSchedulesController } from "./systemSchedules.js";
+import { invalidSchedule, validateCron } from "./schedules/cron.js";
 import { roles, type Role } from "../db/schema/roles.js";
 import { scannedRoles } from "../db/schema/game.js";
 import { users } from "../db/schema/auth.js";
-import { iso } from "../plugins/auth.js";
-import { ApiError, missing, conflict } from "../plugins/errorHandler.js";
+import { iso } from "../core/time.js";
+import { ApiError, missing, conflict } from "../core/errors.js";
 import type { Hub } from "../realtime/hub.js";
 import { unseal } from "../infrastructure/crypto.js";
 import { saveRoleProfile } from "../modules/roles/profile.js";
@@ -45,12 +39,7 @@ import {
   readSettings,
   recordLoginConflict,
 } from "../modules/roles/settings.js";
-import {
-  action,
-  apexProgress,
-  push,
-  type Send,
-} from "../modules/game/actions.js";
+import { action, apexProgress, push } from "../modules/game/actions.js";
 import { defaultPaceWait, type PaceWait } from "../modules/game/battles.js";
 import { daily } from "./daily.js";
 import { operationBatch } from "../modules/task-control/operationLogs.js";
@@ -61,7 +50,7 @@ import { runCamp } from "./camp.js";
 import { runApex } from "./apex.js";
 import { syncCamp } from "../modules/game/reports.js";
 import { createH5Runtime } from "../modules/game/h5Runtime.js";
-import type { VerifiedH5Identity } from "../modules/game/h5Bin.js";
+import type { VerifiedH5Identity } from "../modules/bins/h5Bin.js";
 import {
   renewableReads,
   type DirectRenewal,
@@ -75,7 +64,6 @@ type Job = {
   abort: AbortController;
   pushing?: boolean;
 };
-export { validateCron };
 export function createScheduler(
   app: FastifyInstance,
   db: Db,

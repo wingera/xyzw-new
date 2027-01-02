@@ -13,17 +13,16 @@ import {
   numericId,
   table,
   type Definitions,
-} from "./automation/definitions.js";
+} from "../config/gameRules.js";
 import {
   parseCampPreview,
   parseLineupSlots,
   parsePushSlots,
 } from "@xyzw/protocol";
-import { iso } from "../plugins/auth.js";
-import { ApiError } from "../plugins/errorHandler.js";
-import type { Send } from "../modules/game/actions.js";
-import { shanghaiDay } from "../modules/game/reports.js";
-import { dayNumber, weekStart } from "./automation/inspect.js";
+import { iso } from "../core/time.js";
+import { ApiError } from "../core/errors.js";
+import type { Send } from "../core/gameCommand.js";
+import { shanghaiDay, dayNumber, weekStart } from "../core/gameCalendar.js";
 import type { ReadOptions } from "./shops.js";
 import { campWindow, runStrategy } from "./campStrategy.js";
 

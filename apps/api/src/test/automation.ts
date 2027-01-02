@@ -17,8 +17,8 @@ import {
 import { openDatabase } from "../db/client.js";
 import { users } from "../db/schema/auth.js";
 import { roles } from "../db/schema/roles.js";
-import { iso } from "../plugins/auth.js";
-import type { Send } from "../modules/game/actions.js";
+import { iso } from "../core/time.js";
+import type { Send } from "../core/gameCommand.js";
 import { writeSettings } from "../modules/roles/settings.js";
 import {
   readAutomation,
@@ -28,7 +28,7 @@ import {
   previewAutomation,
   runAutomation,
 } from "../scheduler/automation/runner.js";
-import type { Rules } from "../scheduler/automation/definitions.js";
+import type { Rules } from "../config/gameRules.js";
 
 export const reward = (itemId: number, value: number) => ({
   type: 3,

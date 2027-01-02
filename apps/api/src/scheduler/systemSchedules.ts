@@ -1,3 +1,4 @@
+import { validateCron } from "./schedules/cron.js";
 import cron, { type ScheduledTask } from "node-cron";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -18,32 +19,12 @@ import {
 } from "../db/schema/workbench.js";
 import { roles, type Role } from "../db/schema/roles.js";
 import { paused, readSettings } from "../modules/roles/settings.js";
-import { iso } from "../plugins/auth.js";
-import { ApiError } from "../plugins/errorHandler.js";
+import { iso } from "../core/time.js";
+import { ApiError } from "../core/errors.js";
 import { users } from "../db/schema/auth.js";
 import { readAutomation } from "../modules/roles/automationApproval.js";
 import { scheduledPlan, type ScheduleScope } from "./schedules/plan.js";
 import { gachaCheckTime, gachaKey, missedGachaRoles } from "./schedules/gacha.js";
-
-export const invalidSchedule = () =>
-  new ApiError(400, "VALIDATION_ERROR", "请检查五段 Cron 表达式与任务模块");
-export function validateCron(value: string) {
-  const expression = value.split(/\s+/).join(" ");
-  const fields = expression.split(" ");
-  if (
-    fields.length !== 5 ||
-    !fields.every((field) =>
-      field
-        .split(",")
-        .every((part) =>
-          /^(?:\*|\d{1,2}(?:-\d{1,2})?)(?:\/[1-9]\d?)?$/.test(part),
-        ),
-    ) ||
-    !cron.validate(expression)
-  )
-    throw invalidSchedule();
-  return expression;
-}
 
 type Timer = {
   task: ScheduledTask;

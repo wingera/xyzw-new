@@ -7,7 +7,7 @@ import {
 import { commands, type CommandName } from "@xyzw/protocol";
 import * as c from "@xyzw/contracts";
 import { fixture, account, key } from "../../test/client.js";
-import { recentDay } from "./reports.js";
+import { recentDay } from "../../core/gameCalendar.js";
 
 test("Shanghai weekend boundaries use civil dates", () => {
   const t = Date.parse("2026-12-12T16:00:00Z");

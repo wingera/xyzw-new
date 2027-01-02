@@ -8,7 +8,7 @@ import {
   type GameProtocolAdapter,
 } from "@xyzw/shared";
 import { fixture, account, key, env } from "../../test/client.js";
-import { shanghaiDay } from "./reports.js";
+import { shanghaiDay } from "../../core/gameCalendar.js";
 
 async function setup(t: TestContext) {
   const trace: string[] = [];

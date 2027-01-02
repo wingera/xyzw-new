@@ -9,7 +9,7 @@ import {
   parseRewardPool,
   type RoleOperationRequest,
 } from "@xyzw/protocol";
-import type { Send } from "../actions.js";
+import type { Send } from "../../../core/gameCommand.js";
 import {
   Blocked,
   eligible,
@@ -24,11 +24,7 @@ import {
   rule,
   RulesUnavailable,
 } from "./rules.js";
-import { dayNumber, weekStart } from "../../../scheduler/automation/inspect.js";
-import {
-  slashDate,
-  midnight,
-} from "../../../scheduler/automation/definitions.js";
+import { dayNumber, weekStart, slashDate, midnight } from "../../../core/gameCalendar.js";
 
 const clubSeason = z.object({
   id: positive,

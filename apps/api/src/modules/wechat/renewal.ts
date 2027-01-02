@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, isNull } from "drizzle-orm";
-import type { FastifyBaseLogger } from "fastify";
+import type { Logger } from "pino";
 import type { GameProtocolAdapter } from "@xyzw/shared";
 import { automationReadNames, type CommandName } from "@xyzw/protocol";
 import type { Db } from "../../db/client.js";
 import { auditLogs } from "../../db/schema/auth.js";
 import { bindings } from "../../db/schema/game.js";
 import { roles, type Role } from "../../db/schema/roles.js";
-import { iso } from "../../plugins/auth.js";
-import { conflict } from "../../plugins/errorHandler.js";
+import { iso } from "../../core/time.js";
+import { conflict } from "../../core/errors.js";
 import { seal } from "../../infrastructure/crypto.js";
 import {
   checkProfileServer,
@@ -59,7 +59,7 @@ export function directRenewal(
   key: string,
   adapter: GameProtocolAdapter,
   transport: HttpTransport,
-  log?: Pick<FastifyBaseLogger, "warn">,
+  log?: Pick<Logger, "warn">,
 ) {
   // The scheduler owns the single-flight reservation. Also throttle sequential
   // attempts when the platform grant itself has expired. Never cache secrets.

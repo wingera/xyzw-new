@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { commandFailure, GameFailure } from "../../../scheduler/gameFailure.js";
+import { commandFailure, GameFailure } from "../../../core/gameCommand.js";
 import { paceLineup } from "./pace.js";
 
 const fast = "游戏服务拒绝请求（操作太快，请稍后再试）";

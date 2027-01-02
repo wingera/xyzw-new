@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AutomationOptions, RoleSettingValues } from "@xyzw/contracts";
-import { dataVersion, hasVerifiedPrices } from "./automation/definitions.js";
-import type { Send } from "../modules/game/actions.js";
+import { dataVersion, hasVerifiedPrices } from "../config/gameRules.js";
+import type { Send } from "../core/gameCommand.js";
 
 type ShopKey = Extract<keyof RoleSettingValues, `club.shop.${string}`>;
 export type Settings = () => RoleSettingValues;

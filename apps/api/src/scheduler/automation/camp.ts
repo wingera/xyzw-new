@@ -1,22 +1,7 @@
 import { z } from "zod";
-import {
-  flags,
-  id,
-  numericId,
-  reward,
-  slashDate,
-  table,
-  uint,
-} from "./definitions.js";
-import {
-  check,
-  dayNumber,
-  expense,
-  quantity,
-  skip,
-  type Inspect,
-  type Plan,
-} from "./inspect.js";
+import { flags, id, numericId, reward, table, uint } from "../../config/gameRules.js";
+import { slashDate, dayNumber } from "../../core/gameCalendar.js";
+import { check, expense, quantity, skip, type Inspect, type Plan } from "./inspect.js";
 import { upgrade } from "./upgrade.js";
 
 const current = z.object({

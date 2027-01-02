@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TeamIdSchema } from "@xyzw/contracts";
-import type { Send } from "./actions.js";
+import type { Send } from "../../core/gameCommand.js";
 
 const team = z.object({
   presetTeamInfo: z.object({ useTeamId: TeamIdSchema }),

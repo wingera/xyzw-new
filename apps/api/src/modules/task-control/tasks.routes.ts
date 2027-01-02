@@ -11,14 +11,9 @@ import { identity } from "../../plugins/auth.js";
 import { dailyDefinitions } from "./dailyDefinitions.js";
 import type { HttpTransport } from "../../infrastructure/transport.js";
 import { dailyStatus, refreshDailySnapshot } from "./dailyStatus.js";
-import { shanghaiDay } from "../game/reports.js";
-import {
-  success,
-  missing,
-  conflict,
-  ApiError,
-} from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
+import { shanghaiDay } from "../../core/gameCalendar.js";
+import { success, response } from "../../http/response.js";
+import { missing, conflict, ApiError } from "../../core/errors.js";
 import { templateRoutes } from "./templates.routes.js";
 
 export function taskRoutes(

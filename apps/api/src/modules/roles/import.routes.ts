@@ -12,18 +12,14 @@ import { roles as roleTable, type Role } from "../../db/schema/roles.js";
 import { bindings, scannedRoles } from "../../db/schema/game.js";
 import { bins } from "../../db/schema/workbench.js";
 import type { Scheduler } from "../../scheduler/tasks.js";
-import { identity, iso, type Sessions } from "../../plugins/auth.js";
-import {
-  ApiError,
-  success,
-  missing,
-  conflict,
-} from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
-import { upload, multipartOptions } from "../bins/bins.routes.js";
+import { identity, type Sessions } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
+import { ApiError, missing, conflict } from "../../core/errors.js";
+import { success, response } from "../../http/response.js";
+import { upload, multipartOptions, readBinBatch } from "../../http/binUpload.js";
 import multipart from "@fastify/multipart";
 import { seal, unseal, sealBytes, unsealBytes } from "../../infrastructure/crypto.js";
-import { h5Identity } from "../game/h5Bin.js";
+import { h5Identity } from "../bins/h5Bin.js";
 import { paused, readSettings } from "./settings.js";
 import {
   AccountExchangeError,
@@ -47,7 +43,7 @@ import {
   sameImportedRole,
   saveScannedBin,
 } from "../wechat/roleFiles.js";
-import { previewContext, type BinPreview } from "../wechat/binPreview.js";
+import { previewContext } from "../wechat/binPreview.js";
 import {
   binImportConflict,
   previewStandaloneBatchBins,
@@ -55,7 +51,7 @@ import {
   type BinImportSession,
   type DirectAccount,
 } from "../wechat/binDirect.js";
-import { secureTransport, type HttpTransport } from "../../infrastructure/transport.js";
+import type { HttpTransport } from "../../infrastructure/transport.js";
 import {
   checkHost,
   validated,
@@ -83,7 +79,6 @@ type Scan = {
   approved: boolean;
   releaseScan?: () => void;
   failure?: string;
-  preview?: BinPreview;
   direct?: {
     combUser: Record<string, unknown>;
     roles: Map<string, DirectRole>;
@@ -798,7 +793,7 @@ export function importRoutes(
         requireDirectBin();
         const current = auth.current(req);
         const { preview, result } = await previewStandaloneBatchBins({
-          req,
+          readBatch: (visit) => readBinBatch(req, visit),
           key: env.TOKEN_ENCRYPTION_KEY,
           owner: current.user.id,
           session: current.session.id,

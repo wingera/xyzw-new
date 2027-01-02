@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { RoleSettingValuesSchema } from "@xyzw/contracts";
 import { dailyActions } from "../../db/schema/game.js";
-import type { Send } from "../../modules/game/actions.js";
+import { type Send, GameFailure } from "../../core/gameCommand.js";
 import { automationFixture } from "../../test/automation.js";
 import { daily } from "../daily.js";
-import { GameFailure } from "../gameFailure.js";
-import { automationDefinitions } from "./definitions.js";
+import { automationDefinitions } from "../../config/gameRules.js";
 
 function setup(
   t: TestContext,

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { commands } from "@xyzw/protocol";
-import type { Send } from "../modules/game/actions.js";
+import type { Send } from "../core/gameCommand.js";
 import type { HttpTransport } from "../infrastructure/transport.js";
 import { claimAchievements } from "./achievements.js";
 

@@ -1,6 +1,6 @@
 import { gameTableVersion, readGameTable } from "../config/gameTables.js";
 import { z } from "zod";
-import type { Send } from "../modules/game/actions.js";
+import type { Send } from "../core/gameCommand.js";
 import { secureTransport, type HttpTransport } from "../infrastructure/transport.js";
 
 const positive = z.int().positive();

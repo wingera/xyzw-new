@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { commands } from "@xyzw/protocol";
 import { RoleSettingValuesSchema } from "@xyzw/contracts";
-import type { Send } from "../modules/game/actions.js";
+import type { Send } from "../core/gameCommand.js";
 import { mergeBox } from "./mergeBox.js";
 import { weirdTower } from "./dungeon.js";
 

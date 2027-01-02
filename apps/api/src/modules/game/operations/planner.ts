@@ -8,7 +8,7 @@ import {
 import type { Db } from "../../../db/client.js";
 import { scannedRoles } from "../../../db/schema/game.js";
 import type { Role } from "../../../db/schema/roles.js";
-import { ApiError, conflict } from "../../../plugins/errorHandler.js";
+import { ApiError, conflict } from "../../../core/errors.js";
 import { readAutomation } from "../../roles/automationApproval.js";
 import {
   checkLoginServer,
@@ -16,8 +16,8 @@ import {
   readLoginServer,
   readProfileRoleId,
 } from "../../wechat/direct.js";
-import type { Send } from "../actions.js";
-import { shanghaiDay } from "../reports.js";
+import type { Send } from "../../../core/gameCommand.js";
+import { shanghaiDay } from "../../../core/gameCalendar.js";
 import { equipmentOperation } from "./equipment.js";
 import { growthOperation } from "./growth.js";
 import { eventOperation } from "./events.js";

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readGameTable } from "./gameTables.js";
 import type { HttpTransport } from "../infrastructure/transport.js";
-import { automationDefinitions } from "../scheduler/automation/definitions.js";
+import { automationDefinitions } from "./gameRules.js";
 import { dailyDefinitions } from "../modules/task-control/dailyDefinitions.js";
 import { claimAchievements } from "../scheduler/achievements.js";
 

@@ -1,24 +1,22 @@
 import { previewExtras } from "../../scheduler/automation/extras.js";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
 import { identity } from "../../plugins/auth.js";
-import { conflict, success } from "../../plugins/errorHandler.js";
-import { accountRateLimit } from "../../plugins/security.js";
-import { response } from "../auth/auth.routes.js";
+import { gameAccess } from "../game/sessions/interactive.http.js";
+import { success, response } from "../../http/response.js";
+import { accountRateLimit } from "../../http/rateLimit.js";
 import type { Db } from "../../db/client.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
-import type { Definitions } from "../../scheduler/automation/definitions.js";
+import type { GameSessions } from "../../ports/gameSession.js";
+import type { Definitions } from "../../config/gameRules.js";
 import { previewTorch } from "../../scheduler/automation/torch.js";
-import type { Send } from "../game/actions.js";
-import type { Role } from "../../db/schema/roles.js";
 import { previewAutomation } from "../../scheduler/automation/runner.js";
 import { readAutomation, saveAutomation } from "./automationApproval.js";
 
 export function automationRoutes(
   instance: FastifyInstance,
   db: Db,
-  tasks: Scheduler,
+  tasks: GameSessions,
   definitions: Definitions,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();
@@ -59,24 +57,8 @@ export function automationRoutes(
         ),
       ),
   );
+  const { interactive } = gameAccess(tasks);
   const inspectConfig = { ...accountRateLimit(10), recheckAfterBody: true };
-  async function interactive<T>(
-    reply: FastifyReply,
-    role: Role,
-    work: (send: Send) => Promise<T>,
-  ) {
-    const controller = new AbortController();
-    const cancel = () => {
-      if (!reply.raw.writableFinished) controller.abort();
-    };
-    reply.raw.once("close", cancel);
-    try {
-      if (reply.raw.destroyed) throw conflict();
-      return await tasks.withGame(role, work, controller.signal);
-    } finally {
-      reply.raw.off("close", cancel);
-    }
-  }
   app.post(
     path + "/preview",
     {

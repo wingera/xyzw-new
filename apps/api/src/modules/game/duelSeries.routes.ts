@@ -7,18 +7,14 @@ import * as c from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
 import { duelSeries as table, reports } from "../../db/schema/game.js";
 import type { Role } from "../../db/schema/roles.js";
-import { identity, iso, type Sessions } from "../../plugins/auth.js";
-import {
-  ApiError,
-  conflict,
-  missing,
-  success,
-} from "../../plugins/errorHandler.js";
-import { accountRateLimit } from "../../plugins/security.js";
-import type { Scheduler } from "../../scheduler/tasks.js";
-import { response } from "../auth/auth.routes.js";
+import { identity, type Sessions } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
+import { ApiError, conflict, missing } from "../../core/errors.js";
+import { success, response } from "../../http/response.js";
+import { accountRateLimit } from "../../http/rateLimit.js";
+import type { GameSessions } from "../../ports/gameSession.js";
 import { readProfileRoleId } from "../wechat/direct.js";
-import type { Send } from "./actions.js";
+import type { Send } from "../../core/gameCommand.js";
 import { readBattleVersion } from "./battles.js";
 import { peachLive } from "./gameQueries.js";
 import { saveDuelReport } from "./reports.js";
@@ -61,7 +57,7 @@ async function checkPeach(
 export function duelSeriesRoutes(
   instance: FastifyInstance,
   db: Db,
-  tasks: Scheduler,
+  tasks: GameSessions,
   auth: Sessions,
 ) {
   const app = instance.withTypeProvider<ZodTypeProvider>();

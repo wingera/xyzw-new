@@ -4,22 +4,13 @@ import {
   counts,
   flags,
   id,
-  midnight,
   numericId,
   reward,
-  slashDate,
   table,
   uint,
-} from "./definitions.js";
-import {
-  check,
-  dayNumber,
-  expense,
-  quantity,
-  skip,
-  type Inspect,
-  type Plan,
-} from "./inspect.js";
+} from "../../config/gameRules.js";
+import { midnight, slashDate, dayNumber } from "../../core/gameCalendar.js";
+import { check, expense, quantity, skip, type Inspect, type Plan } from "./inspect.js";
 
 const stamp = z.union([uint, z.string().regex(/^\d{4,8}$/)]).transform(String);
 const base = z.object({

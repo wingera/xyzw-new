@@ -2,12 +2,11 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { RoleSettingValuesSchema } from "@xyzw/contracts";
 import { commands } from "@xyzw/protocol";
-import type { Send } from "../../modules/game/actions.js";
+import { type Send, GameFailure } from "../../core/gameCommand.js";
 import { automationFixture } from "../../test/automation.js";
 import { operations } from "../../db/schema/game.js";
 import { operationBatch } from "../../modules/task-control/operationLogs.js";
 import { daily } from "../daily.js";
-import { GameFailure } from "../gameFailure.js";
 
 const denied = "游戏服务拒绝请求（错误码 7800008）";
 

@@ -3,11 +3,10 @@ import { test, type TestContext } from "node:test";
 import { RoleSettingValuesSchema } from "@xyzw/contracts";
 import { bon, commands } from "@xyzw/protocol";
 import { dailyActions } from "../../db/schema/game.js";
-import type { Send } from "../../modules/game/actions.js";
+import { type Send, GameFailure } from "../../core/gameCommand.js";
 import { FormationUnconfirmed } from "../../modules/game/formation.js";
 import { automationFixture } from "../../test/automation.js";
 import { daily } from "../daily.js";
-import { GameFailure } from "../gameFailure.js";
 
 function setup(t: TestContext, previous: number, area: unknown) {
   const f = automationFixture(t, "2026-12-29T08:00:06+08:00");

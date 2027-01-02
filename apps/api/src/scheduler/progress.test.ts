@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { RoleSettingValuesSchema } from "@xyzw/contracts";
 import { commands } from "@xyzw/protocol";
-import type { Send } from "../modules/game/actions.js";
+import { type Send, GameFailure } from "../core/gameCommand.js";
 import {
   GOLD_TOUCH_PACE_MS,
   GOLD_TOUCH_RETRY_DELAYS_MS,
@@ -14,7 +14,6 @@ import {
   runProgress,
   towerClub,
 } from "./progress.js";
-import { GameFailure } from "./gameFailure.js";
 import { runGenie } from "./genie.js";
 import { runStay, stayKeys } from "./stay.js";
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { secureTransport, type HttpTransport } from "../../infrastructure/transport.js";
+import { secureTransport, type HttpTransport } from "../infrastructure/transport.js";
+import { gameTableVersion, readGameTable } from "./gameTables.js";
 
-import { gameTableVersion, readGameTable } from "../../config/gameTables.js";
 export const dataVersion = z.object({ dataBundleVer: gameTableVersion });
 const config = z.object({
   COMMIT_ID: dataVersion.shape.dataBundleVer,
@@ -121,15 +121,6 @@ export const flags = z.record(
   z.string().regex(/^(0|[1-9]\d{0,9})$/),
   z.union([z.boolean(), uint]),
 );
-export const slashDate = z
-  .string()
-  .refine(
-    (x) =>
-      /^20\d\d\/\d\d\/\d\d$/.test(x) &&
-      z.iso.date().safeParse(x.replaceAll("/", "-")).success,
-  );
-export const midnight = (date: string) =>
-  Date.parse(slashDate.parse(date).replaceAll("/", "-") + "T00:00:00+08:00");
 export const reward = z.object({ type: z.literal(3), itemId: id, value: id });
 export function table<T extends { id: number }>(
   source: unknown,

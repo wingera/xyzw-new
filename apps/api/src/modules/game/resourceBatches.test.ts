@@ -1102,7 +1102,7 @@ test("resource batches apply Monster pacing (2500ms chest / 1112ms arena) and en
   let tickets = 5;
   let levelId = 401;
   let battleSeq = 0;
-  const send: import("./actions.js").Send = async (command, payload) => {
+  const send: import("../../core/gameCommand.js").Send = async (command, payload) => {
     switch (command) {
       case "role_getroleinfo":
         return {

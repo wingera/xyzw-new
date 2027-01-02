@@ -10,13 +10,18 @@ import type {
 import type { Db } from "../../db/client.js";
 import type { Env } from "../../config/env.js";
 import { challenges, users, type User } from "../../db/schema/auth.js";
-import { iso, type Sessions } from "../../plugins/auth.js";
-import { invalid, conflict, ApiError } from "../../plugins/errorHandler.js";
+import { iso } from "../../core/time.js";
+import { invalid, conflict, ApiError } from "../../core/errors.js";
 import { digest, hashPassword, randomToken } from "../../infrastructure/crypto.js";
 import { createMfa } from "./mfa.service.js";
-import { consume, currentPlan, readAccessPolicy } from "../admin/accessCodes.js";
+import { consume, readAccessPolicy } from "../admin/accessCodes.js";
+import { currentPlan } from "../../db/userPlan.js";
 
-export function authService(db: Db, env: Env, sessions: Sessions) {
+export function authService<WriteSession>(
+  db: Db,
+  env: Env,
+  issue: (userId: string) => WriteSession,
+) {
   const mfa = createMfa(db, env);
   const dummyHash = hashPassword(randomToken());
   const challengeHash = (raw: string) =>
@@ -53,7 +58,7 @@ export function authService(db: Db, env: Env, sessions: Sessions) {
       .set({ lastLoginAt: iso() })
       .where(eq(users.id, user.id))
       .run();
-    return { user: currentPlan(db, user), write: sessions.issue(user.id) };
+    return { user: currentPlan(db, user), write: issue(user.id) };
   }
   async function register(input: RegisterRequest) {
     const passwordHash = await hashPassword(input.password);

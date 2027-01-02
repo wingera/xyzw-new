@@ -1,17 +1,11 @@
 import { z } from "zod";
 import type { RoleSettingValues } from "@xyzw/contracts";
 import type { Db } from "../db/client.js";
-import { gameDate, type Send } from "../modules/game/actions.js";
+import { gameDate, shanghaiDay, weekStart } from "../core/gameCalendar.js";
+import { type Send, GameFailure } from "../core/gameCommand.js";
 import { defaultPaceWait, type PaceWait } from "../modules/game/battles.js";
-import { shanghaiDay } from "../modules/game/reports.js";
-import {
-  dataVersion,
-  type Definitions,
-  type Rules,
-} from "./automation/definitions.js";
+import { dataVersion, type Definitions, type Rules } from "../config/gameRules.js";
 import { attempted, reserveOnce } from "./automation/reservation.js";
-import { weekStart } from "./automation/inspect.js";
-import { GameFailure } from "./gameFailure.js";
 
 export const DAILY_CLAIM_PACE_MS = 350;
 

@@ -4,7 +4,7 @@ import { RoleSettingValuesSchema } from "@xyzw/contracts";
 import { automationFixture } from "../../test/automation.js";
 import { dailyActions } from "../../db/schema/game.js";
 import { daily } from "../daily.js";
-import { GameFailure } from "../gameFailure.js";
+import { GameFailure } from "../../core/gameCommand.js";
 import { gachaKey } from "./gacha.js";
 
 function setup(t: TestContext) {

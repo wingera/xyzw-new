@@ -5,25 +5,18 @@ import {
   type AutomationReadName,
   type CommandName,
 } from "@xyzw/protocol";
-import type { Send } from "../../modules/game/actions.js";
-import { shanghaiDay } from "../../modules/game/reports.js";
+import type { Send } from "../../core/gameCommand.js";
+import { shanghaiDay, midnight, dayNumber, weekStart } from "../../core/gameCalendar.js";
 import { readLoginRoleId } from "../../modules/wechat/direct.js";
 import {
   dataVersion,
   id,
-  midnight,
   numericId,
   uint,
   type Definitions,
   type Rules,
-} from "./definitions.js";
+} from "../../config/gameRules.js";
 
-const dayMs = 86400000;
-export const dayNumber = (ms: number) =>
-  shanghaiDay(ms).slice(2).replaceAll("-", "");
-export const weekStart = (ms: number) =>
-  midnight(shanghaiDay(ms).replaceAll("-", "/")) -
-  ((new Date(ms + 28800000).getUTCDay() + 6) % 7) * dayMs;
 const fields = z.record(z.string(), z.unknown());
 const actor = z.object({
   roleId: numericId,

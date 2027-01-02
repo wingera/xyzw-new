@@ -10,7 +10,7 @@ import {
 import { chooseArenaTarget, type ArenaSelection } from "./arena/targeting.js";
 import { remainingFreeAttempts } from "./resources/freeAttempts.js";
 import { readBatchBalances } from "./resources.js";
-import type { Send } from "./actions.js";
+import type { Send } from "../../core/gameCommand.js";
 
 export const RESOURCE_CONSUME_PACE_MS = 2500;
 export const ARENA_HELPER_PACE_MS = 1112;

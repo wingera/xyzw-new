@@ -7,8 +7,8 @@ import {
 import type { Db } from "../../db/client.js";
 import { campStrategies } from "../../db/schema/game.js";
 import type { Role } from "../../db/schema/roles.js";
-import { iso } from "../../plugins/auth.js";
-import { ApiError } from "../../plugins/errorHandler.js";
+import { iso } from "../../core/time.js";
+import { ApiError } from "../../core/errors.js";
 
 type OwnerRole = Pick<Role, "id" | "createdAt">;
 export function readCampStrategy(db: Db, role: OwnerRole) {

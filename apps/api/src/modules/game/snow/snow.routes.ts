@@ -6,16 +6,17 @@ import * as c from "@xyzw/contracts";
 import type { Db } from "../../../db/client.js";
 import { snowBatches as table } from "../../../db/schema/game.js";
 import type { Role } from "../../../db/schema/roles.js";
-import { identity, iso, type Sessions } from "../../../plugins/auth.js";
-import { ApiError, conflict, missing, success } from "../../../plugins/errorHandler.js";
-import { accountRateLimit } from "../../../plugins/security.js";
-import type { Definitions } from "../../../scheduler/automation/definitions.js";
-import type { Scheduler } from "../../../scheduler/tasks.js";
-import { response } from "../../auth/auth.routes.js";
+import { identity, type Sessions } from "../../../plugins/auth.js";
+import { iso } from "../../../core/time.js";
+import { ApiError, conflict, missing } from "../../../core/errors.js";
+import { success, response } from "../../../http/response.js";
+import { accountRateLimit } from "../../../http/rateLimit.js";
+import type { Definitions } from "../../../config/gameRules.js";
+import type { GameSessions } from "../../../ports/gameSession.js";
 import { operationBatch } from "../../task-control/operationLogs.js";
 import { defaultPaceWait, type PaceWait } from "../battles.js";
 import { sample } from "../resources.js";
-import { gameAccess } from "../sessions/interactive.js";
+import { gameAccess } from "../sessions/interactive.http.js";
 import { cacheSnowItems, snowAction as action, snowHistory } from "./statistics.js";
 import { executeSnow, SnowHalt } from "./execute.js";
 import { reconcilePack } from "./packReadback.js";
@@ -28,7 +29,7 @@ const match = (id: string, requestId: string) =>
 export function snowRoutes(
   instance: FastifyInstance,
   db: Db,
-  tasks: Scheduler,
+  tasks: GameSessions,
   auth: Sessions,
   definitions: Definitions,
   wait: PaceWait = defaultPaceWait,

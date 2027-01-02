@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { id, table, uint } from "./definitions.js";
+import { id, table, uint } from "../../config/gameRules.js";
 import {
   check,
   expense,

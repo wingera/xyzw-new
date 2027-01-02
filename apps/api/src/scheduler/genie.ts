@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { parsePushSlots } from "@xyzw/protocol";
 import { isDeepStrictEqual } from "node:util";
-import { gameDate, type Send } from "../modules/game/actions.js";
+import { gameDate } from "../core/gameCalendar.js";
+import type { Send } from "../core/gameCommand.js";
 import { balance, type Settings, type ReadOptions } from "./shops.js";
 
 const uint = z.int().nonnegative();

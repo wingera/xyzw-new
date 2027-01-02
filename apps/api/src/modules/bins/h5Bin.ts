@@ -10,7 +10,7 @@ import {
 import type { Db } from "../../db/client.js";
 import type { Role } from "../../db/schema/roles.js";
 import { bins } from "../../db/schema/workbench.js";
-import { ApiError, missing } from "../../plugins/errorHandler.js";
+import { ApiError, missing } from "../../core/errors.js";
 import { unsealBytes } from "../../infrastructure/crypto.js";
 
 function linked(role: Role, id?: string) {

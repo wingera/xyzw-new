@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { upload, multipartOptions } from "../../http/binUpload.js";
 import multipart from "@fastify/multipart";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { and, eq, desc, getTableColumns, isNull } from "drizzle-orm";
@@ -8,59 +9,14 @@ import { bins } from "../../db/schema/workbench.js";
 import { scannedRoles } from "../../db/schema/game.js";
 import { roles } from "../../db/schema/roles.js";
 import type { Db } from "../../db/client.js";
-import { accountRateLimit } from "../../plugins/security.js";
-import { identity, iso, type Sessions } from "../../plugins/auth.js";
-import { success, ApiError, missing } from "../../plugins/errorHandler.js";
+import { accountRateLimit } from "../../http/rateLimit.js";
+import { identity, type Sessions } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
+import { success, response } from "../../http/response.js";
+import { ApiError, missing } from "../../core/errors.js";
 import { sealBytes, unsealBytes } from "../../infrastructure/crypto.js";
-import { response } from "../auth/auth.routes.js";
 import { binMetadata } from "../wechat/roleFiles.js";
-import { compareMetadata, h5Identity, verifyH5File } from "../game/h5Bin.js";
-
-const invalid = () =>
-  new ApiError(400, "VALIDATION_ERROR", "请上传单个有效的 .bin 文件");
-const tooLarge = () =>
-  new ApiError(413, "VALIDATION_ERROR", "文件大小超过 16 MiB");
-export async function upload(req: FastifyRequest) {
-  if (!req.isMultipart()) throw invalid();
-  let filename: string | undefined, roleId: unknown, bytes: Buffer | undefined;
-  try {
-    for await (const part of req.parts()) {
-      if (part.type === "file") {
-        if (part.fieldname !== "file" || bytes) throw invalid();
-        filename = part.filename;
-        bytes = await part.toBuffer();
-        if (part.file.truncated || bytes.length > c.BIN_MAX_BYTES)
-          throw tooLarge();
-      } else {
-        if (
-          part.fieldname !== "roleId" ||
-          roleId !== undefined ||
-          part.valueTruncated
-        )
-          throw invalid();
-        roleId = part.value;
-      }
-    }
-  } catch (err) {
-    if (err instanceof ApiError) throw err;
-    if (err instanceof req.server.multipartErrors.RequestFileTooLargeError)
-      throw tooLarge();
-    throw invalid();
-  }
-  if (!bytes?.length) throw invalid();
-  return { ...c.BinUploadSchema.parse({ filename, roleId }), bytes };
-}
-
-export const multipartOptions = {
-  preservePath: true,
-  limits: {
-    files: 1,
-    fields: 1,
-    parts: 3,
-    fieldSize: 64,
-    fileSize: c.BIN_MAX_BYTES + 1,
-  },
-};
+import { compareMetadata, h5Identity, verifyH5File } from "./h5Bin.js";
 
 export async function binRoutes(
   instance: FastifyInstance,

@@ -5,12 +5,9 @@ import {
   type ResourceBatchReason,
   type ResourceBatchStart,
 } from "@xyzw/contracts";
-import { iso } from "../../plugins/auth.js";
-import {
-  consumeResourceGroup,
-  resourceGroupSize,
-  type Send,
-} from "./actions.js";
+import { iso } from "../../core/time.js";
+import { consumeResourceGroup, resourceGroupSize } from "./actions.js";
+import type { Send } from "../../core/gameCommand.js";
 import { readProfileRoleId } from "../wechat/direct.js";
 import { hasArenaOptions, type ArenaSelection } from "./arena/targeting.js";
 import { formation, FormationUnconfirmed } from "./formation.js";
@@ -33,7 +30,7 @@ import {
   checkFishingBalance,
   returnedNormalRods,
 } from "./fishing.js";
-import { shanghaiDay } from "./reports.js";
+import { shanghaiDay } from "../../core/gameCalendar.js";
 import { readBatchBalances } from "./resources.js";
 
 type Line = ResourceBatch["lines"][number];

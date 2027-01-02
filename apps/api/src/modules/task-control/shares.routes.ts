@@ -6,10 +6,11 @@ import * as c from "@xyzw/contracts";
 import type { Db } from "../../db/client.js";
 import { users } from "../../db/schema/auth.js";
 import { taskShares } from "../../db/schema/persistence.js";
-import { identity, iso } from "../../plugins/auth.js";
-import { accountRateLimit } from "../../plugins/security.js";
-import { ApiError, missing, success } from "../../plugins/errorHandler.js";
-import { response } from "../auth/auth.routes.js";
+import { identity } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
+import { accountRateLimit } from "../../http/rateLimit.js";
+import { ApiError, missing } from "../../core/errors.js";
+import { success, response } from "../../http/response.js";
 import { digest } from "../../infrastructure/crypto.js";
 
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

@@ -1,15 +1,9 @@
-import {
-  dataVersion,
-  ruleView,
-  table,
-  id,
-  type Definitions,
-} from "./automation/definitions.js";
+import { dataVersion, ruleView, table, id, type Definitions } from "../config/gameRules.js";
 import { z } from "zod";
 import { setTimeout as delay } from "node:timers/promises";
 import { questionKey } from "../config/gameData.js";
-import type { Send } from "../modules/game/actions.js";
-import { shanghaiDay } from "../modules/game/reports.js";
+import type { Send } from "../core/gameCommand.js";
+import { shanghaiDay } from "../core/gameCalendar.js";
 
 const studyId = z.union([z.int().positive(), z.string().min(1).max(64)]);
 const roundQuestions = z

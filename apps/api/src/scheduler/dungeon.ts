@@ -2,9 +2,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { commands, parseBattleId, parsePushSlots } from "@xyzw/protocol";
 import type { RoleSettingValues } from "@xyzw/contracts";
-import type { Send } from "../modules/game/actions.js";
-import { shanghaiDay } from "../modules/game/reports.js";
-import { GameFailure } from "./gameFailure.js";
+import { type Send, GameFailure } from "../core/gameCommand.js";
+import { shanghaiDay } from "../core/gameCalendar.js";
 
 // A role may retain the previous dungeon and all its shop rows for months.
 // Sunday/Monday and Wednesday/Thursday are separate two-day sessions.

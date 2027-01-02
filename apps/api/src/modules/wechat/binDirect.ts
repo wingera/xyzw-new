@@ -1,17 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { FastifyBaseLogger, FastifyRequest } from "fastify";
+import type { Logger } from "pino";
 import { z } from "zod";
 import {
-  BIN_MAX_BYTES,
-  BIN_PREVIEW_FILES,
-  BIN_PREVIEW_FILE_BYTES,
   BinBatchPreviewSchema,
   BinImportPreviewSchema,
   BinUploadSchema,
   type BinPreviewFile,
 } from "@xyzw/contracts";
 import { bon, unpack } from "@xyzw/protocol";
-import { ApiError } from "../../plugins/errorHandler.js";
+import { ApiError } from "../../core/errors.js";
 import { digest, sealBytes } from "../../infrastructure/crypto.js";
 import { previewContext, previewItem } from "./binPreview.js";
 import {
@@ -56,7 +53,7 @@ const BIN_CONFLICT_MESSAGES: Record<BinImportConflictReason, string> = {
 };
 
 export function binImportConflict(
-  log: Pick<FastifyBaseLogger, "warn">,
+  log: Pick<Logger, "warn">,
   reason: BinImportConflictReason,
   detail?: Record<string, unknown>,
 ): never {
@@ -272,9 +269,6 @@ const tooLarge = () =>
     "VALIDATION_ERROR",
     "文件数量、体积或解包总量超过批量预览上限",
   );
-const invalidBatch = () =>
-  new ApiError(400, "VALIDATION_ERROR", "请按顺序提交 BIN 文件");
-
 type ParsedBatchFile = {
   index: number;
   filename: string;
@@ -292,7 +286,7 @@ type BatchCandidate = {
 };
 
 export async function previewStandaloneBatchBins(params: {
-  req: FastifyRequest;
+  readBatch: (visit: (filename: string, bytes: Buffer) => void) => Promise<void>;
   key: string;
   owner: string;
   session: string;
@@ -300,79 +294,44 @@ export async function previewStandaloneBatchBins(params: {
   transport: HttpTransport;
   onDiagnostic?: (diag: ServerListDiagnostic) => void;
 }) {
-  const { req, key, owner, session, expiresAt, transport, onDiagnostic } = params;
-  if (!req.isMultipart()) throw invalidBatch();
+  const { readBatch, key, owner, session, expiresAt, transport, onDiagnostic } = params;
   const uploadToken = randomUUID();
   const files: BinPreviewFile[] = [];
   const validFiles: ParsedBatchFile[] = [];
   const accountSamples = new Map<string, Record<string, unknown>>();
-  let transferred = 0;
   let decoded = 0;
-  const limits = {
-    files: BIN_PREVIEW_FILES,
-    fields: 0,
-    parts: BIN_PREVIEW_FILES + 1,
-    fileSize: BIN_PREVIEW_FILE_BYTES + 1,
-  };
-  try {
-    for await (const part of req.parts({ limits })) {
-      if (part.type !== "file" || part.fieldname !== "file") throw invalidBatch();
-      const bytes = await part.toBuffer();
-      try {
-        transferred += bytes.length;
-        if (
-          part.file.truncated ||
-          bytes.length > BIN_PREVIEW_FILE_BYTES ||
-          transferred > BIN_MAX_BYTES ||
-          files.length >= BIN_PREVIEW_FILES
-        )
-          throw tooLarge();
-        const index = files.length;
-        files.push({ index, status: "invalid" });
-        const validName = BinUploadSchema.safeParse({ filename: part.filename });
-        if (!validName.success || !bytes.length) continue;
-        const extracted = extractBinCredential(key, owner, bytes);
-        if (!extracted) continue;
-        decoded += extracted.unpackedBytes;
-        if (decoded > 32 * 1024 * 1024) throw tooLarge();
-        const { credential } = extracted;
-        if (credential.serverId === null) continue;
-        if (!accountSamples.has(credential.accountKey)) {
-          if (accountSamples.size >= MAX_BATCH_BIN_ACCOUNTS) {
-            throw new ApiError(
-              400,
-              "VALIDATION_ERROR",
-              `单次批量预检最多支持 ${MAX_BATCH_BIN_ACCOUNTS} 个不同游戏账号的 BIN 文件，请分批上传`,
-            );
-          }
-          accountSamples.set(credential.accountKey, credential.combUser);
-        }
-        validFiles.push({
-          index,
-          filename: validName.data.filename,
-          credential,
-          encrypted: sealBytes(
-            key,
-            previewContext(owner, uploadToken, `batch:${index}`),
-            bytes,
-          ),
-        });
-      } finally {
-        bytes.fill(0);
+  await readBatch((filename, bytes) => {
+    const index = files.length;
+    files.push({ index, status: "invalid" });
+    const validName = BinUploadSchema.safeParse({ filename });
+    if (!validName.success || !bytes.length) return;
+    const extracted = extractBinCredential(key, owner, bytes);
+    if (!extracted) return;
+    decoded += extracted.unpackedBytes;
+    if (decoded > 32 * 1024 * 1024) throw tooLarge();
+    const { credential } = extracted;
+    if (credential.serverId === null) return;
+    if (!accountSamples.has(credential.accountKey)) {
+      if (accountSamples.size >= MAX_BATCH_BIN_ACCOUNTS) {
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          `单次批量预检最多支持 ${MAX_BATCH_BIN_ACCOUNTS} 个不同游戏账号的 BIN 文件，请分批上传`,
+        );
       }
+      accountSamples.set(credential.accountKey, credential.combUser);
     }
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    const types = req.server.multipartErrors;
-    if (
-      error instanceof types.RequestFileTooLargeError ||
-      error instanceof types.FilesLimitError ||
-      error instanceof types.PartsLimitError
-    )
-      throw tooLarge();
-    throw invalidBatch();
-  }
-  if (!files.length) throw invalidBatch();
+    validFiles.push({
+      index,
+      filename: validName.data.filename,
+      credential,
+      encrypted: sealBytes(
+        key,
+        previewContext(owner, uploadToken, `batch:${index}`),
+        bytes,
+      ),
+    });
+  });
 
   const accounts = new Map<string, DirectAccount>();
   let firstError: unknown;

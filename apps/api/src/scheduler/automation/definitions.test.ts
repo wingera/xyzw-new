@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import { automationDefinitions, ruleView, table } from "./definitions.js";
+import { automationDefinitions, ruleView, table } from "../../config/gameRules.js";
 import { quizTable, resolveQuiz } from "../study.js";
 import { skinEvent } from "../skin/event.js";
 

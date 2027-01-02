@@ -3,12 +3,13 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
 import type { Db } from "../../../db/client.js";
 import { identity, type Sessions } from "../../../plugins/auth.js";
-import { accountRateLimit } from "../../../plugins/security.js";
-import { conflict, success } from "../../../plugins/errorHandler.js";
-import type { Scheduler } from "../../../scheduler/tasks.js";
-import { response } from "../../auth/auth.routes.js";
+import { accountRateLimit } from "../../../http/rateLimit.js";
+import { conflict } from "../../../core/errors.js";
+import { success, response } from "../../../http/response.js";
+import type { GameSessions } from "../../../ports/gameSession.js";
 import type { HttpTransport } from "../../../infrastructure/transport.js";
-import type { Send } from "../actions.js";
+import { gameAccess } from "../sessions/interactive.http.js";
+import type { Send } from "../../../core/gameCommand.js";
 import type { PaceWait } from "../battles.js";
 import { operationRules } from "./rules.js";
 import { createOperationService } from "./service.js";
@@ -18,7 +19,7 @@ import { fullLineupRoutes } from "../fullLineup.routes.js";
 export function gameOperationRoutes(
   instance: FastifyInstance,
   db: Db,
-  tasks: Scheduler,
+  tasks: GameSessions,
   auth: Sessions,
   transport?: HttpTransport,
   wait?: PaceWait,
@@ -37,8 +38,7 @@ export function gameOperationRoutes(
     recheckAfterBody: true,
   });
   const local = { ...accountRateLimit(60), auditRead: true };
-  const own = (req: FastifyRequest & { params: { roleId: string } }) =>
-    tasks.role(identity(req).user.id, req.params.roleId);
+  const { own, interactive } = gameAccess(tasks);
   function context(
     req: FastifyRequest & { params: { roleId: string } },
     reply: FastifyReply,
@@ -56,16 +56,7 @@ export function gameOperationRoutes(
     }
     async function connect<T>(work: (send: Send) => Promise<T>) {
       recheck();
-      const controller = new AbortController();
-      const cancel = () => {
-        if (!reply.raw.writableFinished) controller.abort();
-      };
-      reply.raw.once("close", cancel);
-      try {
-        return await tasks.withGame(role, work, controller.signal);
-      } finally {
-        reply.raw.off("close", cancel);
-      }
+      return interactive(reply, role, work);
     }
     return { actor: { role, family, recheck }, connect };
   }

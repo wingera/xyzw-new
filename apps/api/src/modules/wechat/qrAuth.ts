@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError } from "../../plugins/errorHandler.js";
+import { ApiError } from "../../core/errors.js";
 import { upstreamError } from "../../infrastructure/remote.js";
 import { encodeLoginPayload } from "./cipher.js";
 import {

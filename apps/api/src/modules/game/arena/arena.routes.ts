@@ -2,10 +2,9 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import * as c from "@xyzw/contracts";
 import type { Db } from "../../../db/client.js";
-import { success } from "../../../plugins/errorHandler.js";
-import { accountRateLimit } from "../../../plugins/security.js";
-import { response } from "../../auth/auth.routes.js";
-import type { GameAccess } from "../sessions/interactive.js";
+import { success, response } from "../../../http/response.js";
+import { accountRateLimit } from "../../../http/rateLimit.js";
+import type { GameAccess } from "../sessions/interactive.http.js";
 import { arenaOverview } from "./overview.js";
 import {
   readArenaRecords,

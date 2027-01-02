@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { Send } from "../modules/game/actions.js";
-import { shanghaiDay } from "../modules/game/reports.js";
+import type { Send } from "../core/gameCommand.js";
+import { shanghaiDay } from "../core/gameCalendar.js";
 import type { Settings } from "./shops.js";
 
 const memberId = z

@@ -11,7 +11,7 @@ import { auditLogs } from "../../db/schema/auth.js";
 import { roles } from "../../db/schema/roles.js";
 import { bins } from "../../db/schema/workbench.js";
 import { bindings, scannedRoles } from "../../db/schema/game.js";
-import { iso } from "../../plugins/auth.js";
+import { iso } from "../../core/time.js";
 import { seal, sealBytes } from "../../infrastructure/crypto.js";
 import { account, env, fixture, key } from "../../test/client.js";
 import { sample } from "../game/resources.js";

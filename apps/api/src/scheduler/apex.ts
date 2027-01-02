@@ -3,7 +3,8 @@ import { z } from "zod";
 import { ne } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { dailyActions } from "../db/schema/game.js";
-import { gameDate, type Send } from "../modules/game/actions.js";
+import { gameDate } from "../core/gameCalendar.js";
+import type { Send } from "../core/gameCommand.js";
 import type { Settings } from "./shops.js";
 
 const uint = z.int().nonnegative(),

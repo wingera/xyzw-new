@@ -10,11 +10,11 @@ import type {
 import type { Db } from "../../db/client.js";
 import { codes, systemAccessSettings } from "../../db/schema/workbench.js";
 import { referrals } from "../../db/schema/account.js";
-import { users, type User } from "../../db/schema/auth.js";
+import { users } from "../../db/schema/auth.js";
 import { roles } from "../../db/schema/roles.js";
 import { digest } from "../../infrastructure/crypto.js";
-import { iso } from "../../plugins/auth.js";
-import { conflict, missing } from "../../plugins/errorHandler.js";
+import { iso } from "../../core/time.js";
+import { conflict, missing } from "../../core/errors.js";
 
 const day = 86400000;
 const hash = (key: string, code: string) =>
@@ -239,25 +239,4 @@ export function generateTemporaryPassword(): string {
     [out[i], out[j]] = [out[j]!, out[i]!];
   }
   return out.join("");
-}
-
-export function currentPlan(db: Db, user: User): User {
-  if (user.role !== "vip" || !user.vipUntil || user.vipUntil > iso())
-    return user;
-  return (
-    db
-      .update(users)
-      .set({ role: "user", gameAccessEnabled: false, vipUntil: null })
-      .where(
-        and(
-          eq(users.id, user.id),
-          eq(users.role, "vip"),
-          eq(users.vipUntil, user.vipUntil),
-        ),
-      )
-      .returning()
-      .get() ??
-    db.select().from(users).where(eq(users.id, user.id)).get() ??
-    user
-  );
 }

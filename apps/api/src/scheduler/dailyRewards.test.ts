@@ -7,12 +7,11 @@ import { openDatabase } from "../db/client.js";
 import { users } from "../db/schema/auth.js";
 import { dailyActions } from "../db/schema/game.js";
 import { roles } from "../db/schema/roles.js";
-import type { Send } from "../modules/game/actions.js";
-import { iso } from "../plugins/auth.js";
-import type { Definitions, Rules } from "./automation/definitions.js";
+import { type Send, GameFailure } from "../core/gameCommand.js";
+import { iso } from "../core/time.js";
+import type { Definitions, Rules } from "../config/gameRules.js";
 import { daily } from "./daily.js";
 import { parseDailyRewardConfig } from "./dailyRewards.js";
-import { GameFailure } from "./gameFailure.js";
 
 function setupDb() {
   const db = openDatabase(":memory:");

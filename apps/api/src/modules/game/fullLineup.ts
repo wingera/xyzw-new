@@ -3,7 +3,7 @@ import { z } from "zod";
 import * as c from "@xyzw/contracts";
 import { formatFishLabel, formatHeroLabel } from "@xyzw/shared";
 import { growthOf, operationHero, pearlOf } from "@xyzw/protocol";
-import type { Send } from "./actions.js";
+import type { Send } from "../../core/gameCommand.js";
 import { readLineupAssets, type LineupObservation } from "./lineupAssets.js";
 import { applyLineup, same } from "./lineups.js";
 import { quoteGrowth } from "./lineups/growthBudget.js";

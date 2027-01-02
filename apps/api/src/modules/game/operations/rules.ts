@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { GameOperationKind } from "@xyzw/contracts";
 import { gameTableVersion, readGameTable } from "../../../config/gameTables.js";
 import type { HttpTransport } from "../../../infrastructure/transport.js";
-import type { Send } from "../actions.js";
+import type { Send } from "../../../core/gameCommand.js";
 
 const primary = z.object({
   COMMIT_ID: gameTableVersion,
