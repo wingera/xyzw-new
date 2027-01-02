@@ -130,28 +130,36 @@ flowchart TB
 
 ### 一键安装与启动（推荐）
 
-仓库内置了跨平台的一体化安装与启动脚本（自动校验 Node 24、安装依赖、首次创建 `apps/api/.env` 并生成独立随机密钥、编译工作区并启动服务）。**无参数直接运行会进入 `0–5` 中文交互菜单**（直接回车默认执行 `2`：重新构建并重启生产后端 PM2）：
+克隆仓库后，在项目目录运行 `./scripts/start.sh`（macOS / Linux）或 `scripts\start.bat`（Windows）。两个入口共用中文菜单和命令行参数。**首次本地体验选 1，只安装和构建选 6。** 直接回车仍选 2，需已安装 PM2 并配置好生产环境。
+
+| 菜单 | 参数 | 操作 |
+| --- | --- | --- |
+| 1 | `dev` | 同时启动前后端，按 Ctrl+C 停止 |
+| 2 | `--pm2 --rebuild` | 重新构建，通过 PM2 启动或重启 API |
+| 3 | `--pm2 --force-install` | 重装依赖并重新构建，通过 PM2 启动或重启 API |
+| 4 | `--pm2 --skip-build` | 仅重启已有的 PM2 服务，缺少配置或必要产物时停止 |
+| 5 | `prod` | 前台运行生产 API |
+| 6 | `install` | 安装依赖、初始化配置并构建，不启动服务 |
+| 0 | | 退出 |
 
 ```bash
-# macOS / Linux（无参数进入交互菜单）
-./scripts/start.sh
-
-# 也可带参数非交互执行：
-./scripts/start.sh dev                  # 开发联调模式（同时启动前后端）
-./scripts/start.sh prod                 # 生产模式前台启动后端
-./scripts/start.sh --pm2 --rebuild      # 重新构建并由 PM2 重启后端
+./scripts/start.sh install              # 首次安装或更新本地构建
+./scripts/start.sh dev                  # 开发联调
+./scripts/start.sh --pm2 --rebuild      # 生产更新，先完成下方配置
 ```
 
 ```bat
-REM Windows（双击运行或命令行无参数执行，进入交互菜单）
-scripts\start.bat
-
-REM 也可带参数非交互执行：
+scripts\start.bat install
 scripts\start.bat dev
-scripts\start.bat prod
+scripts\start.bat --pm2 --rebuild
 ```
 
-> 可选参数：`--pm2` 使用 PM2 托管后端，`--rebuild` 强制重新构建，`--force-install` 强制重新安装依赖。
+- 脚本检查 Node.js 24 和 npm 11 以上版本。第一次使用新版脚本时会运行 `npm ci --include=dev`，重建 `node_modules`。之后根据锁文件、各工作区清单、平台及 Node ABI 判断是否需要重装。安装失败会停止并保留锁文件。
+- 首次缺少 `apps/api/.env` 时自动生成开发配置与四个独立密钥。已有文件保持原样。源码、共享包、构建配置或内置 H5 资源变化时会重建。可用 `--rebuild` 强制构建，或用 `--force-install` 重装并构建。
+- `prod` 和 `--pm2` 使用 `NODE_ENV=production`。首次生产部署请先运行 `install`，在 `apps/api/.env` 中设置实际的 HTTPS 来源 `CORS_ORIGINS` 和持久化的 `DB_PATH`，升级前备份数据库。开发模板中的 HTTP 来源无法通过生产校验。
+- 使用 PM2 前需安装 `npm install -g pm2`。脚本检查同名进程的工作目录，在 API 健康检查通过后执行 `pm2 save`。前端构建到 `apps/web/dist/`，按[生产部署指南](deploy/README.md)另行发布到站点。升级已有服务时请预留维护窗口。
+
+以下为手动安装步骤。使用一键脚本完成安装后可跳过重复步骤。
 
 ### 1. 克隆仓库并安装依赖
 
@@ -171,16 +179,10 @@ npm run build
 
 ### 3. 配置后端环境变量
 
-复制示例配置文件为 `apps/api/.env`：
+在仓库根目录生成 `apps/api/.env` 和四个互不相同的随机密钥。命令不会打印密钥，目标文件已存在时会拒绝覆盖。
 
 ```bash
-cp apps/api/.env.example apps/api/.env
-```
-
-编辑 `apps/api/.env`，将示例中的 4 个密钥占位符替换为**互不相同的高熵随机值**（API 启动时会通过 Zod 严格校验，未替换占位值或密钥重复将直接中止启动）。可使用以下命令生成 32 字节随机十六进制密钥（运行 4 次分别填入）：
-
-```bash
-node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))'
+node scripts/initEnv.ts
 ```
 
 核心环境变量说明：

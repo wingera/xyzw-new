@@ -22,7 +22,7 @@
     "build:web": "npm run build:common && npm -w @xyzw/web run build",
     "build:api": "npm run build:packages && npm -w @xyzw/api run build",
     "typecheck": "npm run build:packages && tsc -p scripts/tsconfig.json && npm -w @xyzw/web run typecheck && npm -w @xyzw/api run typecheck",
-    "test": "npm run build:packages && node --test scripts/sourceRelease.test.ts scripts/structureCheck.test.ts deploy/h5Dev.test.ts && npm --workspaces --if-present run test",
+    "test": "npm run build:packages && node --test scripts/sourceRelease.test.ts scripts/start.test.ts scripts/structureCheck.test.ts deploy/h5Dev.test.ts && npm --workspaces --if-present run test",
     "check:structure": "node scripts/structureCheck.ts",
     "deps:report": "node scripts/dependencyGraph.ts",
     "release:check": "node scripts/sourceRelease.ts check",

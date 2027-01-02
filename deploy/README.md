@@ -12,10 +12,12 @@
 
 本期使用 Node.js 24、npm 11 和 Nginx。Docker 为后续可选方案，本期不交付 Dockerfile、Compose 或镜像，不依赖 Docker 运行。若日后容器化，保持 SQLite 持久卷和单实例调度，密钥由部署环境注入。
 
-1. 在独立构建目录执行 `npm ci`、`npm run build` 和 `npm run test`。部署时保留工作区依赖、各包 dist 和 `apps/api/src/db/migrations`，API 启动会应用迁移。迁移前备份 SQLite。
+1. 在独立构建目录执行 `npm ci --include=dev` 和 `npm run build`，也可用[一键安装脚本](../README.md#一键安装与启动推荐)的 `install` 模式完成这两步并初始化缺失的配置。随后执行 `npm run test`。部署时保留工作区依赖、各包 dist 和 `apps/api/src/db/migrations`，API 启动会应用迁移。迁移前备份 SQLite。
 2. 由进程管理器注入生产环境变量。设置 `NODE_ENV=production`、`HOST=127.0.0.1`、`PORT=3001`、持久化 DB_PATH、HTTPS 白名单 CORS_ORIGINS 和独立密钥。密钥、数据库和日志均放在 Web 根目录之外。通过 `npm -w @xyzw/api start` 启动一个 API 实例。
 3. 在已有证书的 HTTPS server 块内 include [nginx/xyzw.conf](nginx/xyzw.conf)，按实际安装目录调整 root。配置 HTTP 到 HTTPS 跳转。测试 `nginx -t` 后重载。20 MiB 请求上限包含 multipart 开销，后端对 BIN 文件另限 16 MiB。
 4. 探测 `GET /healthz` 应得到 200 和 data.status。使用已登录浏览器确认 /ws 返回 101、心跳持续，验证穿过代理的 BIN 上传和 SPA 深链接。游戏 WSS 的 ready 表示配置就绪。邮件重置依赖 SMTP_URL 和 SMTP_FROM，需用授权的测试邮箱验收投递。不要记录查询串、Cookie 或请求体。
+
+使用 PM2 时，先在 `apps/api/.env` 或进程环境中配置 HTTPS 来源和持久化数据库。运行 `./scripts/start.sh --pm2` 或 `scripts\start.bat --pm2` 启动单实例 `xyzw-new-api`。脚本会设置生产模式，检查同名进程的工作目录，并在 API 健康响应通过契约校验后保存 PM2 进程清单。若检查失败，请查看 API 日志和端口占用，脚本不会自动回滚迁移或切换静态目录。
 
 ## 从工作区静态目录迁移
 
