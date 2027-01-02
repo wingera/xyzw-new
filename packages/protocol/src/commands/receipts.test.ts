@@ -67,14 +67,14 @@ test("activity open pack validates amount, index and both ordinary items only", 
   const { commands } = await import("./registry.js");
   const schema = commands.item_openpack.payload;
   for (const itemId of [5304, 5311])
-    for (const number of [1, 7, 30])
+    for (const number of [1, 4, 7, 8, 12, 30, 31, 576, 999])
       assert.equal(schema.safeParse({ itemId, number, index: 0 }).success, true);
   for (const bad of [
     { itemId: 5305 },
     { itemId: 5310 },
     { itemId: 5303 },
     { number: 0 },
-    { number: 31 },
+    { number: 1000 },
     { number: 2.5 },
     { index: 1 },
     { test: true },

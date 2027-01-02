@@ -1,17 +1,29 @@
 import { z } from "zod";
-import { MONTHLY_TARGETS, monthlyPeriodAt, type RoleAction, type MonthlyStopSchema } from "@xyzw/contracts";
+import {
+  MONTHLY_TARGETS,
+  monthlyPeriodAt,
+  monthlyNeed,
+  type RoleAction,
+  type MonthlyStopSchema,
+} from "@xyzw/contracts";
 import type { Send } from "./actions.js";
 import {
   arenaBalance,
   arenaLevelAllowed,
   arenaSession,
+  freeArenaRemaining,
   checkArenaBalance,
   defaultPaceWait,
   MONTHLY_ARENA_PACE_MS,
   MONTHLY_FISH_PACE_MS,
   type PaceWait,
 } from "./battles.js";
-import { fishingBalance, checkFishingBalance } from "./fishing.js";
+import {
+  fishingBalance,
+  checkFishingBalance,
+  freeFishingRemaining,
+  returnedNormalRods,
+} from "./fishing.js";
 import { formation } from "./formation.js";
 import { shanghaiDay } from "./reports.js";
 
@@ -43,8 +55,20 @@ export async function readProgress(send: Send) {
   return { fish: myMonthInfo["2"].num, arena: myArenaInfo.num };
 }
 export async function monthlyStatus(send: Send) {
+  const period = monthlyPeriod();
   const progress = await readProgress(send);
-  return { period: monthlyPeriod(), progress };
+  const role = await send("role_getroleinfo");
+  const now = Date.now();
+  const current = monthlyPeriod(now);
+  if (current.date !== period.date) throw Error("Monthly day changed");
+  return {
+    period: current,
+    progress,
+    monthlyFree: {
+      fish: freeFishingRemaining(role, now),
+      arena: freeArenaRemaining(role, now),
+    },
+  };
 }
 
 type ScheduledFishing = { enabled: () => boolean; reserve: () => boolean };
@@ -65,10 +89,13 @@ export async function fillMonthly(
     completed,
     stoppedReason,
   });
-  if (crossedMonth()) return finish("period_changed");
-  const fishGoal = scheduled
-    ? Math.ceil((MONTHLY_TARGETS.fish * period.day) / period.days)
-    : MONTHLY_TARGETS.fish;
+  if (crossedMonth() || (input.monthEnd && input.monthEnd.date !== period.date))
+    return finish("period_changed");
+  const fishDue =
+    progress.fish + monthlyNeed("fish", progress.fish, period).today;
+  const dailyGoal = Math.ceil(
+    (MONTHLY_TARGETS.fish * period.day) / period.days,
+  );
   const prepareArena = arenaSession(send);
   const readArenaRole = async () => {
     const data = await send("role_getroleinfo");
@@ -78,10 +105,29 @@ export async function fillMonthly(
     };
   };
   let fishing: ReturnType<typeof fishingBalance> | undefined;
+  if (scheduled && input.fish && fishDue > progress.fish) {
+    fishing = fishingBalance(await send("role_getroleinfo"));
+    if (period.date !== shanghaiDay()) return finish("period_changed");
+  }
+  // The daily scheduler may use today's freebies when ahead of pace. It never
+  // advances paid work beyond the opted-in daily schedule.
+  const fishGoal = scheduled
+    ? Math.min(
+        fishDue,
+        Math.max(dailyGoal, progress.fish + (fishing?.free ?? 0)),
+      )
+    : input.monthEnd
+      ? fishDue
+      : MONTHLY_TARGETS.fish;
   let arenaState: ReturnType<typeof arenaBalance> | undefined;
   let reserved = false;
   async function fill(key: "fish" | "arena"): Promise<Reason | undefined> {
-    const goal = key === "fish" ? fishGoal : MONTHLY_TARGETS.arena;
+    const goal =
+      key === "fish"
+        ? fishGoal
+        : input.monthEnd
+          ? progress.arena + monthlyNeed("arena", progress.arena, period).today
+          : MONTHLY_TARGETS.arena;
     while (progress[key] < goal && completed[key] < input[key]) {
       if (crossedMonth()) return "period_changed";
       if (key === "fish") {
@@ -89,9 +135,13 @@ export async function fillMonthly(
         if (period.date !== shanghaiDay()) return "period_changed";
       }
       const free =
-        key === "fish"
-          ? (fishing?.free ?? 0) > 0
-          : (arenaState?.free ?? 0) > 0;
+        key === "fish" ? (fishing?.free ?? 0) > 0 : (arenaState?.free ?? 0) > 0;
+      if (input.monthEnd && !completed[key]) {
+        const approved = Math.max(0, input[key] - (input.monthEnd[key] ?? 0));
+        const live = (key === "fish" ? fishing?.free : arenaState?.free) ?? 0;
+        if (Math.min(goal - progress[key], input[key]) - live > approved)
+          return "progress_mismatch";
+      }
       const n = Math.min(
         key === "fish" && !free ? 10 : 1,
         goal - progress[key],
@@ -107,12 +157,15 @@ export async function fillMonthly(
           reserved = true;
         }
       }
+      let returned = 0;
       if (key === "fish") {
-        await send("artifact_lottery", {
+        const reply = await send("artifact_lottery", {
           type: 1,
           newFree: true,
           lotteryNumber: n,
         });
+        z.object({ success: z.literal(true).optional() }).parse(reply);
+        returned = returnedNormalRods(reply);
       } else {
         if (!monthlyPeriod().arenaOpen) return "arena_closed";
         const fight = await prepareArena();
@@ -134,7 +187,7 @@ export async function fillMonthly(
       if (key === "fish") {
         const next = fishingBalance(await send("role_getroleinfo"));
         if (period.date !== shanghaiDay()) return "period_changed";
-        const reason = checkFishingBalance(fishing!, next, gain);
+        const reason = checkFishingBalance(fishing!, next, gain, returned);
         if (reason) return reason;
         fishing = next;
       } else {
@@ -158,7 +211,8 @@ export async function fillMonthly(
     }
   }
   const reason = await fill("fish");
-  if (reason || !input.arena || progress.arena >= MONTHLY_TARGETS.arena) return finish(reason);
+  if (reason || !input.arena || progress.arena >= MONTHLY_TARGETS.arena)
+    return finish(reason);
   if (!monthlyPeriod().arenaOpen) return finish("arena_closed");
   const arenaRole = await readArenaRole();
   if (crossedMonth()) return finish("period_changed");

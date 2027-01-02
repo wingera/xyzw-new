@@ -4,8 +4,8 @@ import {
   BoxWalletSchema,
   SNOW_EVENT,
   SNOW_PACKS,
-  SNOW_PACK_BATCH,
-  type SnowPackKey,
+  snowPackSize,
+  type SnowPackPlan,
   SNOW_ITEMS,
   SNOW_TASKS,
   SnowOverviewSchema,
@@ -222,13 +222,13 @@ const packRule = z.object({
     .min(1)
     .max(128),
 });
-function validPack(rules: Awaited<ReturnType<Definitions>>, key: SnowPackKey) {
-  const pair = SNOW_PACKS[key];
+function validPack(rules: Awaited<ReturnType<Definitions>>, plan: SnowPackPlan) {
+  const pair = SNOW_PACKS[plan.kind];
   const row = packRule.safeParse(record.safeParse(rules.PackConf).data?.[pair.packId]).data;
   const limit = z.object({ openPackNumUplimit: uint }).safeParse(rules.ConstantConf).data;
   return (
     limit &&
-    limit.openPackNumUplimit >= SNOW_PACK_BATCH &&
+    limit.openPackNumUplimit >= snowPackSize(plan) &&
     row?.id === pair.packId &&
     row.packShow.some((r) => r.type === 3 && r.itemId === pair.goldId && r.value === 1)
   );
@@ -239,7 +239,7 @@ export async function readSnow(
   send: Send,
   definitions: Definitions,
   previous?: Pick<SnowOverview, "jars" | "box">,
-  pack?: SnowPackKey,
+  pack?: SnowPackPlan,
 ) {
   ensureSnowOpen();
   const profile = await send("role_getroleinfo");
@@ -289,6 +289,7 @@ export async function readSnow(
       wish: claimedTiers(wish, "wish", wishProgress),
     },
     items,
+    packMaterials: { iron: assets.iron, pearl: assets.pearl },
     stock,
     jars,
   });

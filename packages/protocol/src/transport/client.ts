@@ -93,6 +93,8 @@ for (const cmd of Object.keys(roleOperationCommands)) {
     responseCommands.set(cmd.replaceAll("_", "") + "resp", cmd);
 }
 responseCommands.set("trump_change_resp", "trump_change");
+responseCommands.set("itemopenpackresp", "item_openpack");
+responseCommands.set("itemopenboxresp", "item_openbox");
 responseCommands.set("arenagetarearankresp", "arena_getarearank");
 responseCommands.set("rankgetserverrankresp", "rank_getserverrank");
 responseCommands.set("legiongetarearankresp", "legion_getarearank");
@@ -175,7 +177,7 @@ type Channel = {
   seq: number;
   pending: Map<number, Pending>;
   numberedOnly: Set<CommandName>;
-  claimReadback?: "role_getroleinfo" | "activity_get" | "done";
+  rewardReadback?: "role_getroleinfo" | "activity_get" | "done";
   close: () => void;
 };
 
@@ -366,7 +368,7 @@ export function createClient(
                     !channel.numberedOnly.has(item.name) && matches(item.name),
                 );
             if (!waiter) return;
-            if (channel.claimReadback && (!msg.resp || named !== waiter.name))
+            if (channel.rewardReadback && (!msg.resp || named !== waiter.name))
               return;
             // Each fight uses the same payload. A duplicate without the
             // original request number cannot acknowledge the following level.
@@ -375,6 +377,18 @@ export function createClient(
               if (!msg.resp) return;
               const teamSync = waiter.name === "team_setteam" && reply === "syncteamresp";
               if (!teamSync && named !== waiter.name && !(msg.code && !reply)) return;
+            }
+            // Accept a shared box reply only when correlated to this pack.
+            // Never settle a write using an unnumbered shared reply or push.
+            const packBoxReply =
+              waiter.name === "item_openpack" && !!msg.resp && named === "item_openbox";
+            if (waiter.name === "item_openpack") {
+              if (msg.resp === 0) return;
+              if (
+                named !== waiter.name && !packBoxReply &&
+                !(msg.resp && (reply === undefined || syncReplies.has(reply)))
+              ) return;
+              channel.numberedOnly.add(waiter.name);
             }
             if (dailyWrites.has(waiter.name)) {
               // A push's own seq is not an echo of our request. Only an
@@ -422,6 +436,7 @@ export function createClient(
               named &&
               !matches(waiter.name) &&
               !pointsReply &&
+              !packBoxReply &&
               !rankedReply
             )
               return;
@@ -461,10 +476,10 @@ export function createClient(
         return { ok: false, command, errorMessage: "游戏角色凭证已过期" };
       if (!channel?.ready || channel.pending.size >= perConnectionLimit)
         return { ok: false, command, errorMessage: "连接不可用或队列已满" };
-      if (channel.claimReadback) {
-        if (channel.claimReadback !== command || channel.pending.size)
-          return {ok:false,command,errorMessage:"领取超时，仅允许核对本次结果"};
-        channel.claimReadback=command==="role_getroleinfo"?"activity_get":"done";
+      if (channel.rewardReadback) {
+        if (channel.rewardReadback !== command || channel.pending.size)
+          return { ok: false, command, errorMessage: "指令超时，仅允许核对本次结果" };
+        channel.rewardReadback = command === "role_getroleinfo" ? "activity_get" : "done";
       }
       const war =
         command === "war_enterbattlefield" ||
@@ -522,11 +537,14 @@ export function createClient(
         const timer = setTimeout(() => {
           requireSequence();
           finish(undefined, "指令超时");
-          // Only a sole claim may drain its two verification reads. Seal the
+          // Only a sole reward command may drain its two verification reads. Seal the
           // connection against all writes and late/unrelated acknowledgments.
           if (url?.href === gameAgent) {
-            if (command === "activity_claimtaskreward" && !channel.pending.size)
-              channel.claimReadback = "role_getroleinfo";
+            if (
+              (command === "activity_claimtaskreward" || command === "item_openpack") &&
+              !channel.pending.size
+            )
+              channel.rewardReadback = "role_getroleinfo";
             else channel.close();
           }
         }, parsed.timeoutMs ?? commandTimeout);

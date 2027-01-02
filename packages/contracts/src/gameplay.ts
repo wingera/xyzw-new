@@ -782,10 +782,14 @@ const target = z.int().positive();
 const count = z.int().min(1).max(100);
 const heroId = z.int().min(101).max(599);
 export const MONTHLY_TARGETS = { fish: 320, arena: 240 } as const;
+export const MONTHLY_DAILY_FREE = 3;
+const freeToday = z.int().min(0).max(MONTHLY_DAILY_FREE).nullable();
+export const MonthlyFreeSchema = z.strictObject({ fish: freeToday, arena: freeToday });
 export const MonthlyFillActionSchema = z.strictObject({
   actionId: z.literal("monthly.fill"),
   fish: z.int().min(0).max(MONTHLY_TARGETS.fish),
   arena: z.int().min(0).max(MONTHLY_TARGETS.arena),
+  monthEnd: MonthlyFreeSchema.extend({ date: z.iso.date() }).optional(),
   teamId: TeamIdSchema.optional(),
 });
 const otherResourceActions = [
@@ -1064,6 +1068,7 @@ export const ActionResponseSchema = z.strictObject({
   progress: MonthlySchema.optional(),
   completed: MonthlySchema.optional(),
   period: MonthlyPeriodSchema.optional(),
+  monthlyFree: MonthlyFreeSchema.optional(),
   stoppedReason: MonthlyStopSchema.optional(),
   items: z
     .array(

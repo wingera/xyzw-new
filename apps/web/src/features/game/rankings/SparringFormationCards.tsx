@@ -24,12 +24,14 @@ import {
   SideCultivationBadges,
   type OpponentFormationBoardProps,
 } from "@/features/game/rankings/OpponentFormationBoard";
+import { SparringPetStrip } from "@/features/game/rankings/SparringPetCard";
 import { resolveSafeAvatarUrl } from "@/features/tokens/roleResourceCache";
 
 export {
   CorsAvatarImage,
   OpponentFormationBoard,
   SideCultivationBadges,
+  SparringPetStrip,
   type OpponentFormationBoardProps,
 };
 
@@ -294,6 +296,7 @@ export function SparringPreviewArenaCard({
               </div>
             )}
             <SideCultivationBadges heroes={selfHeroes} profile={selfProfile} />
+            <SparringPetStrip pet={selfProfile?.pet} side="self" align="left" />
           </div>
         </div>
 
@@ -348,6 +351,7 @@ export function SparringPreviewArenaCard({
               profile={opponentProfile}
               align="right"
             />
+            <SparringPetStrip pet={opponentProfile?.pet} side="opponent" align="right" />
           </div>
         </div>
       </div>

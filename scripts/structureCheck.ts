@@ -55,7 +55,6 @@ export const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
   "apps/web/src/features/game/components/BattleReportsPanel.tsx": 775,
   "apps/web/src/features/game/components/CampStrategyCard.tsx": 820,
   "apps/web/src/features/game/components/CloudLineupWorkspace.tsx": 1676,
-  "apps/web/src/features/game/components/DailyProgressPanel.tsx": 1089,
   "apps/web/src/features/game/components/ExpeditionPanel.tsx": 1156,
   "apps/web/src/features/game/components/GameOperationForms.tsx": 1436,
   "apps/web/src/features/game/components/GameOperationWorkbench.tsx": 1160,

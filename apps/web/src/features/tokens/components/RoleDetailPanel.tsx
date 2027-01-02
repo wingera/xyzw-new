@@ -107,7 +107,7 @@ const MONSTER_QUICK_FEATURES: readonly QuickFeatureButton[] = [
   { actionId: "camp", label: "营地挑战", icon: Home },
   { actionId: "peach", label: "蟠桃园", icon: Gift },
   { actionId: "weird-tower", label: "怪异塔", icon: Layers },
-  { actionId: "snow", label: "雪场假日", icon: Snowflake },
+  { actionId: "snow", label: "雪场假日", icon: Snowflake, badge: "NEW" },
   { actionId: "resource-use", label: "资源消耗", icon: TrendingUp },
   { actionId: "switch-server", label: "切换区服", icon: ArrowLeftRight },
   { actionId: "logs", label: "日志", icon: FileText },

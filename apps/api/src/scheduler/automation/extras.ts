@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   DailyExtrasSchema,
   DailyExtrasPreviewSchema,
+  monthlyNeed,
   type DailyExtras,
   type DailyExtrasPreview,
 } from "@xyzw/contracts";
@@ -206,10 +207,12 @@ async function plan(
     const tickets = quantity(ctx.role, 1007);
     const free = freeArenaRemaining({ role: ctx.role }, ctx.now);
     const goal = Math.ceil((240 * period.day) / period.days);
+    const due = monthlyNeed("arena", before.arena, period).today;
     const planned = Math.min(
       tickets + (free ?? 0),
       options[key]!.maxPerDay,
-      Math.max(0, goal - before.arena),
+      due,
+      Math.max(free ?? 0, goal - before.arena),
     );
     return {
       key,

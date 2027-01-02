@@ -17,6 +17,8 @@ async function setup(t: TestContext) {
     empty: boolean;
     profileId?: number;
     attackerId?: number;
+    selfPet?: unknown;
+    targetPetId?: number;
     roster?: Record<string, unknown>;
   } = {
     bad: false,
@@ -98,6 +100,7 @@ async function setup(t: TestContext) {
           data = {
             roleBattleTeam: {
               roleId: state.bad ? 99 : 8,
+              petId: state.targetPetId,
               battleTeam: { 0: { heroId: 117, name: "甲" } },
             },
           };
@@ -106,7 +109,7 @@ async function setup(t: TestContext) {
           data = { battleVersion: 44 };
           break;
         case "role_getroleinfo":
-          data = { role: { roleId: state.profileId } };
+          data = { role: { roleId: state.profileId, pet: state.selfPet } };
           break;
         case "evotower_getinfo":
           data = { evoTower: { towerId: 12, energy: 0 } };
@@ -117,11 +120,14 @@ async function setup(t: TestContext) {
             battleData: {
               leftTeam: {
                 roleId: state.attackerId,
+                petId: 603,
+                petUId: "omit-me",
                 name: "本方",
                 power: 9007199254740993n,
               },
               rightTeam: {
                 roleId: state.bad ? 10 : 8,
+                pet: { petId: 702, level: 160, starId: 2031, redQuenchSlot: 3 },
                 name: "<g>&乙",
                 power: 0,
                 headImg: "omit-me",
@@ -297,7 +303,11 @@ test("B4 duel summary is a private local SVG download tied to the exact role and
   assert.equal(current.duel?.opponentDefeated, 1);
   assert.equal(current.duel?.selfVerified, true);
   assert.equal(current.duel?.targetVerified, true);
-  assert.doesNotMatch(JSON.stringify(current), /omit-me|teamInfo/);
+  assert.deepEqual(current.duel?.selfPet, { petId: 603 });
+  assert.deepEqual(current.duel?.opponentPet, {
+    petId: 702, level: 160, starId: 2031, redQuench: 3,
+  });
+  assert.doesNotMatch(JSON.stringify(current), /omit-me|teamInfo|petUId|redQuenchSlot/);
   const arena = await action({ actionId: "arena.records" });
   const count = trace.length;
   const path = base + "/duels/" + saved.reportId + "/summary.svg";
@@ -433,6 +443,26 @@ test("B4 opponent lookup binds the selected role and target and rejects a mismat
   assert.ok(!trace.includes("fight_startpvp"));
 });
 
+test("pet-only profiles survive missing hero detail and unavailable rank reads", async (t) => {
+  const { action, state, trace } = await setup(t);
+  const request = { actionId: "opponent", targetId: 8 } as const;
+  state.selfPet = { petId: 704, starId: 4061, petUId: "omit-me" };
+  state.targetPetId = 0;
+  const result = await action(request);
+  assert.deepEqual(result.selfProfile, { pet: { petId: 704, starId: 4061 } });
+  assert.deepEqual(result.opponentProfile, { pet: null });
+  assert.equal(result.selfHeroes, undefined);
+  assert.deepEqual(trace, [
+    "connect", "role_getroleinfo", "role_gettargetteam", "rank_getroleinfo",
+  ]);
+  state.selfPet = null;
+  state.targetPetId = 701;
+  const other = await action(request);
+  assert.deepEqual(other.selfProfile, { pet: null });
+  assert.deepEqual(other.opponentProfile, { pet: { petId: 701 } });
+  assert.ok(!trace.includes("fight_startpvp"));
+});
+
 test("opponent lookup enriches red quench and four saints from rank_getroleinfo and rejects mismatched detail", async (t) => {
   let detailRoleId = 8;
   const adapter: GameProtocolAdapter = {
@@ -447,6 +477,13 @@ test("opponent lookup enriches red quench and four saints from rank_getroleinfo 
           data: {
             role: {
               roleId: 11,
+              pet: { petId: 603, petUId: "omit-me-self", petEvo: 0 },
+              petData: { pets: {
+                "-1": {
+                  petId: 603, uId: "omit-me-self", level: 150, starId: 0,
+                  quenches: [6, 5, 6, 6, 6, 3].map((color) => ({ color })),
+                },
+              } },
               battleTeam: { 0: 101 },
               heroes: {
                 101: {
@@ -470,6 +507,8 @@ test("opponent lookup enriches red quench and four saints from rank_getroleinfo 
           data: {
             roleBattleTeam: {
               roleId: 8,
+              petId: 701,
+              petUId: "omit-me-opponent",
               battleTeam: {
                 0: { heroId: 107, level: 4000 },
                 1: { heroId: 108, level: 4000 },
@@ -484,8 +523,10 @@ test("opponent lookup enriches red quench and four saints from rank_getroleinfo 
           command,
           data: {
             roleId: detailRoleId,
+            showPet: { petId: 701, level: 166, redQuenchSlot: 4 },
             roleInfo: {
               roleId: detailRoleId,
+              pet: { petId: 701, petUId: "omit-me-opponent" },
               name: "对方主C",
               power: 888888888n,
               serverName: "503服",
@@ -538,6 +579,7 @@ test("opponent lookup enriches red quench and four saints from rank_getroleinfo 
     }),
   );
   assert.deepEqual(enriched.selfProfile, {
+    pet: { petId: 603, evolution: 0, level: 150, redQuench: 4, quenchHoles: 6 },
     redQuench: 2,
     quenchHoles: 2,
     holyBeastCount: 1,
@@ -546,6 +588,7 @@ test("opponent lookup enriches red quench and four saints from rank_getroleinfo 
   assert.equal(enriched.selfHeroes?.[0]?.holyBeastLevel, 15);
   assert.equal(enriched.selfHeroes?.[0]?.holyBeastStars, 2);
   assert.deepEqual(enriched.opponentProfile, {
+    pet: { petId: 701, level: 166, redQuench: 4 },
     name: "对方主C",
     server: "503服",
     power: "888888888",
@@ -563,6 +606,7 @@ test("opponent lookup enriches red quench and four saints from rank_getroleinfo 
   assert.equal(enriched.heroes?.[1]?.redQuench, 1);
   assert.equal(enriched.heroes?.[1]?.holyBeastActive, false);
   assert.equal(enriched.heroes?.[1]?.holyBeastStars, 0);
+  assert.doesNotMatch(JSON.stringify(enriched), /omit-me|petData|petUId|quenches/);
 
   // Mismatched rank_getroleinfo identity must be discarded, never attached
   detailRoleId = 999;
@@ -572,7 +616,7 @@ test("opponent lookup enriches red quench and four saints from rank_getroleinfo 
       targetId: 8,
     }),
   );
-  assert.equal(mismatched.opponentProfile, undefined);
+  assert.deepEqual(mismatched.opponentProfile, { pet: { petId: 701 } });
   assert.equal(mismatched.heroes?.[0]?.redQuench, undefined);
   assert.equal(mismatched.heroes?.[0]?.holyBeastLevel, undefined);
 });

@@ -239,6 +239,7 @@ test("only the first approved read can resume after identity proof, for interact
     "activity_get",
     "role_getroleinfo",
     "activity_get",
+    "role_getroleinfo",
   ]);
   const other = await setup(t);
   const run = c.TaskRunSummarySchema.parse(

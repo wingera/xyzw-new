@@ -11,10 +11,13 @@ import {
   BoxExchangeSchema,
   BoxWalletSchema,
   chestRoute,
-  SNOW_CHESTS,
+  SnowChestBatchesSchema,
+  DEFAULT_CHEST_BATCHES,
+  recruitSendSize,
+  usableBoxPoints,
+  type SnowChestBatches,
   planWithReturns,
   returnCapacity,
-  spendableBoxes,
   type BoxSeed,
 } from "./chestReturns.js";
 
@@ -106,21 +109,30 @@ const claimed = z.record(z.enum(SNOW_TASKS), z.int().min(0).max(20).nullable());
 
 const amount = z.int().nonnegative();
 const chestCounts = z.strictObject({
-  2001: amount.max(100000).multipleOf(100),
-  2002: amount.max(10020).multipleOf(30),
-  2003: amount.max(5010).multipleOf(30),
-  2004: amount.max(2010).multipleOf(30),
+  2001: amount.max(100000),
+  2002: amount.max(10020),
+  2003: amount.max(5010),
+  2004: amount.max(2010),
 });
 export type SnowChestCounts = z.infer<typeof chestCounts>;
 export const SnowPlanSchema = z.discriminatedUnion("task", [
   SnowPackPlanSchema,
   claimPlan,
-  z.strictObject({ task: z.literal("recruit"), count: amount.positive().max(4020).multipleOf(30) }),
-  z.strictObject({ task: z.literal("catch"), count: amount.positive().max(1770).multipleOf(30) }),
+  z.strictObject({
+    task: z.literal("recruit"),
+    count: amount.positive().max(4020),
+    batchSize: z.literal([1, 30]).optional(),
+  }),
+  z.strictObject({
+    task: z.literal("catch"),
+    count: amount.positive().max(1770),
+    batchSize: z.int().min(1).max(30).optional(),
+  }),
   z.strictObject({ task: z.literal("jar"), count: amount.positive().max(100) }),
   z.strictObject({
     task: z.literal("chest"),
     counts: chestCounts,
+    batchSizes: SnowChestBatchesSchema.optional(),
     exchange: BoxExchangeSchema.optional(),
   }),
 ]);
@@ -146,6 +158,7 @@ export const SnowOverviewSchema = z.strictObject({
   stock,
   jars: amount.nullable(),
   box: BoxWalletSchema.nullable().optional(),
+  packMaterials: z.strictObject({ iron: amount.nullable(), pearl: amount.nullable() }).optional(),
   items: z.record(z.enum(SNOW_ITEMS.map(String)), amount),
 });
 export type SnowOverview = z.infer<typeof SnowOverviewSchema>;
@@ -164,7 +177,7 @@ export function snowSteps(plan: SnowPlan) {
   if (plan.task === "pack") return snowPackSteps(plan);
   if (plan.task === "chest") {
     // Historical receipts keep their original sequence, including pre-reserve plans.
-    const route = chestRoute(plan.counts, plan.exchange, true);
+    const route = chestRoute(plan.counts, plan.exchange, true, plan.batchSizes);
     if (!route || route.spend !== (plan.exchange?.spend ?? 0)) return [];
     return route.steps;
   }
@@ -174,13 +187,19 @@ export function snowSteps(plan: SnowPlan) {
       : plan.task === "catch"
         ? ("gold-fishing-rod" as const)
         : ("jar" as const);
-  const count = plan.task === "jar" ? plan.count : 30;
-  return Array.from({ length: plan.count / count }, () => ({
-    key,
-    count,
-    credit: count,
-    itemId: null,
-  }));
+  const steps = [];
+  for (let left = plan.count; left > 0; ) {
+    if (steps.length >= 1000) return [];
+    const count =
+      plan.task === "jar"
+        ? left
+        : plan.task === "catch"
+          ? Math.min(left, plan.batchSize ?? 30)
+          : recruitSendSize(left, plan.batchSize ?? 30);
+    steps.push({ key, count, credit: count, itemId: null });
+    left -= count;
+  }
+  return steps;
 }
 
 export function snowStartValue(data: SnowOverview, plan: SnowPlan) {
@@ -234,7 +253,14 @@ export function snowIntervalMs(seconds: number | null) {
     Math.ceil((seconds ?? 0) * 1000) + SNOW_EVENT.cooldownMarginMs,
   );
 }
-const denied = z.literal([400312, 200400]);
+const denied = z.literal([400312, 200400, 400122]);
+export const PackReadbackSchema = z.strictObject({
+  sequence: z.int().min(1).max(34),
+  sampledAt: z.iso.datetime(),
+  partial: z.boolean(),
+  gains: z.array(ReceiptItemSchema).max(6),
+});
+export type PackReadback = z.infer<typeof PackReadbackSchema>;
 
 export const SnowBatchSchema = z
   .strictObject({
@@ -245,6 +271,8 @@ export const SnowBatchSchema = z
     updatedAt: z.iso.datetime(),
     completed: amount.max(1000),
     inFlight: step.nullable(),
+    packCheck: z.enum(["timeout", "missing-rewards"]).optional(),
+    packReadback: PackReadbackSchema.optional(),
     claims: z.array(SnowClaimSchema).max(40).optional(),
     lastSentAt: z.iso.datetime().nullable(),
     cooldown: SnowCooldownSchema.optional(),
@@ -258,6 +286,9 @@ export const SnowBatchSchema = z
     return (
       (!b.overview || b.overview.roleId === b.roleId) &&
       b.completed <= steps.length &&
+      (!b.packCheck || b.input.plan.task === "pack") &&
+      (!b.packReadback ||
+        (b.input.plan.task === "pack" && !b.inFlight && b.packReadback.sequence === b.completed)) &&
       (b.claims ?? []).every(
         (entry, i) =>
           entry.sequence <= b.completed + i + 1 &&
@@ -282,6 +313,7 @@ export const SnowLogSchema = step.extend({
   confirmed: z.boolean(),
   rejectedCode: denied.optional(),
   hiddenFragments: z.boolean().optional(),
+  packReadback: PackReadbackSchema.optional(),
   claim: SnowClaimSchema.optional(),
   rewards: z.array(ReceiptItemSchema).max(100).nullable(),
 });
@@ -298,23 +330,21 @@ export type SnowState = z.infer<typeof SnowStateSchema>;
 export const SnowEmptySchema = z.strictObject({});
 
 // Minimise excess, prefer existing stock, then preserve higher-tier boxes.
-export function planSnowChests(stock: SnowOverview["stock"], goal: number, seed?: BoxSeed | null) {
+export function planSnowChests(
+  stock: SnowOverview["stock"],
+  goal: number,
+  seed?: BoxSeed | null,
+  batchSizes: SnowChestBatches = DEFAULT_CHEST_BATCHES,
+) {
   const inventory = {
     2001: stock["wooden-chest"],
     2002: stock["bronze-chest"],
     2003: stock["golden-chest"],
     2004: stock["platinum-chest"],
   };
-  const available = SNOW_CHESTS.reduce(
-    (sum, rule) =>
-      sum +
-      Math.floor(spendableBoxes(rule.itemId, stock[rule.key]) / rule.batch) *
-        rule.batch *
-        rule.unitPoints,
-    0,
-  );
-  const availableWithReturns = seed ? returnCapacity(seed) : available;
-  const direct = planWithReturns({ balance: 0, lastReward: 0, inventory }, goal, false);
+  const available = usableBoxPoints(inventory, batchSizes[2001]);
+  const availableWithReturns = seed ? returnCapacity(seed, batchSizes[2001]) : available;
+  const direct = planWithReturns({ balance: 0, lastReward: 0, inventory }, goal, false, batchSizes);
   const base = {
     available,
     availableWithReturns,
@@ -323,9 +353,8 @@ export function planSnowChests(stock: SnowOverview["stock"], goal: number, seed?
     spend: 0,
   };
   const plain = { ...base, ...direct };
-  if (!seed || goal > availableWithReturns || plain.points === Math.ceil(goal / 100) * 100)
-    return plain;
-  const extra = planWithReturns(seed, goal);
-  if (!extra || (plain.points && plain.points <= extra.points)) return plain;
+  if (!seed || goal > availableWithReturns || plain.points || goal <= available) return plain;
+  const extra = planWithReturns(seed, goal, true, batchSizes);
+  if (!extra) return plain;
   return { ...base, ...extra };
 }

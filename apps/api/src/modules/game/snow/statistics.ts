@@ -54,6 +54,7 @@ export function snowHistory(db: Db, roleId: string) {
     string,
     {
       completed: number;
+      packReadback?: c.PackReadback;
       claims: c.SnowClaim[];
       rejectedCode: c.SnowBatch["rejectedCode"];
       steps: ReturnType<typeof c.snowSteps>;
@@ -63,6 +64,7 @@ export function snowHistory(db: Db, roleId: string) {
     if (!current && b.overview) observe(observed, b.overview);
     batches.set(b.input.requestId, {
       completed: b.completed,
+      packReadback: b.packReadback,
       claims: b.claims ?? [],
       rejectedCode: b.rejectedCode,
       steps: c.snowSteps(b.input.plan),
@@ -107,15 +109,20 @@ export function snowHistory(db: Db, roleId: string) {
         }
       : batch.steps[index - 1];
     if (!step) continue;
+    const packReadback =
+      receipt.command === "item_openpack" && batch.packReadback?.sequence === sequence
+        ? batch.packReadback
+        : undefined;
     const confirmed =
       (claim ? claim.confirmed : index <= batch.completed) &&
-      (receipt.status === "responded" || !!claim?.readbackAt);
+      (receipt.status === "responded" || !!claim?.readbackAt || !!packReadback);
     const raw =
-      claim && confirmed
+      packReadback?.gains ??
+      (claim && confirmed
         ? tierGains(claim)
         : step.key === "box-points" && confirmed
           ? claimGains(step)
-          : receipt.rewards;
+          : receipt.rewards);
     const rewards = raw?.filter((r) => !c.isSnowHeroFragment(r)) ?? null;
     if (logs.length < 50)
       logs.push({
@@ -124,6 +131,7 @@ export function snowHistory(db: Db, roleId: string) {
         key: step.key,
         count: step.count,
         confirmed,
+        packReadback,
         claim,
         rejectedCode: !claim && index === batch.completed + 1 ? batch.rejectedCode : undefined,
         hiddenFragments: !!raw && raw.length !== rewards?.length,

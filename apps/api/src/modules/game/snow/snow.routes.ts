@@ -18,6 +18,7 @@ import { sample } from "../resources.js";
 import { gameAccess } from "../sessions/interactive.js";
 import { cacheSnowItems, snowAction as action, snowHistory } from "./statistics.js";
 import { executeSnow, SnowHalt } from "./execute.js";
+import { reconcilePack } from "./packReadback.js";
 import { reconcileSnowClaim, observedClaim } from "./reconcile.js";
 import { ensureSnowOpen, readSnow } from "./overview.js";
 
@@ -219,7 +220,9 @@ export function snowRoutes(
         req,
         await interactive(reply, role, async (send) => {
           const { overview } = await readSnow(role.id, send, definitions);
-          const pending = read(role.id)?.claims?.at(-1);
+          const latest = read(role.id);
+          if (latest?.packCheck && latest.inFlight) reconcilePack(db, overview);
+          const pending = latest?.claims?.at(-1);
           if (pending && !pending.confirmed)
             reconcileSnowClaim(db, observedClaim(overview, pending));
           cacheSnowItems(db, overview);

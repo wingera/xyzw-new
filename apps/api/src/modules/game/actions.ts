@@ -27,13 +27,15 @@ import {
   operationHero,
   parseOpponent,
   parseOpponentProfile,
+  parseSelfPet,
+  resolveOpponentPet,
   parsePushStage,
   type CommandName,
 } from "@xyzw/protocol";
 import type { Db } from "../../db/client.js";
 import { iso } from "../../plugins/auth.js";
 import { monthlyPeriod, monthlyStatus, readFishingProgress } from "./monthly.js";
-import { freeFishingRemaining, checkFishingBalance } from "./fishing.js";
+import { freeFishingRemaining, checkFishingBalance, returnedNormalRods } from "./fishing.js";
 import { readBatchBalances } from "./resources.js";
 import { ApiError, conflict } from "../../plugins/errorHandler.js";
 import { readProfileRoleId } from "../wechat/direct.js";
@@ -230,6 +232,7 @@ export async function runScheduledResource(
       : resourceGroupSize(left, input.actionId === "recruit");
     check();
     if (!wasFree && before.balance < n) throw conflict();
+    let returned = 0;
     if (input.actionId === "arena") {
       const fight = await prepare(input.avoid);
       if (!fight) return { count: input.count - left, arenaStopped: "no_eligible_target" as const };
@@ -237,6 +240,7 @@ export async function runScheduledResource(
     } else {
       const result = await consumeResourceGroup(send, input, n);
       z.object({ success: z.literal(true).optional() }).parse(result);
+      if (normal) returned = returnedNormalRods(result);
     }
     if (gameDate() !== date) throw conflict();
     const after = await read();
@@ -245,6 +249,7 @@ export async function runScheduledResource(
           { rods: before.balance, free: before.free },
           { rods: after.balance, free: after.free },
           n,
+          returned,
         )
       : arena
         ? checkArenaBalance(
@@ -469,16 +474,22 @@ export async function action(
     case "opponent": {
       const { targetId } = input;
       const summarizeSide = (
-        rows: ReadonlyArray<z.infer<typeof c.OpponentHeroSchema>>,
-      ) => {
+        rows: readonly c.OpponentHero[],
+        pet: c.SparringPet | null | undefined,
+        profile?: c.SparringSideSummary,
+      ): c.SparringSideSummary | undefined => {
         const withRed = rows.filter((h) => h.redQuench !== undefined);
         const withHoles = rows.filter((h) => h.quenchHoles !== undefined);
         const withHb = rows.filter((h) => h.holyBeastActive !== undefined);
+        if (!profile && !withRed.length && !withHoles.length && !withHb.length)
+          return pet === undefined ? undefined : { pet };
         return {
+          ...profile,
+          ...(pet !== undefined ? { pet } : {}),
           redQuench:
             withRed.length > 0
               ? withRed.reduce((sum, h) => sum + (h.redQuench ?? 0), 0)
-              : null,
+              : profile?.redQuench ?? null,
           quenchHoles:
             withHoles.length > 0
               ? withHoles.reduce((sum, h) => sum + (h.quenchHoles ?? 0), 0)
@@ -491,9 +502,10 @@ export async function action(
       };
       const profile = await send("role_getroleinfo");
       let selfHeroes: z.infer<typeof c.ActionResponseSchema>["selfHeroes"];
-      let selfProfile: z.infer<typeof c.ActionResponseSchema>["selfProfile"];
+      let selfPet: c.SparringPet | null | undefined;
       try {
         const actor = parseOperationActor(profile);
+        selfPet = parseSelfPet(profile);
         const rawHeroes =
           actor.heroes &&
           typeof actor.heroes === "object" &&
@@ -520,17 +532,10 @@ export async function action(
             ];
           },
         );
-        const selfSummary = summarizeSide(selfHeroes);
-        if (
-          selfSummary.redQuench !== null ||
-          selfSummary.quenchHoles !== null ||
-          selfSummary.holyBeastCount !== null
-        ) {
-          selfProfile = selfSummary;
-        }
       } catch {
         // A partial profile cannot establish which heroes are currently deployed.
       }
+      const selfProfile = summarizeSide(selfHeroes ?? [], selfPet);
       const parsedTeam = parseOpponent(
         await send("role_gettargetteam", { targetId }),
         targetId,
@@ -586,26 +591,16 @@ export async function action(
               : {}),
           };
         });
-        const oppSummary = summarizeSide(heroes);
-        opponentProfile = {
+        opponentProfile = summarizeSide(heroes, resolveOpponentPet(parsedTeam, detail), {
           name: detail.name,
           server: detail.server,
           power: detail.power,
           avatarUrl: safeAvatarUrl(detail.avatarUrl),
           clubName: detail.clubName,
-          redQuench: oppSummary.redQuench ?? detail.fallbackRedQuench,
-          quenchHoles: oppSummary.quenchHoles,
-          holyBeastCount: oppSummary.holyBeastCount,
-        };
+          redQuench: detail.fallbackRedQuench,
+        });
       } catch {
-        const fallbackSummary = summarizeSide(heroes);
-        if (
-          fallbackSummary.redQuench !== null ||
-          fallbackSummary.quenchHoles !== null ||
-          fallbackSummary.holyBeastCount !== null
-        ) {
-          opponentProfile = fallbackSummary;
-        }
+        opponentProfile = summarizeSide(heroes, parsedTeam.pet);
       }
       return {
         heroes,

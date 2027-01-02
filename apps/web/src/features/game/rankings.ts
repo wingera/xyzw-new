@@ -1,7 +1,8 @@
 import {
   ActionResponseSchema, DuelImageParamsSchema, DuelImageSchema, DuelSummarySchema,
-  MatchReportSchema, OpponentHeroSchema, RankingRequestSchema, RankingSchema, TowerProgressSchema,
-  type DuelSummary, type Ranking, type RankingRequest, type Report, type SparringSideSummary,
+  MatchReportSchema, OpponentHeroSchema, RankingRequestSchema, RankingSchema,
+  SparringPetSchema, TowerProgressSchema,
+  type DuelSummary, type Ranking, type RankingRequest, type Report, type SparringPet, type SparringSideSummary,
 } from "@xyzw/contracts";
 import type { z } from "zod";
 import { ApiClientError } from "@/lib/api-client";
@@ -22,10 +23,10 @@ export type PlayerRankingRow = PlayerRanking["items"][number];
 export type ClubRankingRow = ClubRanking["items"][number];
 export type TowerRankingRow = TowerRanking["items"][number];
 
-export type { DuelSummary, Ranking, RankingRequest, SparringSideSummary };
+export type { DuelSummary, Ranking, RankingRequest, SparringPet, SparringSideSummary };
 export {
   DuelImageParamsSchema, DuelImageSchema, DuelSummarySchema,
-  RankingRequestSchema, RankingSchema, TowerProgressSchema,
+  RankingRequestSchema, RankingSchema, SparringPetSchema, TowerProgressSchema,
 };
 
 export const RANKING_CONNECT_WARNING =

@@ -1,4 +1,5 @@
 import {
+  matchesResourceBatchAction,
   ResourceBatchLookupSchema,
   ResourceBatchSchema,
   ResourceBatchStartSchema,
@@ -10,6 +11,7 @@ import {
   type ResourceBatchStart,
   type ResourceBatchVerification,
 } from "@xyzw/contracts";
+import { monthEndLabel, reconciledFishing } from "./monthly/monthlyBatch";
 import {
   ApiClientError,
   isUnreadableSuccessResponseError,
@@ -232,12 +234,7 @@ export function isSameResourceAction(
     case "arena":
       return b.actionId === "arena" && isSameArenaAction(a, b);
     case "monthly.fill":
-      return (
-        b.actionId === "monthly.fill" &&
-        a.fish === b.fish &&
-        a.arena === b.arena &&
-        (a.teamId ?? undefined) === (b.teamId ?? undefined)
-      );
+      return matchesResourceBatchAction(a, b);
   }
 }
 
@@ -262,6 +259,7 @@ export function formatResourceBatchActionLabel(action: ResourceAction): string {
     case "arena":
       return formatArenaActionLabel(action);
     case "monthly.fill": {
+      if (action.monthEnd) return monthEndLabel(action);
       const parts: string[] = [];
       if (action.fish > 0) parts.push(`钓鱼至多 ${action.fish}（普通鱼竿）`);
       if (action.arena > 0) parts.push(`竞技场至多 ${action.arena}（挑战券）`);
@@ -465,6 +463,8 @@ export function getResourceBatchReasonMeta(
   batch: ResourceBatch
 ): ResourceBatchReasonMeta | null {
   if (!batch.reason) return null;
+  if (batch.reason === "balance_mismatch" && batch.lines.some((line) => line.reconciledAt))
+    return reconciledFishing(batch);
   const base = RESOURCE_BATCH_REASON_META[batch.reason];
   if (batch.reason !== "insufficient_balance") return base;
   const dispatched = getDispatchedCount(batch);

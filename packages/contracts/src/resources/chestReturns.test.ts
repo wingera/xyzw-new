@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { boxReturns, boxSeed, chestRoute, returnCapacity, type BoxSeed } from "./chestReturns.js";
+import {
+  DEFAULT_CHEST_BATCHES,
+  boxReturns,
+  boxSeed,
+  chestRoute,
+  returnCapacity,
+  type BoxSeed,
+} from "./chestReturns.js";
 import {
   planSnowChests,
   snowSteps,
@@ -37,11 +44,28 @@ test("box wallet follows the ordered nine-step ring including the diamond rollov
 });
 
 test("never spend on a future box, an unnecessary sweep, an empty route or an altered confirmation", () => {
-  const seed: BoxSeed = { balance: 0, lastReward: 0, inventory: { ...empty, 2004: 29 } };
+  const seed: BoxSeed = { balance: 0, lastReward: 0, inventory: { ...empty } };
   const counts = { ...empty, 2004: 30 };
   assert.equal(chestRoute(counts, seed), null);
   assert.equal(returnCapacity(seed), 0);
-  assert.equal(planSnowChests({ ...blank, "platinum-chest": 29 }, 1500, seed).points, 0);
+  assert.equal(planSnowChests(blank, 1500, seed).points, 0);
+  seed.inventory[2004] = 29;
+  assert.equal(chestRoute(counts, seed, true), null); // Historical full-group request.
+  // Redeeming after all 29 are opened returns more than one platinum box.
+  // Opening a single one of that new stack would violate the tail rule.
+  assert.equal(chestRoute(counts, seed, false, DEFAULT_CHEST_BATCHES), null);
+  const fullReturn = boxReturns(seed, 1450);
+  const throughNext = chestRoute(
+    { ...counts, 2004: 29 + fullReturn.rewards[2004] },
+    seed,
+    false,
+    DEFAULT_CHEST_BATCHES,
+  )!;
+  assert.deepEqual(
+    throughNext.steps.map((s) => s.key),
+    ["platinum-chest", "box-points", "platinum-chest"],
+  );
+  assert.equal(throughNext.steps.at(-1)?.count, fullReturn.rewards[2004]);
   seed.inventory[2001] = 200;
   const route = chestRoute({ ...counts, 2001: 100 }, seed)!;
   assert.deepEqual(
@@ -78,15 +102,16 @@ test("return-aware plan respects the target and only uses confirmed exchange ste
   };
   const seed = boxSeed({ stock, box: { balance: 143, lastReward: 0 } })!;
   const direct = planSnowChests(stock, 1900, seed);
-  assert.equal(direct.available, 34700);
-  assert.equal(direct.availableWithReturns, 71300);
+  assert.equal(direct.available, 35960);
+  assert.equal(direct.availableWithReturns, 75100);
   assert.equal(direct.spend, 0);
   assert.deepEqual(direct.counts, { 2001: 100, 2002: 180, 2003: 0, 2004: 0 });
-  for (const goal of [34701, 36000, 50000, 71300]) {
+  for (const goal of [35961, 36000, 50000, 75100]) {
     const plan = planSnowChests(stock, goal, seed);
     const steps = snowSteps({
       task: "chest",
       counts: plan.counts,
+      batchSizes: DEFAULT_CHEST_BATCHES,
       exchange: { ...seed, spend: plan.spend },
     });
     assert.ok(steps.length > 0 && plan.spend > 0);
@@ -97,43 +122,55 @@ test("return-aware plan respects the target and only uses confirmed exchange ste
     assert.ok(plan.points >= goal);
     assert.notEqual(steps.at(-1)?.key, "box-points");
   }
-  assert.equal(planSnowChests(stock, 71301, seed).points, 0);
+  assert.equal(planSnowChests(stock, 75101, seed).points, 0);
   assert.equal(planSnowChests(stock, 36000, null).points, 0);
 });
 
-test("small inventories agree with exhaustive causal search across all starting stages", () => {
-  for (let j = 0; j < 27; j++) {
+test("small inventories agree with exhaustive physical-tail choices and never spend a protected wooden remainder", () => {
+  for (let j = 0; j < 56; j++) {
     const stock = {
       ...blank,
-      "wooden-chest": (j % 3) * 100,
-      "bronze-chest": 28 + (j % 5),
-      "golden-chest": 28 + ((j * 3) % 5),
-      "platinum-chest": 26 + ((j * 2) % 8),
+      "wooden-chest": 100 + j * 7,
+      "bronze-chest": (j * 19) % 85,
+      "golden-chest": (j * 17) % 65,
+      "platinum-chest": (j * 5) % 60,
     };
     const seed = boxSeed({ stock, box: { lastReward: j % 9, balance: 13 * j } })!;
     const scores = new Set<number>();
-    const seen = new Set<string>();
-    function visit(left: SnowChestCounts, score: number) {
-      const tag = JSON.stringify([left, score]);
-      if (seen.has(tag)) return;
-      seen.add(tag);
+    function visit(left: SnowChestCounts, score: number, id: number) {
       scores.add(score);
-      const gains = boxReturns(seed, score).rewards;
-      for (const [id, n, points] of [
-        [2001, 100, 100],
-        [2002, 30, 300],
-        [2003, 30, 600],
-        [2004, 30, 1500],
-      ] as const) {
-        if (left[id] + (id === 2001 ? 0 : gains[id]) >= n)
-          visit({ ...left, [id]: left[id] - n }, score + points);
+      if (id > 2004) return;
+      if (id === 2001) {
+        for (let a = 0; a * 100 <= left[2001] - 100; a++)
+          for (let b = 0; a * 100 + b * 30 <= left[2001] - 100; b++)
+            visit(left, score + a * 100 + b * 30, id + 1);
+      } else {
+        const key = id as 2002 | 2003 | 2004;
+        const unit = key === 2002 ? 10 : key === 2003 ? 20 : 50;
+        for (let n = 0; n <= left[key]; n += 30) visit(left, score + n * unit, id + 1);
+        if (left[key] % 30) visit(left, score + left[key] * unit, id + 1);
       }
     }
-    visit({ ...seed.inventory, 2001: Math.max(0, seed.inventory[2001] - 100) }, 0);
-    assert.equal(returnCapacity(seed), Math.max(...scores));
-    for (const goal of [1, 201, 650, 900, 1600, 1800, 2600, 3100]) {
-      const expected = [...scores].sort((a, b) => a - b).find((v) => v >= goal) ?? 0;
-      assert.equal(planSnowChests(stock, goal, seed).points, expected);
+    visit(seed.inventory, 0, 2001);
+    const sorted = [...scores].sort((a, b) => a - b);
+    for (const goal of [1, 7, 14, 38, 91, 119, 201, 251, 320, 460, 650, 900, 1501, 2700, 3700]) {
+      assert.equal(planSnowChests(stock, goal).points, sorted.find((v) => v >= goal) ?? 0);
+    }
+    const max = returnCapacity(seed);
+    if (!max) continue;
+    const plan = planSnowChests(stock, max, seed);
+    assert.equal(plan.points, max);
+    const route = chestRoute(plan.counts, seed, false, DEFAULT_CHEST_BATCHES)!;
+    const have = { ...seed.inventory };
+    for (const step of route.steps) {
+      if (step.key === "box-points") {
+        for (const id of [2002, 2003, 2004] as const) have[id] += step.claim.rewards[id];
+      } else {
+        if (step.itemId === 2001) assert.ok(step.count === 30 || step.count === 100);
+        else assert.equal(step.count, Math.min(have[step.itemId], 30));
+        have[step.itemId] -= step.count;
+        assert.ok(have[2001] >= 100);
+      }
     }
   }
 });

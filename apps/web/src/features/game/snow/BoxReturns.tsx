@@ -76,7 +76,7 @@ export function BoxBalance({
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
         <span className="font-medium text-[var(--accent-primary)]">
-          含循环返箱，整批预计可开 {fmt(maximum)} 活动分
+          含返箱可开 {fmt(maximum)} 分
         </span>
         <details className="group w-full">
           <summary className="cursor-pointer text-[var(--ink-secondary)]">
@@ -99,9 +99,7 @@ export function BoxBalance({
               </div>
             ))}
           </div>
-          <p className="mt-2">
-            每档返 1 箱，领完第 9 档后从头循环。兑换不增加悬赏进度，只有开箱才增加活动分。
-          </p>
+          <p className="mt-2">每档返 1 箱循环，仅开箱计活动分。</p>
         </details>
       </div>
     </section>
@@ -152,10 +150,9 @@ export function ExchangePreview({
               ))}
             </ol>
           )}
-          <p>每次领取当时所有可兑档，核对到账后再开箱。不会开启钻石箱。</p>
         </>
       ) : (
-        <p>现有库存足够，本次不兑换积分。</p>
+        <p>库存足够，本次不兑换积分。</p>
       )}
       <div className="flex flex-wrap items-center gap-1.5 text-[var(--ink-secondary)]">
         结束后预计余 {fmt(after.balance + unclaimed)} 分

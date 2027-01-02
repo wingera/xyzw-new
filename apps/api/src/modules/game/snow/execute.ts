@@ -3,6 +3,7 @@ import { matchesClaim, matchesOpen, matchesSeed } from "./returns.js";
 import { z } from "zod";
 import {
   SNOW_EVENT,
+  chestQuantityValid,
   SNOW_PACKS,
   spendableBoxes,
   snowStartValue,
@@ -20,6 +21,7 @@ import type { Definitions } from "../../../scheduler/automation/definitions.js";
 import { consumeResourceGroup, type Send } from "../actions.js";
 import type { PaceWait } from "../battles.js";
 import { readBatchBalances, itemIds } from "../resources.js";
+import { verifyPackReadback } from "./packReadback.js";
 import { collectTiers, SnowHalt } from "./claims.js";
 import { ensureSnowOpen, readSnow } from "./overview.js";
 
@@ -33,6 +35,25 @@ function balance(state: Snapshot, step: Step) {
   if (step.key === "box-points") return state.overview.box?.balance ?? null;
   if (step.key === "jar") return state.overview.jars;
   return readBatchBalances(state.profile, [step.key])[0]!.value;
+}
+
+// The game can remove a depleted stack from its sparse bag. Only accept
+// this after an exact full debit with independently verified point progress.
+function balanceAfter(state: Snapshot, step: Step, before: number) {
+  if (step.itemId && before === step.count && state.overview.stock[step.key] === 0) {
+    const role = z
+      .object({
+        role: z.object({
+          items: z.record(z.string().regex(/^\d+$/), z.unknown()),
+          itemList: z.never().optional(),
+          inventory: z.never().optional(),
+          bag: z.never().optional(),
+        }),
+      })
+      .safeParse(state.profile).data?.role;
+    if (role && Object.keys(role.items).length && !Object.hasOwn(role.items, step.itemId)) return 0;
+  }
+  return balance(state, step);
 }
 
 function issue(send: Send, step: Step) {
@@ -71,6 +92,8 @@ function refusal(error: unknown, step: Step) {
   if (!(error instanceof GameFailure && error.rejected)) return;
   if (error.message === "游戏服务拒绝请求（操作太快，请稍后再试）") return 200400;
   if (step.itemId && error.message === "游戏服务拒绝请求（错误码 400312）") return 400312;
+  if (step.itemId && error.message === "游戏服务拒绝请求（宝箱数量不符合要求，错误码 400122）")
+    return 400122;
 }
 
 export async function executeSnow({
@@ -115,7 +138,7 @@ export async function executeSnow({
     send,
     definitions,
     undefined,
-    plan.task === "pack" ? plan.kind : undefined,
+    plan.task === "pack" ? plan : undefined,
   );
   observe(state.overview);
   batch.overview = state.overview;
@@ -138,6 +161,20 @@ export async function executeSnow({
     plan.counts[2001] > spendableBoxes(2001, state.overview.stock["wooden-chest"])
   )
     throw new SnowHalt("木箱必须保留 100 个，库存不足，未发送任何指令");
+  if (plan.task === "chest" && !plan.exchange) {
+    for (const step of steps) {
+      if (
+        step.itemId &&
+        !chestQuantityValid(
+          step.itemId,
+          state.overview.stock[step.key],
+          plan.counts[step.itemId],
+          plan.batchSizes?.[2001],
+        )
+      )
+        throw new SnowHalt("箱数与实际库存不符，只有不足 30 个的实际尾箱才可一次开完，未发送指令");
+    }
+  }
   if (plan.task !== "pack") {
     const first = snowTiers(plan.task)[0]!.target;
     const projected = expectedProgress + steps.reduce((n, s) => n + s.credit, 0);
@@ -171,6 +208,8 @@ export async function executeSnow({
     const before = balance(state, step);
     if (before === null || spendableBoxes(step.itemId ?? 0, before) < step.count)
       throw new SnowHalt("剩余库存不足或无法核实，已停止");
+    if (step.itemId && step.count < 30 && (step.itemId === 2001 || before !== step.count))
+      throw new SnowHalt("尾箱数量已变化，已停止。请按当前库存重新配箱");
     batch.inFlight = { key: step.key, count: step.count };
     batch.lastSentAt = iso();
     save();
@@ -180,6 +219,19 @@ export async function executeSnow({
     try {
       response = await issue(send, step);
     } catch (error) {
+      if (plan.task === "pack" && error instanceof GameFailure && error.message === "指令超时") {
+        batch.packCheck = "timeout";
+        save();
+        const checked = await readSnow(batch.roleId, send, definitions, state.overview).catch(
+          () => null,
+        );
+        if (!checked || !verifyPackReadback(batch, checked.overview))
+          throw new SnowHalt("开启回包超时，请刷新核对背包。未重发开启指令");
+        observe(checked.overview);
+        save();
+        sample(checked.profile);
+        return;
+      }
       const code = refusal(error, step);
       if (!code) throw error;
       const check = await readSnow(
@@ -196,10 +248,20 @@ export async function executeSnow({
         throw new SnowHalt("游戏拒绝请求，但库存或进度发生变化，请核对本组结果");
       batch.inFlight = null;
       batch.rejectedCode = code;
-      throw new SnowHalt("服务器限速，本组未扣除，后续已停止");
+      throw new SnowHalt(
+        code === 400122
+          ? "游戏拒绝开箱数量（400122），已核实未扣箱，未改量重试"
+          : "服务器限速，本组未扣除，后续已停止",
+      );
     }
     const acknowledgedAt = Date.now();
     ack.parse(response);
+    if (plan.task === "pack" && !parseReceipt(response, true).rewards?.length) {
+      // Persist the reason before the first read. A disconnect can interrupt
+      // that read even after an otherwise successful command.
+      batch.packCheck = "missing-rewards";
+      save();
+    }
     if (step.key !== "box-points" && (plan.task === "chest" || plan.task === "recruit")) {
       batch.cooldown = {
         task: plan.task,
@@ -215,6 +277,14 @@ export async function executeSnow({
       definitions,
       step.key === "jar" ? undefined : state.overview,
     );
+    if (plan.task === "pack" && batch.packCheck === "missing-rewards") {
+      if (!verifyPackReadback(batch, next.overview))
+        throw new SnowHalt("未收到有效奖励明细，库存变化无法核实，已停止");
+      observe(next.overview);
+      save();
+      sample(next.profile);
+      return;
+    }
     batch.overview = next.overview;
     const progress =
       plan.task === "pack"
@@ -239,7 +309,7 @@ export async function executeSnow({
         throw new SnowHalt("兑换结果与预计返箱不符，请核对积分及宝箱，已停止后续开箱");
     } else if (
       progress !== step.credit ||
-      !verifiedDebit(before, balance(next, step), step, response) ||
+      !verifiedDebit(before, balanceAfter(next, step, before), step, response) ||
       (recycling && step.itemId !== null && !matchesOpen(step, state.overview, next.overview))
     )
       throw new SnowHalt("库存或悬赏进度与预期不符，本组待核对，已停止");

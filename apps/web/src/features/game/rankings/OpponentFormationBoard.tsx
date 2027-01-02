@@ -22,6 +22,7 @@ import {
   summarizeSideCultivation,
   type HeroCultivationFields,
 } from "@/features/game/rankings/duelMetrics";
+import { SparringPetStrip } from "@/features/game/rankings/SparringPetCard";
 
 export interface FactionVisualStyle {
   readonly surface: string;
@@ -321,6 +322,7 @@ export function OpponentFormationBoard({
           </div>
           <SideCultivationBadges heroes={heroes} profile={opponentProfile} />
         </div>
+        <SparringPetStrip pet={opponentProfile?.pet} side="opponent" align="left" />
       </div>
 
       {heroes.length === 0 ? (

@@ -245,15 +245,21 @@ test("activity sizes apply only to the matching resource and never to free or or
     commands.item_openbox.payload.safeParse({ itemId, number }).success;
   for (const id of [2001, 2002, 2003, 2004, 2005]) {
     assert.equal(chest(id, 10), true);
-    assert.equal(chest(id, 30), id > 2001 && id < 2005);
+    assert.equal(chest(id, 1), true);
+    assert.equal(chest(id, 30), id < 2005);
     assert.equal(chest(id, 100), id === 2001);
     assert.equal(chest(id, 101), false);
-    assert.equal(chest(id, 11), false);
+    assert.equal(chest(id, 11), id >= 2002 && id <= 2004);
+    assert.equal(chest(id, 29), id >= 2002 && id <= 2004);
   }
-  for (const type of [1, 2])
-    assert.equal(commands.artifact_lottery.payload.safeParse({
-      type, newFree: true, lotteryNumber: 30,
-    }).success, type === 2);
+  for (const type of [1, 2]) {
+    for (const lotteryNumber of [0,1,7,10,11,17,25,29,30,31,1.5]) {
+      assert.equal(commands.artifact_lottery.payload.safeParse({
+        type, newFree: true, lotteryNumber,
+      }).success, Number.isInteger(lotteryNumber) && lotteryNumber>=1 &&
+          lotteryNumber <= (type === 2 ? 30 : 10));
+    }
+  }
   for (const recruitType of [1, 3])
     assert.equal(commands.hero_recruit.payload.safeParse({
       recruitType, recruitNumber: 30, byClub: false,

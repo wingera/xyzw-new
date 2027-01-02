@@ -28,7 +28,11 @@ import {
   type PaceWait,
 } from "./battles.js";
 import { monthlyPeriod, readFishingProgress, readProgress } from "./monthly.js";
-import { freeFishingRemaining, checkFishingBalance } from "./fishing.js";
+import {
+  freeFishingRemaining,
+  checkFishingBalance,
+  returnedNormalRods,
+} from "./fishing.js";
 import { shanghaiDay } from "./reports.js";
 import { readBatchBalances } from "./resources.js";
 
@@ -38,7 +42,10 @@ export function appendBatchLog(batch: ResourceBatch, message: string) {
     timeZone: "Asia/Shanghai",
     hour12: false,
   });
-  batch.logs = [...(batch.logs ?? []), (time + " " + message).slice(0, 240)].slice(-120);
+  batch.logs = [
+    ...(batch.logs ?? []),
+    (time + " " + message).slice(0, 240),
+  ].slice(-120);
 }
 function lines(
   action: ResourceBatch["action"],
@@ -211,15 +218,20 @@ export async function executeResourceBatch(
       line.unconfirmed = n;
       persist();
       let failed = false;
+      let returned = 0;
       let fightWon: boolean | undefined;
       try {
         const rawResult = await consume();
         const result = acknowledgment.parse(rawResult);
         failed = result.success === false;
+        if (!failed && line.key === "normal-fishing-rod")
+          returned = returnedNormalRods(rawResult);
         if (arena && rawResult && typeof rawResult === "object") {
-          const bd = (rawResult as { battleData?: { result?: { isWin?: unknown } } })
-            .battleData;
-          if (typeof bd?.result?.isWin === "boolean") fightWon = bd.result.isWin;
+          const bd = (
+            rawResult as { battleData?: { result?: { isWin?: unknown } } }
+          ).battleData;
+          if (typeof bd?.result?.isWin === "boolean")
+            fightWon = bd.result.isWin;
         }
       } catch {
         failed = true;
@@ -229,7 +241,11 @@ export async function executeResourceBatch(
           failed
             ? `第 ${line.completed + 1} 场：战斗请求失败`
             : `第 ${line.completed + 1} 场：${
-                fightWon === true ? "胜利" : fightWon === false ? "失败" : "已完成"
+                fightWon === true
+                  ? "胜利"
+                  : fightWon === false
+                    ? "失败"
+                    : "已完成"
               }`,
         );
       }
@@ -262,14 +278,18 @@ export async function executeResourceBatch(
         (fish && fishProgress === undefined)
       )
         throw new Halt("upstream_error");
-      if (fish) {
+      if (fish || (monthly && line.key === "normal-fishing-rod")) {
         const reason = checkFishingBalance(
           { rods: before, free: freeBefore },
           { rods: after.value, free: after.free },
           n,
+          returned,
         );
         if (reason) throw new Halt(reason);
-        if (fish.progress !== lastFish! + n || fish.freeRemaining === null)
+        if (
+          fish &&
+          (fish.progress !== lastFish! + n || fish.freeRemaining === null)
+        )
           throw new Halt("progress_mismatch");
       } else if (arena) {
         const reason = checkArenaBalance(
@@ -290,9 +310,11 @@ export async function executeResourceBatch(
             ticketsUsed: 0,
           };
         }
-        if (line.arena && after.free === null) throw new Halt("progress_mismatch");
+        if (line.arena && after.free === null)
+          throw new Halt("progress_mismatch");
         arenaFree = after.free;
-      } else if (before - after.value !== n) throw new Halt("balance_mismatch");
+      } else if (before - after.value + returned !== n)
+        throw new Halt("balance_mismatch");
       if (
         progress &&
         previous &&
@@ -303,6 +325,12 @@ export async function executeResourceBatch(
       if (fish) {
         if (free) fish.freeCompleted++;
         else fish.rodsUsed += n;
+      }
+      if (returned) {
+        line.rodsReturned = (line.rodsReturned ?? 0) + returned;
+        appendLog(
+          `普通钓鱼 ${n} 次，用竿 ${free ? 0 : n} 根，返还 ${returned} 根，库存 ${before} → ${after.value}`,
+        );
       }
       if (line.arena) {
         if (after.value === before) line.arena.freeCompleted++;
@@ -343,6 +371,15 @@ export async function executeResourceBatch(
       check(arena);
       const initial = await balance(line);
       check(arena);
+      if (action.actionId === "monthly.fill" && action.monthEnd) {
+        const kind = arena ? "arena" : "fish";
+        const approved = Math.max(
+          0,
+          action[kind] - (action.monthEnd[kind] ?? 0),
+        );
+        if (line.remaining - (initial.free ?? 0) > approved)
+          throw new Halt("progress_mismatch");
+      }
       line.before = line.balance = initial.value;
       if (arena && initial.free && initial.free > 0) {
         line.arena = {
@@ -353,7 +390,11 @@ export async function executeResourceBatch(
           ticketsUsed: 0,
         };
       }
-      if (line.key === "normal-fishing-rod" && initial.free && initial.free > 0) {
+      if (
+        line.key === "normal-fishing-rod" &&
+        initial.free &&
+        initial.free > 0
+      ) {
         const progress =
           batch.progress?.fish ?? (await readFishingProgress(send));
         samePeriod();

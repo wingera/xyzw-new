@@ -10,6 +10,7 @@ import {
 } from "@xyzw/contracts";
 import { apiFetch } from "@/lib/api-client";
 import { useH5Window } from "../h5Window";
+import { newestSnowOverview, snowViewState, type SnowViewState } from "./snowInventory";
 
 export function useSnow(roleId: string) {
   const client = useQueryClient();
@@ -28,9 +29,13 @@ export function useSnow(roleId: string) {
   }
   const state = useQuery({
     queryKey: key,
-    queryFn: async ({ signal }) =>
-      owned(SnowStateSchema.parse(await apiFetch<unknown>(url, { signal, cache: "no-store" }))),
-    refetchInterval: (q) => (snowRunning(q.state.data?.batch) ? 2000 : false),
+    queryFn: async ({ signal }) => {
+      const data = owned(
+        SnowStateSchema.parse(await apiFetch<unknown>(url, { signal, cache: "no-store" })),
+      );
+      return snowViewState(data, client.getQueryData<SnowViewState>(key));
+    },
+    refetchInterval: (q) => (snowRunning(q.state.data?.batch) ? 1000 : false),
     staleTime: 0,
     retry: false,
   });
@@ -72,16 +77,11 @@ export function useSnow(roleId: string) {
       void client.invalidateQueries({ queryKey: queryKeys.gameResourceLogs(roleId) });
     }
   }, [client, roleId, running, batch?.input.requestId, batch?.completed]);
-  const recent = batch?.overview;
-  const overview =
-    recent &&
-    (!live.data ||
-      recent.sampledAt > live.data.sampledAt ||
-      (recent.sampledAt === live.data.sampledAt && !!recent.claimed))
-      ? recent
-      : live.data;
+  const overview = newestSnowOverview(roleId, live.data, state.data?.lastOverview);
   const busy = running || live.isFetching || control.isPending;
-  const needsCheck = unresolved && (!live.data || live.data.sampledAt <= batch.updatedAt);
+  const missingRead = batch?.status === "interrupted" && !batch.overview;
+  const needsCheck =
+    (unresolved || missingRead) && (!live.data || live.data.sampledAt <= batch.updatedAt);
   const disabled =
     busy ||
     h5 ||

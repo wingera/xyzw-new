@@ -15,7 +15,7 @@ import {
   Swords,
   Trash2,
 } from "lucide-react";
-import type { ResourceKey, RoleSummary } from "@xyzw/contracts";
+import { monthlyPeriodAt, type ResourceKey, type RoleSummary } from "@xyzw/contracts";
 import { formatHeroLabel, getHeroInfo } from "@xyzw/shared";
 import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
@@ -233,6 +233,7 @@ export function ResourceHelpersPanel({ role }: ResourceHelpersPanelProps) {
     }
     requestResourceBatch({
       actionId: "monthly.fill",
+      monthEnd: { date: monthlyPeriodAt(Date.now()).date, fish: null, arena: null },
       fish,
       arena: 0,
     });
@@ -937,7 +938,7 @@ export function ResourceHelpersPanel({ role }: ResourceHelpersPanelProps) {
               disabled={batchStartLocked}
               onClick={handleRequestMonthlyFish}
             >
-              月度补齐（普通杆 ·{" "}
+              月底补齐（普通竿 · 至多{" "}
               {parseStrictIntInRange(fishCount, 1, 320) ?? "1–320"}）
             </Button>
           </div>

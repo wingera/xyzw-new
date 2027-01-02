@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseDuelTeamHeroes } from "./heroAppearance.js";
+import { petFields, readPet } from "./sparring/pet.js";
 
 const uint = z.union([
   z.int().nonnegative(),
@@ -543,6 +544,7 @@ function normalizeDuelAvatar(
   return undefined;
 }
 const duelTeam = side.extend({
+  ...petFields,
   headImg: rawDuelAvatar,
   headUrl: rawDuelAvatar,
   avatarUrl: rawDuelAvatar,
@@ -740,6 +742,12 @@ export function parseDuel(
   const opponentHeroes = parseDuelTeamHeroes(
     battle.rightTeam?.team ?? battle.accept?.team,
   );
+  const selfPet = readPet(
+    battle.leftTeam, battle.sponsor, result.sponsor, result.attacker, alt?.sponsor, alt?.attacker,
+  )?.pet;
+  const opponentPet = readPet(
+    battle.rightTeam, battle.accept, result.accept, result.defender, alt?.accept, alt?.defender,
+  )?.pet;
   return {
     opponentName,
     opponentServer:
@@ -772,6 +780,8 @@ export function parseDuel(
       ...(opponentAvatarUrl ? { opponentAvatarUrl } : {}),
       ...(selfHeroes ? { selfHeroes } : {}),
       ...(opponentHeroes ? { opponentHeroes } : {}),
+      ...(selfPet !== undefined ? { selfPet } : {}),
+      ...(opponentPet !== undefined ? { opponentPet } : {}),
       selfDefeated: ownSurv.defeated,
       opponentDefeated: otherSurv.defeated,
       timeSource: timestamp ? "game" : "observed",

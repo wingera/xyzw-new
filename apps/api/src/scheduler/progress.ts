@@ -14,6 +14,7 @@ import {
 } from "../modules/game/battles.js";
 import { remainingFreeAttempts } from "../modules/game/resources/freeAttempts.js";
 import { monthlyPeriod } from "../modules/game/monthly.js";
+import { returnedNormalRods } from "../modules/game/fishing.js";
 import { readBatchBalances } from "../modules/game/resources.js";
 import { dataVersion, midnight, type Definitions } from "./automation/definitions.js";
 import { GameFailure } from "./gameFailure.js";
@@ -506,7 +507,7 @@ export async function runFreeFishing(
     });
     if (gameDate() !== day) throw new Error("Fishing day changed");
     const after = await read();
-    if (after.rods !== before.rods)
+    if (after.rods - returnedNormalRods(reply) !== before.rods)
       throw new Error("Free fishing rod balance changed");
     if (
       gameDate() !== day ||

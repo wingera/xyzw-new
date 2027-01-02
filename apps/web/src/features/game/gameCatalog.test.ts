@@ -11,6 +11,7 @@ import {
   LINEUP_RULES,
   PEARL_SKILL_DICT,
   PEARL_SLOT_COLOR_DICT,
+  PET_CATALOG_COUNT,
   WEAPON_DICT,
   formatFishLabel,
   formatHeroLabel,
@@ -33,9 +34,14 @@ import {
   getLineupType,
   getPearlSkillName,
   getPearlSlotColor,
+  getPetIconUrl,
+  getPetInfo,
+  getPetName,
   getWeaponName,
   normalizeHeroSkinId,
   resolveHeroDisplayName,
+  resolvePetDisplayName,
+  resolvePetStarProgress,
 } from "@xyzw/shared";
 
 test("HERO_DICT resolves all 64 official heroes and distinguishes same-name IDs", () => {
@@ -182,4 +188,56 @@ test("heroSkins maps 167 appearances and all 64 default hero standees with cross
   assert.equal(normalizeHeroSkinId(-1, 101), undefined);
   assert.equal(normalizeHeroSkinId(101, 101), undefined);
   assert.equal(normalizeHeroSkinId(10109, 101), 10109);
+});
+
+test("pets catalog resolves all 28 official pets, starId progress, and evolution icon URLs", () => {
+  assert.equal(PET_CATALOG_COUNT, 28);
+  const octopus = getPetInfo(701);
+  assert.ok(octopus);
+  assert.equal(octopus.name, "黄金章鱼");
+  assert.equal(octopus.color, 7);
+  assert.equal(octopus.colorLabel, "金");
+  assert.equal(octopus.iconUrls.length, 3);
+  assert.equal(getPetName(602), "炎鬃狮");
+  assert.equal(resolvePetDisplayName(702, undefined), "赤兔马");
+  assert.equal(resolvePetDisplayName(999, undefined), "宠物 #999");
+
+  // PetStarConf mapping: 701 starId 1001..1106 -> star 0..105, showStar 0..20, evo 0..2
+  assert.deepEqual(resolvePetStarProgress(701, { starId: 1001 }), {
+    star: 0,
+    showStar: 0,
+    subNodes: 0,
+    evolution: 0,
+    evolutionLabel: "幼年体",
+  });
+  assert.deepEqual(resolvePetStarProgress(701, { starId: 1016 }), {
+    star: 15,
+    showStar: 3,
+    subNodes: 0,
+    evolution: 1,
+    evolutionLabel: "完全体",
+  });
+  assert.deepEqual(resolvePetStarProgress(702, { starId: 2061 }), {
+    star: 60,
+    showStar: 12,
+    subNodes: 0,
+    evolution: 2,
+    evolutionLabel: "究极体",
+  });
+  assert.deepEqual(resolvePetStarProgress(704, { starId: 4106 }), {
+    star: 105,
+    showStar: 20,
+    subNodes: null,
+    evolution: 2,
+    evolutionLabel: "究极体",
+  });
+
+  // Evolution changes gold pet icon URL cleanly while non-gold pets stay on their single icon
+  const evo0 = getPetIconUrl(701, 0);
+  const evo1 = getPetIconUrl(701, 1);
+  const evo2 = getPetIconUrl(701, 2);
+  assert.match(evo0 ?? "", /^\/game-assets\/objects\/[0-9a-f]{2}\/[0-9a-f]{64}\.png$/);
+  assert.notEqual(evo0, evo1);
+  assert.notEqual(evo1, evo2);
+  assert.equal(getPetIconUrl(602, 2), getPetIconUrl(602, 0));
 });

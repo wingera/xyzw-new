@@ -12,6 +12,43 @@ export const SNOW_CHESTS = CHEST_POINT_RULES.map((rule) => ({
   batch: rule.itemId === 2001 ? 100 : 30,
 }));
 
+export const SnowChestBatchesSchema = z.strictObject({
+  2001: z.literal([30, 100]),
+  2002: z.literal(30),
+  2003: z.literal(30),
+  2004: z.literal(30),
+});
+export type SnowChestBatches = z.infer<typeof SnowChestBatchesSchema>;
+export const DEFAULT_CHEST_BATCHES: SnowChestBatches = { 2001: 100, 2002: 30, 2003: 30, 2004: 30 };
+
+export function recruitSendSize(left: number, size: 1 | 30) {
+  return size === 30 && left >= 30 ? 30 : 1;
+}
+
+// The protected wood stays in the game bag. It is never an eligible tail.
+// Try the largest possible number of 100s before filling with 30s.
+function hundreds(count: number, size: 30 | 100) {
+  const max = size === 100 ? Math.floor(count / 100) : 0;
+  for (let n = max; n >= Math.max(0, max - 2); n--) if ((count - n * 100) % 30 === 0) return n;
+  return -1;
+}
+export function woodCapacity(owned: number, size: 30 | 100 = 100) {
+  const free = spendableBoxes(2001, owned);
+  const max = Math.floor(free / 10) * 10;
+  for (let n = max; n >= Math.max(0, max - 20); n -= 10) if (hundreds(n, size) >= 0) return n;
+  return 0;
+}
+export function chestQuantityValid(
+  id: number,
+  owned: number,
+  count: number,
+  woodSize: 30 | 100 = 100,
+) {
+  if (!Number.isSafeInteger(count) || count < 0 || count > spendableBoxes(id, owned)) return false;
+  if (id === 2001) return hundreds(count, woodSize) >= 0;
+  return count % 30 === 0 || count === owned;
+}
+
 // BoxStageConf is a ring. The game stores the last claimed id, not the next one.
 export const BOX_STAGES = [
   [10, 2002],
@@ -99,27 +136,47 @@ const addRewards = (boxes: SnowChestCounts, rewards: ReturnCounts) => {
   for (const id of [2002, 2003, 2004] as const) boxes[id] += rewards[id];
 };
 
-// Always use already-owned groups first. A claim is inserted only when no
-// requested group is available. No final sweep and no borrowing future boxes.
-export function chestRoute(counts: SnowChestCounts, seed?: BoxSeed, replay = false) {
+// A regular tail means the entire remaining physical stack, never just
+// the remaining target. Old snapshots retain their original exchange order.
+export function chestRoute(
+  counts: SnowChestCounts,
+  seed?: BoxSeed,
+  replay = false,
+  batches?: SnowChestBatches,
+) {
+  const sizes = batches ?? DEFAULT_CHEST_BATCHES;
   if (!replay && seed && counts[2001] > spendableBoxes(2001, seed.inventory[2001])) return null;
-  const left = { ...counts };
-  const owned = { ...(seed?.inventory ?? counts) };
+  let woodGroups = hundreds(counts[2001], sizes[2001]);
+  if (woodGroups < 0) return null;
+  const legacy = !batches && SNOW_CHESTS.every((r) => counts[r.itemId] % r.batch === 0);
+  const left = { ...counts },
+    owned = { ...(seed?.inventory ?? counts) };
   const steps: ChestStep[] = [];
   let spend = 0;
   let wallet: BoxWallet = { balance: seed?.balance ?? 0, lastReward: seed?.lastReward ?? 0 };
   while (SNOW_CHESTS.some((r) => left[r.itemId] > 0)) {
     if (steps.length >= 1000) return null;
-    const item = SNOW_CHESTS.find((r) => left[r.itemId] >= r.batch && owned[r.itemId] >= r.batch);
-    if (!item) {
+    const next = SNOW_CHESTS.find(({ itemId: id }) => {
+      if (left[id] <= 0 || owned[id] <= 0) return false;
+      if (id === 2001) return owned[id] >= (woodGroups > 0 ? 100 : 30);
+      if (owned[id] >= 30) return left[id] >= 30;
+      return !legacy && left[id] >= owned[id];
+    });
+    if (!next) {
       if (!seed) return null;
+      // A partial stack cannot be made smaller by claiming more boxes.
+      if (
+        !legacy &&
+        SNOW_CHESTS.some(({ itemId: id }) => left[id] > 0 && left[id] < 30 && left[id] < owned[id])
+      )
+        return null;
       const claim = boxReturns(wallet);
       if (!claim.spent) return null;
       steps.push({
         key: "box-points",
-        count: claim.spent,
-        credit: 0,
         itemId: null,
+        credit: 0,
+        count: claim.spent,
         before: { ...wallet },
         claim,
       });
@@ -128,100 +185,120 @@ export function chestRoute(counts: SnowChestCounts, seed?: BoxSeed, replay = fal
       wallet = { ...claim.after };
       continue;
     }
-    const { itemId, key, batch, unitPoints } = item;
-    const credit = batch * unitPoints;
-    steps.push({ key, itemId, count: batch, credit });
-    left[itemId] -= batch;
-    owned[itemId] -= batch;
+    const { itemId, key, unitPoints } = next;
+    const count = itemId === 2001 ? (woodGroups > 0 ? 100 : 30) : Math.min(30, owned[itemId]);
+    if (count === 100) woodGroups--;
+    if (count > left[itemId]) return null;
+    const credit = count * unitPoints;
+    steps.push({ key, itemId, count, credit });
+    owned[itemId] -= count;
+    left[itemId] -= count;
     wallet.balance += credit;
   }
   return { steps, spend, wallet };
 }
 
-function groupValue(stock: SnowChestCounts) {
+export function usableBoxPoints(stock: SnowChestCounts, woodSize: 30 | 100 = 100) {
   return SNOW_CHESTS.reduce(
-    (n, r) =>
-      n + Math.floor(spendableBoxes(r.itemId, stock[r.itemId]) / r.batch) * r.batch * r.unitPoints,
+    (sum, r) =>
+      sum +
+      (r.itemId === 2001 ? woodCapacity(stock[2001], woodSize) : stock[r.itemId]) * r.unitPoints,
     0,
   );
 }
-
-export function returnCapacity(seed: BoxSeed) {
-  // Re-derive totals from the original snapshot each pass so the previous
-  // exchange and the wallet's opening balance are never counted twice.
-  let total = groupValue(seed.inventory);
+export function returnCapacity(seed: BoxSeed, woodSize: 30 | 100 = 100) {
+  let total = usableBoxPoints(seed.inventory, woodSize);
   for (let i = 0; i < 64; i++) {
-    const boxes = { ...seed.inventory };
-    addRewards(boxes, boxReturns(seed, total).rewards);
-    const next = groupValue(boxes);
+    const stock = { ...seed.inventory };
+    addRewards(stock, boxReturns(seed, total).rewards);
+    const next = usableBoxPoints(stock, woodSize);
     if (next === total) return total;
     total = next;
   }
   throw new RangeError("Unstable return calculation");
 }
 
-function pointsForBox(seed: BoxSeed, id: ReturnCountsKey, quantity: number) {
-  const perCycle = BOX_STAGES.filter(([, item]) => item === id).length;
-  const rounds = Math.floor((quantity - 1) / perCycle);
-  let needed = quantity - rounds * perCycle;
-  let cost = rounds * cycle;
-  for (let i = 0; i < BOX_STAGES.length; i++) {
-    const [price, item] = BOX_STAGES[(seed.lastReward + i) % BOX_STAGES.length]!;
-    cost += price;
-    if (item === id && --needed === 0) return Math.max(0, cost - seed.balance);
-  }
-  throw new RangeError("Unreachable reward");
-}
-type ReturnCountsKey = keyof ReturnCounts;
-
-// Each additional full group has an earliest attainable score. Processing
-// groups in that order keeps combinations causal, even across multiple claims.
-export function planWithReturns(seed: BoxSeed, goal: number, allowReturns = true) {
-  const target = Math.ceil(goal / 100);
-  if (!Number.isSafeInteger(goal) || goal < 1 || goal > 100000) return null;
-  const limit = target + 14;
-  const groups: Array<{ rule: BoxRule; quantity: number; unlock: number }> = [];
+function chooseFromStock(stock: SnowChestCounts, goal: number, woodSize: 30 | 100) {
+  // All executable scores are multiples of ten. A full group is at most
+  // 1,500 points. Keep one best (fewest high tier boxes) choice per score.
+  const target = Math.ceil(goal / 10),
+    limit = target + 149;
+  const base = limit + 1;
+  const ranks = { 2002: 1, 2003: base, 2004: base * base };
+  const best = new Float64Array(limit + 1).fill(Infinity);
+  const wood = Math.min(limit, Math.floor(spendableBoxes(2001, stock[2001]) / 10));
+  for (let i = 0; i <= wood; i++) if (hundreds(i * 10, woodSize) >= 0) best[i] = 0;
   for (const rule of SNOW_CHESTS) {
     const id = rule.itemId;
-    const have = spendableBoxes(id, seed.inventory[id]);
-    const value = (rule.batch * rule.unitPoints) / 100;
-    const available = Math.floor(have / rule.batch);
-    let left = Math.min(available, Math.floor(limit / value));
-    for (let n = 1; left > 0; n *= 2) {
-      const quantity = Math.min(n, left);
-      left -= quantity;
-      groups.push({ rule, quantity, unlock: 0 });
+    if (id === 2001) continue;
+    const value = rule.unitPoints / 10,
+      have = stock[id],
+      rank = ranks[id];
+    // The last 1..29 boxes are not independently selectable. The alternative
+    // to taking whole groups is to spend this entire stack.
+    const prior = have % 30 !== 0 && have * value <= limit ? best.slice() : null;
+    let left = Math.min(Math.floor(have / 30), Math.floor(limit / (30 * value)));
+    for (let size = 1; left > 0; size *= 2) {
+      const take = Math.min(size, left);
+      left -= take;
+      const cost = take * 30 * value;
+      for (let s = limit; s >= cost; s--)
+        best[s] = Math.min(best[s]!, best[s - cost]! + rank * 30 * take);
     }
-    if (!allowReturns || id === 2001) continue;
-    for (let n = available + 1; n * value <= limit; n++) {
-      const unlock = Math.ceil(pointsForBox(seed, id, n * rule.batch - have) / 100);
-      if (unlock + value > limit) break;
-      groups.push({ rule, quantity: 1, unlock });
+    if (prior)
+      for (let s = have * value; s <= limit; s++)
+        best[s] = Math.min(best[s]!, prior[s - have * value]! + rank * have);
+  }
+  const i = best.findIndex((cost, i) => i >= target && Number.isFinite(cost));
+  if (i < 0) return null;
+  const cost = best[i]!,
+    bronze = cost % base,
+    gold = Math.floor(cost / base) % base,
+    platinum = Math.floor(cost / (base * base));
+  return {
+    2001: i * 10 - bronze * 10 - gold * 20 - platinum * 50,
+    2002: bronze,
+    2003: gold,
+    2004: platinum,
+  };
+}
+
+// Refill only after using available stock. Each return round is simulated
+// with its own physical remainder. Confirmation replays exactly this order.
+export function planWithReturns(
+  seed: BoxSeed,
+  goal: number,
+  allowReturns = true,
+  batches: SnowChestBatches = DEFAULT_CHEST_BATCHES,
+) {
+  if (!Number.isSafeInteger(goal) || goal < 1 || goal > 100000) return null;
+  const counts: SnowChestCounts = { 2001: 0, 2002: 0, 2003: 0, 2004: 0 };
+  let stock = { ...seed.inventory };
+  let wallet: BoxWallet = { balance: seed.balance, lastReward: seed.lastReward };
+  let points = 0;
+  for (let i = 0; i < 64; i++) {
+    const available = usableBoxPoints(stock, batches[2001]);
+    if (points + available >= goal) {
+      const pick = chooseFromStock(stock, goal - points, batches[2001]);
+      if (!pick) return null;
+      for (const r of SNOW_CHESTS) {
+        counts[r.itemId] += pick[r.itemId];
+        points += pick[r.itemId] * r.unitPoints;
+      }
+      const route = chestRoute(counts, seed, false, batches);
+      if (!route || route.steps.reduce((sum, s) => sum + s.credit, 0) !== points) return null;
+      return { counts, points, spend: route.spend };
     }
+    if (!allowReturns) return null;
+    for (const r of SNOW_CHESTS)
+      counts[r.itemId] +=
+        r.itemId === 2001 ? woodCapacity(stock[2001], batches[2001]) : stock[r.itemId];
+    points += available;
+    const claim = boxReturns(wallet, available);
+    if (!claim.spent) return null;
+    wallet = claim.after;
+    stock = { 2001: 0, 2002: 0, 2003: 0, 2004: 0 };
+    addRewards(stock, claim.rewards);
   }
-  // Among solutions at the same score preserve platinum first, then gold,
-  // then bronze. The route already opens the lowest available tier first.
-  function prefer(a: SnowChestCounts, b: SnowChestCounts) {
-    for (const id of [2004, 2003, 2002] as const) if (a[id] !== b[id]) return a[id] < b[id];
-    return false;
-  }
-  type Choice = { counts: SnowChestCounts };
-  const best: (Choice | undefined)[] = Array(limit + 1);
-  best[0] = { counts: { 2001: 0, 2002: 0, 2003: 0, 2004: 0 } };
-  for (const { rule, quantity, unlock } of groups.sort((a, b) => a.unlock - b.unlock)) {
-    const credit = (rule.batch * rule.unitPoints * quantity) / 100;
-    for (let s = limit; s >= unlock + credit; s--) {
-      const prev = best[s - credit];
-      if (!prev) continue;
-      const counts = { ...prev.counts };
-      counts[rule.itemId] += quantity * rule.batch;
-      const prior = best[s];
-      if (!prior || prefer(counts, prior.counts)) best[s] = { counts };
-    }
-  }
-  const score = best.findIndex((choice, i) => i >= target && choice);
-  const result = best[score];
-  if (!result) return null;
-  const route = chestRoute(result.counts, seed);
-  return route ? { points: score * 100, counts: result.counts, spend: route.spend } : null;
+  return null;
 }
