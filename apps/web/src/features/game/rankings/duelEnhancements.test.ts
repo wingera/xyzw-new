@@ -288,3 +288,95 @@ test("SparringPreviewArenaCard, OpponentFormationBoard, and DuelSeriesControls r
   assert.match(detailHtml, /crossorigin="anonymous"/i);
   assert.match(detailHtml, /referrerpolicy="no-referrer"/i);
 });
+
+test("Sparring preview, opponent board, and duel detail render self & opponent pets with icon, level, red count, and stars", () => {
+  const selfPet = {
+    petId: 701,
+    level: 280,
+    starId: 1061,
+    redQuench: 6,
+  };
+  const opponentPet = {
+    petId: 702,
+    level: 300,
+    starId: 2086,
+    redQuench: 8,
+  };
+
+  const previewHtml = renderToStaticMarkup(
+    React.createElement(SparringPreviewArenaCard, {
+      selfRole: { name: "己方", server: "S1", gameRoleId: "11", power: "100000000" },
+      opponent: { targetId: 88 },
+      selfHeroes: [{ slot: 1, heroId: 101, level: 4000 }],
+      opponentHeroes: [{ slot: 1, heroId: 107, level: 4000 }],
+      opponentVerified: true,
+      selfProfile: { pet: selfPet },
+      opponentProfile: { name: "强敌", pet: opponentPet },
+    }),
+  );
+  assert.ok(previewHtml.includes('data-sparring-pet="self"'));
+  assert.ok(previewHtml.includes('data-sparring-pet="opponent"'));
+  assert.ok(previewHtml.includes("黄金章鱼"));
+  assert.ok(previewHtml.includes("Lv.280"));
+  assert.ok(previewHtml.includes("6红"));
+  assert.ok(previewHtml.includes("12星"));
+  assert.ok(previewHtml.includes("赤兔马"));
+  assert.ok(previewHtml.includes("Lv.300"));
+  assert.ok(previewHtml.includes("8红"));
+  assert.ok(previewHtml.includes("17星"));
+  assert.match(previewHtml, /\/game-assets\/objects\/25\/256905733fcd/);
+  assert.match(previewHtml, /\/game-assets\/objects\/c0\/c02c6a302ac9/);
+  assert.equal(previewHtml.includes("孔"), false);
+
+  // Explicit null shows unequipped state without fabricating a pet
+  const emptyPetHtml = renderToStaticMarkup(
+    React.createElement(OpponentFormationBoard, {
+      targetId: 88,
+      verified: true,
+      heroes: [{ slot: 1, heroId: 107, level: 4000 }],
+      opponentProfile: { name: "强敌", pet: null },
+    }),
+  );
+  assert.ok(emptyPetHtml.includes("宠物 · 未上阵"));
+
+  // DuelReportDetailCard falls back to duel.selfPet / duel.opponentPet when profiles are omitted
+  const detailHtml = renderToStaticMarkup(
+    React.createElement(DuelReportDetailCard, {
+      expectedRoleId: ROLE_ID,
+      expectedReportId: "11111111-1111-4111-8111-111111111111",
+      expectedTargetId: "88",
+      report: {
+        id: "11111111-1111-4111-8111-111111111111",
+        roleId: ROLE_ID,
+        mode: "duel",
+        opponentName: "强敌",
+        opponentServer: "503",
+        result: "win",
+        rounds: 8,
+        powerSelf: "100000000",
+        powerOpponent: "250000000",
+        foughtAt: "2026-12-29T10:00:00.000Z",
+        duel: {
+          targetId: "88",
+          targetVerified: true,
+          selfVerified: true,
+          selfName: "己方",
+          selfServer: "1",
+          selfDefeated: 1,
+          opponentDefeated: 5,
+          timeSource: "game",
+          selfPet,
+          opponentPet,
+        },
+      },
+    }),
+  );
+  assert.ok(detailHtml.includes("黄金章鱼"));
+  assert.ok(detailHtml.includes("Lv.280"));
+  assert.ok(detailHtml.includes("6红"));
+  assert.ok(detailHtml.includes("12星"));
+  assert.ok(detailHtml.includes("赤兔马"));
+  assert.ok(detailHtml.includes("Lv.300"));
+  assert.ok(detailHtml.includes("8红"));
+  assert.ok(detailHtml.includes("17星"));
+});

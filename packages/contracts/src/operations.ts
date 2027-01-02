@@ -22,12 +22,12 @@ export const ReceiptItemSchema = z.strictObject({
 });
 export const CommandReceiptSchema = z.strictObject({
   command: z.string().regex(/^[a-z0-9_]{1,80}$/),
-  requestedCount: z.int().min(1).max(100).nullable(),
+  requestedCount: z.int().min(1).max(999).nullable(),
   requestedResource: ResourceKeySchema.nullable(),
   status: z.enum(["responded", "unconfirmed"]),
   rewards: z.array(ReceiptItemSchema).max(100).nullable(),
   costs: z.array(ReceiptItemSchema).max(100).nullable(),
-});
+}).refine((r) => r.command === "item_openpack" || (r.requestedCount ?? 0) <= 100);
 export type CommandReceipt = z.infer<typeof CommandReceiptSchema>;
 export const OperationEntrySchema = z.strictObject({
   id: z.int().positive(),

@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   ActionResponseSchema,
   MONTHLY_TARGETS,
+  MONTHLY_DAILY_FREE,
   MonthlyFillActionSchema,
   MonthlySchema,
   ResourceActionSchema,
@@ -61,35 +62,26 @@ export function resourceBatchPlan(
       return [line("recruit-token", action.count)];
     case "arena":
       return [line("arena-ticket", action.count)];
-    case "monthly.fill":
+    case "monthly.fill": {
+      const date = action.monthEnd?.date;
+      const end =
+        date && z.iso.date().safeParse(date).success
+          ? monthlyPeriodAt(Date.parse(date + "T00:00:00+08:00"))
+          : null;
+      const cap = (kind: MonthlyKind) =>
+        initial
+          ? Math.min(
+              action[kind],
+              end
+                ? monthlyNeed(kind, initial[kind], end).today
+                : Math.max(0, MONTHLY_TARGETS[kind] - initial[kind]),
+            )
+          : null;
       return [
-        ...(action.fish
-          ? [
-              line(
-                "normal-fishing-rod",
-                initial
-                  ? Math.min(
-                      action.fish,
-                      Math.max(0, MONTHLY_TARGETS.fish - initial.fish),
-                    )
-                  : null,
-              ),
-            ]
-          : []),
-        ...(action.arena
-          ? [
-              line(
-                "arena-ticket",
-                initial
-                  ? Math.min(
-                      action.arena,
-                      Math.max(0, MONTHLY_TARGETS.arena - initial.arena),
-                    )
-                  : null,
-              ),
-            ]
-          : []),
+        ...(action.fish ? [line("normal-fishing-rod", cap("fish"))] : []),
+        ...(action.arena ? [line("arena-ticket", cap("arena"))] : []),
       ];
+    }
   }
 }
 const amount = z.int().nonnegative();
@@ -121,6 +113,8 @@ const lineSchema = z.strictObject({
   before: amount.nullable(),
   balance: amount.nullable(),
   fishing: FishingEvidenceSchema.optional(),
+  rodsReturned: amount.positive().optional(),
+  reconciledAt: z.iso.datetime().optional(),
   arena: ArenaEvidenceSchema.optional(),
 });
 const reason = z.enum([
@@ -153,6 +147,9 @@ export const ResourceBatchSchema = ResourceBatchStartSchema.extend({
   const monthly = b.action.actionId === "monthly.fill";
   if (
     plan.length !== b.lines.length ||
+    (b.action.actionId === "monthly.fill" &&
+      b.action.monthEnd &&
+      !onShanghaiDate(b.startedAt, b.action.monthEnd.date)) ||
     (!monthly && b.initial) ||
     !!b.initial !== !!b.progress ||
     Date.parse(b.updatedAt) < Date.parse(b.startedAt) ||
@@ -183,6 +180,22 @@ export const ResourceBatchSchema = ResourceBatchStartSchema.extend({
       return false;
     const fish = l.fishing;
     const arena = l.arena;
+    const returns = l.rodsReturned ?? 0;
+    if (
+      returns &&
+      (l.key !== "normal-fishing-rod" || !l.completed || l.before === null)
+    )
+      return false;
+    if (
+      l.reconciledAt &&
+      (!returns ||
+        b.reason !== "balance_mismatch" ||
+        l.unconfirmed ||
+        !monthly ||
+        Date.parse(l.reconciledAt) < Date.parse(b.startedAt) ||
+        Date.parse(l.reconciledAt) > Date.parse(b.updatedAt))
+    )
+      return false;
     if (
       arena &&
       (l.key !== "arena-ticket" ||
@@ -231,8 +244,10 @@ export const ResourceBatchSchema = ResourceBatchStartSchema.extend({
     if (
       (l.completed || l.unconfirmed) &&
       (l.before === null ||
-        l.completed + l.unconfirmed -
-          (fish?.freeBefore ?? arena?.freeBefore ?? 0) > l.before)
+        l.completed +
+          l.unconfirmed -
+          (fish?.freeBefore ?? arena?.freeBefore ?? 0) >
+          l.before + returns)
     )
       return false;
     if (b.status === "completed" && (l.remaining || l.unconfirmed))
@@ -241,7 +256,10 @@ export const ResourceBatchSchema = ResourceBatchStartSchema.extend({
     if (
       !l.unconfirmed &&
       l.before !== null &&
-      l.before - (fish?.rodsUsed ?? arena?.ticketsUsed ?? l.completed) !== l.balance
+      l.before -
+        (fish?.rodsUsed ?? arena?.ticketsUsed ?? l.completed) +
+        returns !==
+        l.balance
     )
       return false;
     const field = l.key === "arena-ticket" ? "arena" : "fish";
@@ -309,12 +327,32 @@ export function monthlyPeriodAt(now: number) {
   };
 }
 
+export type MonthlyKind = keyof typeof MONTHLY_TARGETS;
+export function monthlyNeed(
+  kind: MonthlyKind,
+  progress: number,
+  period: Pick<ReturnType<typeof monthlyPeriodAt>, "day" | "days">,
+  freeToday: number | null = null,
+) {
+  const remaining = Math.max(0, MONTHLY_TARGETS[kind] - progress);
+  const futureDays = Math.max(0, period.days - period.day);
+  const futureFree = futureDays * MONTHLY_DAILY_FREE;
+  // Today's confirmed freebies are part of the actions to execute today.
+  // They reduce the paid cost, never the number of actions twice.
+  const today = Math.max(0, remaining - futureFree);
+  const paid =
+    freeToday === null && today ? null : Math.max(0, today - (freeToday ?? 0));
+  return { remaining, futureDays, futureFree, today, freeToday, paid };
+}
+
 type MonthlyFullPlan =
   | { status: "ready"; action: z.infer<typeof MonthlyFillActionSchema> }
-  | { status: "refresh_required" | "arena_closed" | "at_goal"; action: null };
+  | {
+      status: "refresh_required" | "arena_closed" | "at_goal" | "covered";
+      action: null;
+    };
 
-// Only the single-purpose "fill to goal" control should use this helper.
-// Explicit caps and manual joint fills retain their original meaning.
+// Validate the Shanghai date again when the user requests confirmation.
 export function planMonthlyCompletion(
   kind: "fish" | "arena",
   snapshot: unknown,
@@ -335,8 +373,14 @@ export function planMonthlyCompletion(
     status.period.days !== current.days
   )
     return { status: "refresh_required", action: null };
-  const remaining = MONTHLY_TARGETS[target] - status.progress[target];
-  if (remaining <= 0) return { status: "at_goal", action: null };
+  const need = monthlyNeed(
+    target,
+    status.progress[target],
+    current,
+    status.monthlyFree?.[target],
+  );
+  if (!need.remaining) return { status: "at_goal", action: null };
+  if (!need.today) return { status: "covered", action: null };
   if (target === "arena") {
     if (!current.arenaOpen) return { status: "arena_closed", action: null };
     if (!status.period.arenaOpen)
@@ -346,8 +390,13 @@ export function planMonthlyCompletion(
     status: "ready",
     action: MonthlyFillActionSchema.parse({
       actionId: "monthly.fill",
-      fish: target === "fish" ? remaining : 0,
-      arena: target === "arena" ? remaining : 0,
+      fish: target === "fish" ? need.today : 0,
+      arena: target === "arena" ? need.today : 0,
+      monthEnd: {
+        date: current.date,
+        fish: status.monthlyFree?.fish ?? null,
+        arena: status.monthlyFree?.arena ?? null,
+      },
       ...(target === "arena" && teamId != null && { teamId }),
     }),
   };

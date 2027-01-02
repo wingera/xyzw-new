@@ -86,7 +86,7 @@ const QUICK_FEATURES: QuickFeatureItem[] = [
   { actionId: "push", label: "推图", icon: Compass, badge: "NEW" },
   { actionId: "salt-report", label: "盐场战报", icon: BarChart3 },
   { actionId: "peach", label: "蟠桃园", icon: Gift },
-  { actionId: "snow", label: "雪场假日", icon: Snowflake },
+  { actionId: "snow", label: "雪场假日", icon: Snowflake, badge: "NEW" },
   { actionId: "resource-use", label: "资源消耗", icon: TrendingUp },
   { actionId: "monthly", label: "月度任务", icon: CalendarDays },
   { actionId: "weird-tower", label: "怪异塔", icon: Layers },

@@ -31,11 +31,17 @@ test("monthly completion requires a current valid query and handles Shanghai bou
       status: "refresh_required",
       action: null,
     });
-  assert.deepEqual(plan(valid), {
+  assert.deepEqual(plan(valid), { status: "covered", action: null });
+  assert.deepEqual(plan(resultAt(arenaNow, 286)), {
     status: "ready",
-    action: { actionId: "monthly.fill", fish: 13, arena: 0 },
+    action: {
+      actionId: "monthly.fill",
+      fish: 13,
+      arena: 0,
+      monthEnd: { date: "2026-12-24", fish: null, arena: null },
+    },
   });
-  assert.equal(plan(resultAt(arenaNow, 0)).action?.fish, 320);
+  assert.equal(plan(resultAt(arenaNow, 0)).action?.fish, 299);
   for (const value of [320, 321])
     assert.deepEqual(plan(resultAt(arenaNow, value)), {
       status: "at_goal",
@@ -51,15 +57,22 @@ test("monthly completion requires a current valid query and handles Shanghai bou
 });
 
 test("monthly arena uses the remaining attempts only during the current window and drops unused team choices", () => {
-  const open = Date.parse("2026-12-24T06:00:00+08:00");
-  const close = Date.parse("2026-12-24T22:00:00+08:00");
+  const open = Date.parse("2026-12-31T06:00:00+08:00");
+  const close = Date.parse("2026-12-31T22:00:00+08:00");
+  const monthEnd = { date: "2026-12-31", fish: null, arena: null };
   const plan = (now: number, checkedAt = now) =>
     c.planMonthlyCompletion("arena", resultAt(checkedAt), 6, now);
   assert.equal(plan(open - 1).status, "arena_closed");
   assert.equal(plan(open, open - 1).status, "refresh_required");
   assert.deepEqual(plan(open), {
     status: "ready",
-    action: { actionId: "monthly.fill", fish: 0, arena: 2, teamId: 6 },
+    action: {
+      actionId: "monthly.fill",
+      fish: 0,
+      arena: 2,
+      teamId: 6,
+      monthEnd,
+    },
   });
   assert.equal(plan(close - 1).status, "ready");
   assert.equal(plan(close, close - 1).status, "arena_closed");
@@ -72,13 +85,13 @@ test("monthly arena uses the remaining attempts only during the current window a
   );
   assert.deepEqual(
     c.planMonthlyCompletion("arena", resultAt(open), null, open).action,
-    { actionId: "monthly.fill", fish: 0, arena: 2 },
+    { actionId: "monthly.fill", fish: 0, arena: 2, monthEnd },
   );
 });
 
-test("real monthly API query to shared confirmation to batch fills 307 to 320, never switches on fish-only, and preserves manual caps", async (t) => {
+test("monthly API reserves 21 future free casts, never switches on fish-only, and preserves manual caps", async (t) => {
   const { a, state, calls, role, batches, end } = await arenaFixture(t);
-  let fish = 307,
+  let fish = 286,
     rods = 50;
   const groups: number[] = [];
   state.hooks.activity_get = async () => ({
@@ -105,7 +118,7 @@ test("real monthly API query to shared confirmation to batch fills 307 to 320, n
   const plan = c.planMonthlyCompletion("fish", await query(), 4);
   assert.equal(plan.status, "ready");
   assert.equal(plan.action.fish, 13);
-  assert.deepEqual(calls, ["activity_get"]);
+  assert.deepEqual(calls, ["activity_get", "role_getroleinfo"]);
   const run = async (action: c.ResourceAction) =>
     end(
       c.ResourceBatchSchema.parse(
@@ -113,12 +126,12 @@ test("real monthly API query to shared confirmation to batch fills 307 to 320, n
       ),
     );
   const batch = await run(plan.action);
-  assert.deepEqual(batch.progress, { fish: 320, arena: 238 });
+  assert.deepEqual(batch.progress, { fish: 299, arena: 238 });
   assert.equal(batch.status, "completed");
   assert.deepEqual(groups, [10, 3]);
   assert.equal(
     c.planMonthlyCompletion("fish", await query()).status,
-    "at_goal",
+    "covered",
   );
   assert.ok(
     !calls.some(
@@ -128,9 +141,9 @@ test("real monthly API query to shared confirmation to batch fills 307 to 320, n
   fish = 307;
   const limited = await run({ actionId: "monthly.fill", fish: 10, arena: 0 });
   assert.equal(limited.progress?.fish, 317);
-  fish = 319;
+  fish = 298;
   const concurrent = await run(plan.action);
   assert.equal(concurrent.lines[0]?.planned, 1);
-  assert.equal(concurrent.progress?.fish, 320);
+  assert.equal(concurrent.progress?.fish, 299);
   assert.deepEqual(groups, [10, 3, 10, 1]);
 });

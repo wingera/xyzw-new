@@ -8,13 +8,16 @@ export const SNOW_PACKS = {
 } as const;
 export const SnowPackKeySchema = z.enum(["globe", "bottle"]);
 export type SnowPackKey = z.infer<typeof SnowPackKeySchema>;
-export const SNOW_PACK_BATCH = 30;
+export const SNOW_PACK_PRESETS = [4, 8, 12] as const;
+export const SNOW_PACK_DEFAULT = SNOW_PACK_PRESETS[0];
 export const SNOW_PACK_LIMIT = 999;
+const legacyPackSize = 30;
 const uint = z.int().nonnegative();
 export const SnowPackPlanSchema = z.strictObject({
   task: z.literal("pack"),
   kind: SnowPackKeySchema,
   count: uint.positive().max(SNOW_PACK_LIMIT),
+  mode: z.literal("single").optional(),
 });
 export type SnowPackPlan = z.infer<typeof SnowPackPlanSchema>;
 
@@ -23,10 +26,17 @@ export function packEstimate(n: number) {
   return { guaranteed: Math.floor(count / 5), expected: count / 4 };
 }
 
+// Preserve the original wire quantities of saved receipts and older open tabs.
+export function snowPackSize(plan: SnowPackPlan) {
+  return plan.mode === "single" ? plan.count : Math.min(plan.count, legacyPackSize);
+}
+
 export function snowPackSteps(plan: SnowPackPlan) {
-  return Array.from({ length: Math.ceil(plan.count / SNOW_PACK_BATCH) }, (_, i) => ({
+  if (!SnowPackPlanSchema.safeParse(plan).success) return [];
+  const size = snowPackSize(plan);
+  return Array.from({ length: Math.ceil(plan.count / size) }, (_, i) => ({
     key: plan.kind,
-    count: Math.min(SNOW_PACK_BATCH, plan.count - i * SNOW_PACK_BATCH),
+    count: Math.min(size, plan.count - i * size),
     credit: 0,
     itemId: null,
   }));

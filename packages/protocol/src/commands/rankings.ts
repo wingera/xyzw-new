@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { petFields, readPet, type PetSelection } from "./sparring/pet.js";
 import {
   extractAppendPearlSkillId,
   extractHeroSkinId,
@@ -301,6 +302,7 @@ export function parseTowerRanking(
 
 const owner = z.object({ roleId: id.optional(), id: id.optional() });
 const opponentIdentity = z.object({
+  ...petFields,
   roleId: id.optional(),
   targetId: id.optional(),
   role: owner.optional(),
@@ -556,7 +558,7 @@ export function parseOpponent(data: unknown, targetId: number) {
       ...cultivation,
     };
   });
-  return { heroes, verified: owners.length > 0 };
+  return { heroes, verified: owners.length > 0, ...readPet(team, r) };
 }
 
 const serverText = z
@@ -588,8 +590,10 @@ const opponentDetailHero = z.object({
 });
 
 const opponentDetailReply = z.object({
+  ...petFields,
   roleId: id.optional(),
   roleInfo: z.object({
+    ...petFields,
     roleId: id.optional(),
     name,
     power,
@@ -631,7 +635,7 @@ export interface OpponentHeroDetail extends HeroCultivationMetrics {
   pearlSlotColors?: number[];
 }
 
-export interface ParsedOpponentProfile {
+export interface ParsedOpponentProfile extends PetSelection {
   playerId: string;
   name: string | null;
   server: string | null;
@@ -713,6 +717,7 @@ export function parseOpponentProfile(
   );
   return {
     playerId: String(targetId),
+    ...readPet(role, body),
     name: role.name,
     server: role.serverName ?? role.server ?? role.serverId ?? null,
     power: role.power ?? null,

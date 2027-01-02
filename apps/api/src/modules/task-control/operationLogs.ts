@@ -14,6 +14,7 @@ import {
 import { z } from "zod";
 import {
   CommandReceiptSchema,
+  SNOW_PACK_LIMIT,
   OperationLogsSchema,
   ResourceLogsSchema,
   type ResourceKey,
@@ -226,9 +227,10 @@ function identify(rows: ReturnType<typeof parseReceipt>["rewards"]) {
   );
 }
 const amount = z.int().min(1).max(100);
+const packAmount = z.int().min(1).max(SNOW_PACK_LIMIT);
 function requested(command: CommandName, payload?: Record<string, unknown>) {
   if (command === "item_openpack")
-    return { requestedCount: amount.parse(payload?.number), requestedResource: null };
+    return { requestedCount: packAmount.parse(payload?.number), requestedResource: null };
   if (command === "item_openbox")
     return {
       requestedCount: amount.parse(payload?.number),

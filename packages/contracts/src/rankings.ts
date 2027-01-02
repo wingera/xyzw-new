@@ -113,6 +113,19 @@ export const OpponentHeroSchema = z.object({
 });
 export type OpponentHero = z.infer<typeof OpponentHeroSchema>;
 
+export const SparringPetSchema = z.strictObject({
+  petId: z.int().positive(),
+  name: z.string().trim().min(1).max(100).optional(),
+  level: count.optional(),
+  starId: z.int().positive().optional(),
+  star: count.max(105).optional(),
+  showStar: count.max(20).optional(),
+  evolution: z.int().min(0).max(2).optional(),
+  redQuench: count.optional(),
+  quenchHoles: count.optional(),
+});
+export type SparringPet = z.infer<typeof SparringPetSchema>;
+
 export const DuelSummarySchema = z.strictObject({
   targetId: gameId,
   targetVerified: z.boolean(),
@@ -126,6 +139,8 @@ export const DuelSummarySchema = z.strictObject({
   timeSource: z.enum(["game", "observed"]),
   selfHeroes: z.array(OpponentHeroSchema).max(5).optional(),
   opponentHeroes: z.array(OpponentHeroSchema).max(5).optional(),
+  selfPet: SparringPetSchema.nullable().optional(),
+  opponentPet: SparringPetSchema.nullable().optional(),
 });
 export type DuelSummary = z.infer<typeof DuelSummarySchema>;
 export const DuelImageParamsSchema = z.strictObject({
@@ -147,5 +162,6 @@ export const SparringSideSummarySchema = z.strictObject({
   redQuench: count.nullable().optional(),
   quenchHoles: count.nullable().optional(),
   holyBeastCount: count.max(5).nullable().optional(),
+  pet: SparringPetSchema.nullable().optional(),
 });
 export type SparringSideSummary = z.infer<typeof SparringSideSummarySchema>;

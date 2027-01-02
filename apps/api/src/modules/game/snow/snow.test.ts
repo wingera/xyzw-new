@@ -84,12 +84,18 @@ async function setup(t: TestContext, wait?: PaceWait) {
     wrongGold: false,
     lostPack: false,
     badPool: false,
+    packLimit: 999,
     claimed: {} as Record<number, number>,
     wishClaimed: {} as Record<number, number>,
     wishTask: { 2: 120 } as Record<number, number>,
     missingRecord: false,
     claimLost: false,
     claimTimeout: false,
+    clearStack: false,
+    packTimeout: false,
+    packEmpty: false,
+    packOffline: false,
+    chestRejected: false,
     readbackOffline: false,
     claimRejected: false,
     noMarker: false,
@@ -105,7 +111,8 @@ async function setup(t: TestContext, wait?: PaceWait) {
       commands[command as CommandName].payload.parse(payload ?? {});
       let data: unknown;
       if (command === "role_getroleinfo") {
-        if (state.readbackOffline && state.claims.length) throw Error("offline");
+        if ((state.packOffline && writes.length) || (state.readbackOffline && state.claims.length))
+          throw Error("offline");
         data = {
           role: {
             roleId: 667,
@@ -113,7 +120,7 @@ async function setup(t: TestContext, wait?: PaceWait) {
               ? {}
               : { boxPoint: state.wallet.balance, boxPointLastReward: state.wallet.lastReward }),
             gold: 99,
-            diamond: 710,
+            diamond: 710 + (state.packTimeout || state.packEmpty ? writes.length * 488 : 0),
             items: Object.fromEntries(
               Object.entries(stock).map(([id, quantity]) => [id, { quantity }]),
             ),
@@ -175,6 +182,14 @@ async function setup(t: TestContext, wait?: PaceWait) {
         stock[item] = stock[item]! - count;
         stock[goldId] = (stock[goldId] ?? 0) + gold + (state.wrongGold ? 1 : 0);
         if (state.lostPack) throw Error("lost reply");
+        if (state.packTimeout || state.packEmpty) {
+          stock[1006] = (stock[1006] ?? 0) + 888;
+          if (state.packTimeout) {
+            t.mock.timers.tick(10000);
+            return { command, ok: false, errorMessage: "指令超时" };
+          }
+          return { command, ok: true, data: {} };
+        }
         data = {
           reward: [
             ...(gold ? [{ type: 3, itemId: goldId, value: gold }] : []),
@@ -203,6 +218,12 @@ async function setup(t: TestContext, wait?: PaceWait) {
         );
         writes.push([command, n, Date.now()]);
         if (state.fail) throw new Error("lost");
+        if (state.chestRejected)
+          return {
+            command,
+            ok: false,
+            errorMessage: "游戏服务拒绝请求（宝箱数量不符合要求，错误码 400122）",
+          };
         if (state.rejectAt === writes.length)
           return { ok: false, command, errorMessage: "游戏服务拒绝请求（错误码 400312）" };
         const id = Number(payload?.itemId ?? (command === "hero_recruit" ? 1001 : 1012));
@@ -216,6 +237,7 @@ async function setup(t: TestContext, wait?: PaceWait) {
                 : 2;
         if (index === 4) state.jars = 0;
         else stock[id] = stock[id]! - n;
+        if (index === 2 && state.clearStack && stock[id] === 0) delete stock[id];
         if (index === 2)
           state.wallet.balance += n * c.SNOW_CHESTS.find((r) => r.itemId === id)!.unitPoints;
         if (!state.noProgress)
@@ -246,6 +268,7 @@ async function setup(t: TestContext, wait?: PaceWait) {
         return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ BoxStageConf })) };
       }
       const config = gameRules();
+      config.ConstantConf.openPackNumUplimit = state.packLimit;
       if (state.invalid) config.ConstantConf.consumeActivityChestNum = 10;
       if (state.badPool) config.PackConf[113].packShow[0]!.itemId = 5310;
       return { status: 200, headers: {}, body: Buffer.from(JSON.stringify(config)) };
@@ -277,7 +300,7 @@ async function setup(t: TestContext, wait?: PaceWait) {
   return { a, client, state, stock, task, writes, base, read, finish, body, start };
 }
 
-test("snow reads the current sparse map, isolates roles and requires CSRF, full groups and a valid target", async (t) => {
+test("snow reads the current sparse map, isolates roles and requires CSRF, valid send sizes and a valid target", async (t) => {
   const { a, client, base, body, start, writes } = await setup(t);
   const b = await client();
   await b.call(base, 401, undefined, "GET");
@@ -304,9 +327,21 @@ test("snow reads the current sparse map, isolates roles and requires CSRF, full 
   );
   for (const plan of [
     { task: "gold", count: 30 },
-    { task: "catch", count: 25 },
+    { task: "catch", count: 25, batchSize: 31 },
+    { task: "catch", count: 25, batchSize: 0 },
+    { task: "catch", count: 25, batchSize: 3.5 },
+    { task: "recruit", count: 32, batchSize: 2 },
     { task: "recruit", count: -30 },
-    { task: "chest", counts: { 2001: 30, 2002: 0, 2003: 0, 2004: 0 } },
+    {
+      task: "chest",
+      counts: { 2001: 30, 2002: 0, 2003: 0, 2004: 0 },
+      batchSizes: { ...c.DEFAULT_CHEST_BATCHES, 2002: 100 },
+    },
+    {
+      task: "chest",
+      counts: { 2001: 30, 2002: 0, 2003: 0, 2004: 0 },
+      batchSizes: { ...c.DEFAULT_CHEST_BATCHES, 2001: 11 },
+    },
     { task: "chest", counts: { 2001: 0, 2002: 0, 2003: 0, 2004: 0 } },
     { task: "chest", counts: { 2001: 100, 2002: 0, 2003: 0, 2004: 0, 2005: 30 } },
   ])
@@ -549,7 +584,7 @@ test("a manual request cannot spend the last hundred wooden chests or send a par
   assert.equal(stock[2001], 100);
 });
 
-test("opening 37 globes sends 30 + 7, caches observed gains and excludes hero fragments from all activity views", async (t) => {
+test("legacy 37-globe plans retain 30 + 7, cached gains and hidden hero fragments", async (t) => {
   const { a, base, stock, writes, body, start, finish, read } = await setup(t);
   stock[5304] = 67;
   const refresh = async () => a.call(base + "/overview", 200, {});
@@ -589,6 +624,67 @@ test("opening 37 globes sends 30 + 7, caches observed gains and excludes hero fr
   stock[5304] = 10;
   await refresh();
   assert.equal((await read()).totals.packs.globe.acquired, 79);
+});
+
+test("the 4, 8, 12 shortcuts and custom counts up to 999 each send and log exactly once", async (t) => {
+  const { a, start, body, finish, stock, writes } = await setup(t);
+  stock[5304] = 1200;
+  stock[5311] = 999;
+  for (const count of [4, 8, 12, 17, 37, 999]) {
+    const kind = count === 999 ? "bottle" : "globe";
+    const id = c.SNOW_PACKS[kind].itemId;
+    const before = stock[id]!,
+      sent = writes.length;
+    const req = body({ task: "pack", kind, count, mode: "single" }, before);
+    await start(req);
+    const out = await finish();
+    assert.equal(out.batch?.status, "completed");
+    assert.equal(out.batch?.completed, 1);
+    assert.equal(stock[id], before - count);
+    assert.deepEqual(writes.at(-1)?.slice(0, 2), ["item_openpack", count]);
+    assert.equal(out.logs[0]?.count, count);
+    assert.equal(out.logs[0]?.confirmed, true);
+    await start(req);
+    assert.equal(writes.length, sent + 1);
+    if (count === 999) {
+      const path = "/tasks/roles/" + out.roleId + "/operation-logs?batchId=" + req.requestId;
+      const ops = c.OperationLogsSchema.parse(await a.call(path, 200, undefined, "GET"));
+      assert.equal(ops.items.length, 1);
+      assert.equal(ops.items[0]?.receipt.requestedCount, 999);
+      assert.equal(out.totals.packs.bottle.opened, 999);
+      assert.equal(out.totals.packs.bottle.gold, 199);
+      assert.equal(out.totals.packs.globe.opened, 78);
+    }
+  }
+});
+
+test("a single custom opening is never split or reduced when over the live or inventory limit", async (t) => {
+  const { a, base, state, start, body, finish, stock, writes } = await setup(t);
+  const plan = { task: "pack", kind: "globe", mode: "single", count: 37 } as const;
+  stock[5304] = 1100;
+  state.packLimit = 36;
+  for (const count of [0, 1.2, 1000])
+    await a.call(base + "/batches", 400, body({ ...plan, count }, 1100));
+  await a.call(base + "/batches", 400, body(plan, 36));
+  await start(body(plan, 1100));
+  assert.equal((await finish()).batch?.status, "interrupted");
+  assert.deepEqual(writes, []);
+});
+
+test("a large single opening with a lost reply is reconciled as one debit", async (t) => {
+  const { state, stock, start, body, finish, writes } = await setup(t);
+  stock[5304] = 1000;
+  state.packTimeout = true;
+  const req = body({ task: "pack", kind: "globe", mode: "single", count: 999 }, 1000);
+  await start(req);
+  const result = await finish();
+  assert.equal(result.batch?.status, "completed");
+  assert.equal(result.logs[0]?.packReadback?.sequence, 1);
+  assert.equal(result.totals.packs.globe.opened, 999);
+  assert.equal(result.totals.packs.globe.gold, 199);
+  assert.equal(stock[5304], 1);
+  await start(req);
+  assert.equal(writes.length, 1);
 });
 
 test("opening a wish bottle permits only exact confirmed amounts and never opens a gold item", async (t) => {
@@ -949,3 +1045,185 @@ for (const mode of ["wrongAmount", "noMarker", "claimRejected"] as const)
       assert.equal(state.claims.length, 1);
     },
   );
+
+test("adjustable golden rods send 12 + 12 + 1, hit 25 exactly and claim only the first tier", async (t) => {
+  const { start, body, writes, finish, state, stock } = await setup(t);
+  const req = body({ task: "catch", count: 25, batchSize: 12 });
+  await start(req);
+  const out = await finish();
+  assert.equal(out.batch?.status, "completed");
+  assert.equal(out.batch?.overview?.progress.catch, 25);
+  assert.equal(stock[1012], 39);
+  assert.deepEqual(
+    writes.map((w) => w.slice(0, 2)),
+    [
+      ["artifact_lottery", 12],
+      ["artifact_lottery", 12],
+      ["artifact_lottery", 1],
+    ],
+  );
+  assert.deepEqual(
+    state.claims.map((x) => x[1]),
+    [141],
+  );
+  assert.deepEqual(out.totals.spent, [{ key: "gold-fishing-rod", count: 25 }]);
+  assert.deepEqual(
+    out.logs.filter((l) => !l.claim).map((l) => l.count),
+    [1, 12, 12],
+  );
+  await start({ ...req, plan: { task: "catch", count: 25, batchSize: 1 } }, 409);
+  assert.equal(writes.length, 3);
+});
+
+test("recruit singles finish an exact target and respect cooldown for every request", async (t) => {
+  const { start, body, writes, finish, state } = await setup(t);
+  state.timers.push(3, 0, 2);
+  await start(body({ task: "recruit", count: 32, batchSize: 30 }));
+  const out = await finish();
+  assert.equal(out.batch?.status, "completed");
+  assert.deepEqual(
+    writes.map((w) => w[1]),
+    [30, 1, 1],
+  );
+  assert.equal(writes[1]![2] - writes[0]![2], 3500);
+  assert.equal(writes[2]![2] - writes[1]![2], 1000);
+  await start(body({ task: "recruit", count: 3, batchSize: 1 }, 32));
+  assert.equal((await finish()).batch?.status, "completed");
+  assert.deepEqual(
+    writes.slice(3).map((w) => w[1]),
+    [1, 1, 1],
+  );
+});
+
+test("wood never uses the protected reserve and regular tails consume the physical remainder", async (t) => {
+  const { start, body, writes, finish, stock, state } = await setup(t);
+  state.clearStack = true;
+  stock[2001] = 131;
+  stock[2002] = 32;
+  stock[2003] = 1;
+  stock[2004] = 29;
+  const batchSizes = { ...c.DEFAULT_CHEST_BATCHES, 2001: 30 } as const;
+  await start(
+    body({ task: "chest", counts: { 2001: 30, 2002: 32, 2003: 1, 2004: 29 }, batchSizes }),
+  );
+  const out = await finish();
+  assert.equal(out.batch?.status, "completed");
+  assert.deepEqual(
+    writes.map((w) => w[1]),
+    [30, 30, 2, 1, 29],
+  );
+  assert.equal(stock[2001], 101);
+  assert.equal(out.batch?.overview?.progress.chest, 1820);
+  await start(
+    body({ task: "chest", counts: { 2001: 1, 2002: 0, 2003: 0, 2004: 0 }, batchSizes }, 1820),
+    400,
+  );
+  assert.equal(writes.length, 5);
+});
+
+test("no partial tail against a larger stock, even when earlier groups could have been opened", async (t) => {
+  const { start, body, writes, finish, stock } = await setup(t);
+  for (const [have, count] of [
+    [90, 1],
+    [29, 1],
+    [29, 22],
+    [31, 29],
+    [90, 31],
+  ] as const) {
+    stock[2002] = have;
+    await start(
+      body({
+        task: "chest",
+        counts: { 2001: 100, 2002: count, 2003: 0, 2004: 0 },
+        batchSizes: c.DEFAULT_CHEST_BATCHES,
+      }),
+    );
+    const out = await finish();
+    assert.equal(out.batch?.status, "interrupted");
+    assert.equal(writes.length, 0);
+  }
+});
+
+test("400122 is an explicit rejection only after stock and score are checked, with no fallback writes", async (t) => {
+  const { start, body, writes, finish, stock, state } = await setup(t);
+  state.chestRejected = true;
+  stock[2002] = 18;
+  await start(body({ task: "chest", counts: { 2001: 0, 2002: 18, 2003: 0, 2004: 0 } }));
+  const out = await finish();
+  assert.equal(out.batch?.rejectedCode, 400122);
+  assert.equal(out.logs[0]?.rejectedCode, 400122);
+  assert.equal(out.totals.spent.length, 0);
+  assert.equal(writes.length, 1);
+});
+for (const mode of ["packTimeout", "packEmpty"] as const)
+  test(
+    mode +
+      " reconciles the exact debit, cached gold and reward stock once; never reopens or continues",
+    async (t) => {
+      const { start, body, writes, finish, stock, state, read } = await setup(t);
+      state[mode] = true;
+      stock[5304] = 40;
+      stock[1006] = 600;
+      const req = body({ task: "pack", kind: "globe", count: 33 }, 40);
+      await start(req);
+      const out = await finish();
+      assert.equal(out.batch?.status, "stopped");
+      assert.equal(out.batch?.completed, 1);
+      assert.equal(out.logs[0]?.packReadback?.partial, true);
+      assert.equal(out.logs[0]?.confirmed, true);
+      assert.equal(out.totals.packs.globe.opened, 30);
+      assert.equal(out.totals.packs.globe.gold, 6);
+      assert.deepEqual(
+        out.totals.gains.map((r) => [r.itemId, r.quantity]),
+        [
+          [5305, "6"],
+          [0, "488"],
+          [1006, "888"],
+        ],
+      );
+      await start(req);
+      assert.equal((await read()).logs.length, 1);
+      assert.equal(writes.length, 1);
+    },
+  );
+for (const mode of ["packTimeout", "packEmpty"] as const)
+  test(mode + " can reconcile after a disconnected read without opening twice", async (t) => {
+    const { a, base, start, body, writes, finish, stock, state, read } = await setup(t);
+    state[mode] = true;
+    state.packOffline = true;
+    stock[5304] = 40;
+    stock[1006] = 700;
+    await start(body({ task: "pack", kind: "globe", count: 7 }, 40));
+    const pending = await finish();
+    assert.equal(pending.batch?.status, "interrupted");
+    assert.equal(pending.batch?.packCheck, mode === "packEmpty" ? "missing-rewards" : "timeout");
+    assert.equal(pending.totals.packs.globe.opened, 0);
+    state.packOffline = false;
+    t.mock.timers.tick(500);
+    await a.call(base + "/overview", 200, {});
+    await a.call(base + "/overview", 200, {});
+    const next = await read();
+    assert.equal(next.batch?.status, "completed");
+    assert.equal(next.totals.packs.globe.opened, 7);
+    assert.equal(next.totals.packs.globe.gold, 1);
+    assert.equal(writes.length, 1);
+  });
+
+test("do not reconcile if the observed gains need more drops than the opened count", async (t) => {
+  const { a, base, start, body, writes, finish, stock, state, read } = await setup(t);
+  state.packTimeout = true;
+  state.packOffline = true;
+  stock[5304] = 40;
+  stock[1006] = 700;
+  await start(body({ task: "pack", kind: "globe", count: 5 }, 40));
+  assert.equal((await finish()).batch?.status, "interrupted");
+  state.packOffline = false;
+  stock[5305] = stock[5305]! + 3; // 4 gold + iron + diamond cannot belong to 5 globes.
+  await a.call(base + "/overview", 200, {});
+  await a.call(base + "/overview", 200, {});
+  const next = await read();
+  assert.equal(next.batch?.status, "interrupted");
+  assert.equal(next.totals.packs.globe.opened, 0);
+  assert.equal(next.totals.gains.length, 0);
+  assert.equal(writes.length, 1);
+});

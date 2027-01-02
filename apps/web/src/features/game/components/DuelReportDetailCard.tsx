@@ -20,6 +20,7 @@ import {
   SparringFormationArena,
   type SparringFormationHero,
 } from "@/features/game/components/LineupFormationBoard";
+import { SparringPetStrip } from "@/features/game/rankings/SparringPetCard";
 import { captureElementToPng } from "@/features/game/rankings/domScreenshot";
 import { resolveSafeAvatarUrl } from "@/features/tokens/roleResourceCache";
 
@@ -119,6 +120,10 @@ export function DuelReportDetailCard({
     opponentHeroes,
     duel?.opponentHeroes
   );
+  const resolvedSelfPet =
+    selfProfile?.pet !== undefined ? selfProfile.pet : duel?.selfPet;
+  const resolvedOpponentPet =
+    opponentProfile?.pet !== undefined ? opponentProfile.pet : duel?.opponentPet;
   const resultMeta = formatDuelResult(detail.result);
   const canDownloadSvg = isValidDuelReportForSvg(detail, {
     roleId: expectedRoleId ?? detail.roleId,
@@ -258,6 +263,7 @@ export function DuelReportDetailCard({
                 )}
               </div>
               <SideCultivationBadges heroes={resolvedSelfHeroes} profile={selfProfile} />
+              <SparringPetStrip pet={resolvedSelfPet} side="self" align="left" />
             </div>
           </div>
 
@@ -319,6 +325,7 @@ export function DuelReportDetailCard({
                 profile={opponentProfile}
                 align="right"
               />
+              <SparringPetStrip pet={resolvedOpponentPet} side="opponent" align="right" />
             </div>
           </div>
         </div>

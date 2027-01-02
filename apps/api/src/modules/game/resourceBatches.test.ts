@@ -50,6 +50,7 @@ async function setup(t: TestContext, now = "2026-12-16T10:00:00+08:00") {
     failAt: 0,
     writeCount: 0,
     loss: 0,
+    returnedRods: 0,
     freeUsed: undefined as number | undefined,
     freezeFree: false,
     freezeFish: false,
@@ -126,6 +127,12 @@ async function setup(t: TestContext, now = "2026-12-16T10:00:00+08:00") {
             if (!state.freezeFree) state.freeUsed++;
             spend(1011, state.chargeFree ? 1 : 0);
           } else spend(payload?.type === 1 ? 1011 : 1012, n);
+          if (state.returnedRods) {
+            items[1011] = items[1011]! + state.returnedRods;
+            data = {
+              reward: [{ type: 3, itemId: 1011, value: state.returnedRods }],
+            };
+          }
           if (!state.freezeFish) state.fish += state.partial ? 1 : n;
           break;
         }
@@ -267,11 +274,7 @@ test(
         requestId: first.requestId,
       });
       await a.call(base + "/" + first.batchId + "/verify", 409, {});
-      await a.call(
-        "/game/roles/" + roleId + "/resources/refresh",
-        409,
-        {},
-      );
+      await a.call("/game/roles/" + roleId + "/resources/refresh", 409, {});
       const stopping = await stop(first.batchId);
       assert.equal(stopping.status, "stopping");
       assert.deepEqual(await stop(first.batchId), stopping);
@@ -756,6 +759,84 @@ test("C3 maximum monthly plan preserves 272 ordered operations and both balances
 });
 
 const fishAction = { actionId: "fish", type: 1, count: 3 } as const;
+test("monthly fishing counts 10 casts on a net debit of 8 only with the two-rod receipt", async (t) => {
+  const { state, items, start, end, read } = await setup(t);
+  state.fish = 6;
+  items[1011] = 4996;
+  state.returnedRods = 2;
+  const req = { actionId: "monthly.fill", fish: 10, arena: 0 } as const;
+  const result = await end((await start(req)).batchId);
+  const row = result.lines[0]!;
+  assert.equal(result.status, "completed");
+  assert.equal(result.progress?.fish, 16);
+  assert.deepEqual(
+    [row.before, row.balance, row.completed, row.rodsReturned],
+    [4996, 4988, 10, 2],
+  );
+  assert.deepEqual(await read(result.batchId), result);
+  assert.equal(
+    c.ResourceBatchSchema.safeParse({
+      ...result,
+      lines: [{ ...row, rodsReturned: 3 }],
+    }).success,
+    false,
+  );
+  state.returnedRods = 0;
+  state.loss = 2;
+  const wrong = await end((await start(req)).batchId);
+  assert.equal(wrong.reason, "balance_mismatch");
+  assert.equal(wrong.lines[0]?.unconfirmed, 10);
+  assert.deepEqual(state.fishGroups, [10, 10]);
+});
+
+test("returned rods are usable on later groups, with independent progress and free checks", async (t) => {
+  const { state, items, start, end } = await setup(t);
+  state.freeUsed = 2;
+  state.returnedRods = 2;
+  items[1011] = 8;
+  const result = await end((await start({ ...monthly, arena: 0 })).batchId);
+  assert.equal(result.status, "completed");
+  assert.deepEqual(state.fishGroups, [1, 10, 2]);
+  assert.equal(result.lines[0]?.rodsReturned, 6);
+  assert.equal(result.lines[0]?.fishing?.rodsUsed, 12);
+  assert.equal(result.lines[0]?.fishing?.freeCompleted, 1);
+  assert.equal(items[1011], 2);
+  const ordinary = await end(
+    (await start({ ...fishAction, count: 1 })).batchId,
+  );
+  assert.equal(ordinary.status, "completed");
+  assert.equal(ordinary.lines[0]?.rodsReturned, 2);
+  state.freezeFish = true;
+  state.fish = 300;
+  const mismatch = await end(
+    (await start({ ...monthly, fish: 1, arena: 0 })).batchId,
+  );
+  assert.equal(mismatch.reason, "progress_mismatch");
+  assert.equal(mismatch.lines[0]?.rodsReturned, undefined);
+});
+
+test("month-end confirmation blocks a changed day and a higher actual paid cost", async (t) => {
+  const { a, base, state, start, end } = await setup(t);
+  state.fish = 270;
+  state.freeUsed = 3;
+  const monthEnd = { date: "2026-12-16", fish: 3, arena: null };
+  const action = { ...monthly, fish: 5, arena: 0, monthEnd };
+  await a.call(base, 409, {
+    requestId: randomUUID(),
+    action: {
+      ...action,
+      monthEnd: { ...monthEnd, date: "2026-12-15" },
+    },
+  });
+  const blocked = await end((await start(action)).batchId);
+  assert.equal(blocked.reason, "progress_mismatch");
+  assert.equal(state.writeCount, 0);
+  state.freeUsed = 0;
+  const result = await end((await start(action)).batchId);
+  assert.equal(result.status, "completed");
+  assert.deepEqual(state.fishGroups, [1, 1, 1, 2]);
+  assert.equal(result.progress?.fish, 275);
+});
 test("three proven free casts work with zero rods, verification is read-only and the request ID is stable", async (t) => {
   const { state, items, start, end, read, base, a } = await setup(t);
   items[1011] = 0;
@@ -953,7 +1034,12 @@ test("synchronous normal fishing uses free evidence and stops on stale inventory
   assert.equal(ok.count, 12);
   assert.ok(ok.batchId);
   const persisted = c.ResourceBatchSchema.parse(
-    await a.call(`/game/roles/${roleId}/resource-batches/${ok.batchId}`, 200, undefined, "GET"),
+    await a.call(
+      `/game/roles/${roleId}/resource-batches/${ok.batchId}`,
+      200,
+      undefined,
+      "GET",
+    ),
   );
   assert.equal(persisted.status, "completed");
   assert.deepEqual(state.fishGroups, [1, 1, 10]);
@@ -966,7 +1052,8 @@ test("synchronous normal fishing uses free evidence and stops on stale inventory
 
 test("ordinary arena batches stop after settling the active fight and reuse the request id", async (t) => {
   const { start, stop, end, state, items } = await setup(t);
-  const entered = latch(), released = latch();
+  const entered = latch(),
+    released = latch();
   t.after(released.release);
   state.hook = async (command) => {
     if (command === "fight_startareaarena") {
@@ -993,7 +1080,11 @@ test("ordinary arena batches stop after settling the active fight and reuse the 
 
 test("ordinary arena preserves avoid conditions and reports no eligible opponent without spending", async (t) => {
   const { start, end, state, items } = await setup(t);
-  const batch = await start({ actionId: "arena", count: 2, avoid: { roleIds: [45] } });
+  const batch = await start({
+    actionId: "arena",
+    count: 2,
+    avoid: { roleIds: [45] },
+  });
   const done = await end(batch.batchId);
   assert.equal(done.reason, "no_eligible_target");
   assert.equal(done.lines[0]?.remaining, 2);

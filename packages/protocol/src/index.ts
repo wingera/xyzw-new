@@ -52,6 +52,7 @@ export {
   parseLineupSlots,
 } from "./commands/push.js";
 export * from "./commands/rankings.js";
+export { parseSelfPet, resolveOpponentPet } from "./commands/sparring/pet.js";
 export { extractHeroSkinId } from "./commands/heroAppearance.js";
 export { parseReceipt, parseConsumptionCooldown } from "./commands/receipts.js";
 export {

@@ -266,3 +266,20 @@ test("arena pass accepts live server zeroed phaseTh/phaseEndTime/dailyTime and r
     { command: "activity_recyclewarorderrewardclaim", payload: { actId: 1 } },
   ]);
 });
+
+test("monthly arena uses only confirmed free challenges when ahead of pace", async (t) => {
+  const f = setup(t, "2027-01-03T12:00:00+08:00");
+  const options = { "daily.monthlyArena": { monthlyTarget: 240, maxPerDay: 5 } } as const;
+  f.activity.myArenaInfo.num = 153;
+  f.actor.statistics["area:arena:last"] = 0;
+  f.actor.statisticsTime["area:arena:last"] = Math.floor(Date.now() / 1000);
+  f.handlers.fight_startareaarena = () => {
+    f.actor.statistics["area:arena:last"]!++;
+    return { battleId: ++f.activity.myArenaInfo.num };
+  };
+  f.approve([], options);
+  assert.equal((await f.preview(options)).items[0]?.planned, 3);
+  await f.run();
+  assert.equal(f.activity.myArenaInfo.num, 156);
+  assert.equal(f.actor.items[1007], 3);
+});

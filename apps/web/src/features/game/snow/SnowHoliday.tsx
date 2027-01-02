@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Clock3, ListChecks, RefreshCw, Snowflake } from "lucide-react";
 import {
   SNOW_EVENT,
@@ -19,8 +19,8 @@ import { closeGameWindow, focusGameWindow } from "../h5Window";
 import { Amount, fmt, ItemIcon, itemInfo } from "./Item";
 import { ChestCalculator, ConfirmSpend, prepareSpend, SpendTarget, type SpendProps } from "./Spend";
 import { ClaimMessage, ClaimStatus, PendingRewards } from "./ClaimRewards";
-import { Logs } from "./Logs";
-import { PackPanel, ResourceTotals, GoldPreview } from "./Packs";
+import { Logs, RecentLogs } from "./Logs";
+import { PackPanel, ResourceTotals, GoldPreview, GoldRate } from "./Packs";
 import { useSnow } from "./useSnow";
 
 const tabs = ["雪山悬赏", "宝箱积分", "星愿悬赏", "开启道具", "活动统计", "消耗日志"] as const;
@@ -152,7 +152,7 @@ function Missions({
   const [detail, setDetail] = useState<SnowTask | null>(null);
   const { data, disabled } = props;
   const counters = wish ? data.wishProgress : data.progress;
-  if (!counters) return <Alert>游戏暂未返回星愿悬赏进度，请在 H5 中查看解锁状态。</Alert>;
+  if (!counters) return <Alert>暂未获取到星愿悬赏进度，请在 H5 中查看。</Alert>;
   const totals = SNOW_TASKS.map((task) => snowProgress(task, counters[task]));
   const done = totals.reduce((n, t) => n + t.completed, 0);
   const claims = data.claimed?.[wish ? "wish" : "snow"];
@@ -164,15 +164,12 @@ function Missions({
   return (
     <>
       {wish && (
-        <div className="space-y-2 rounded-xl bg-[var(--surface-fill)] p-3 text-[12px] leading-5">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <b>解锁条件</b>
-            {[5305, 5307, 5309].map((id) => (
-              <Amount key={id} item={id} value={250} named />
-            ))}
-          </div>
-          本期、2026 年中秋和端午三期各累计获得 250
-          个对应金道具后解锁。星愿奖励仅按星愿页独立进度领取。
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-[var(--surface-fill)] px-3 py-2 text-[12px]">
+          <b>解锁条件</b>
+          {[5305, 5307, 5309].map((id) => (
+            <Amount key={id} item={id} value={250} named />
+          ))}
+          <span className="text-[var(--ink-secondary)]">三期各满 250 解锁</span>
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-secondary)]">
@@ -188,9 +185,7 @@ function Missions({
       </div>
       {!claims && (
         <p className="text-[12px] text-[var(--ink-secondary)]">
-          {loading
-            ? "正在同步领取记录…"
-            : "当前为历史快照，未包含领取记录。同步游戏后可查看待领档位。"}
+          {loading ? "正在同步领取记录…" : "历史快照，刷新后可查看待领档位"}
         </p>
       )}
       <GoldPreview
@@ -296,7 +291,7 @@ function Missions({
                   </Button>
                 )}
               </div>
-              {isOpen && !wish && task !== "chest" && task !== "gold" && (
+              {isOpen && next && !wish && task !== "chest" && task !== "gold" && (
                 <SpendTarget task={task} {...props} />
               )}
               <PendingRewards {...props} task={task} track={wish ? "wish" : "snow"} />
@@ -317,13 +312,7 @@ function Missions({
 }
 
 function Pace({ batch }: { batch: SnowBatch }) {
-  if (batch.input.plan.task === "claim") return null;
-  if (batch.input.plan.task === "pack")
-    return (
-      <p className="mt-1 text-[12px] text-[var(--ink-secondary)]">
-        每批最多 30 个，末批按剩余数量开启
-      </p>
-    );
+  if (batch.input.plan.task === "claim" || batch.input.plan.task === "pack") return null;
   const clock = batch.cooldown;
   const rod = batch.input.plan.task === "catch";
   if (!clock && !rod) return null;
@@ -348,6 +337,7 @@ function Pace({ batch }: { batch: SnowBatch }) {
 export function SnowHoliday({ role, onClose }: QuickActionProps) {
   const [tab, setTab] = useState<Tab>("雪山悬赏");
   const [confirm, setConfirm] = useState<StartSnowBatch | null>(null);
+  const submitting = useRef(false);
   const [launch, setLaunch] = useState(false);
   const {
     batch,
@@ -363,6 +353,16 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
     totals,
     error,
   } = useSnow(role.id);
+  function start(input: StartSnowBatch) {
+    if (submitting.current || disabled || Date.now() >= SNOW_EVENT.closes) return;
+    submitting.current = true;
+    control.mutate(input, {
+      onSettled: () => {
+        submitting.current = false;
+        setConfirm(null);
+      },
+    });
+  }
   function toH5() {
     if (h5) {
       focusGameWindow(role.id);
@@ -386,6 +386,8 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
       }
     : null;
   const steps = batch ? snowSteps(batch.input.plan) : [];
+  const singlePack = batch?.input.plan.task === "pack" && steps.length === 1;
+  const resultInLog = singlePack && batch?.status === "completed" && !batch.message;
   const pending = batch?.inFlight;
   const used = new Map<SnowLog["key"], number>();
   for (const step of steps.slice(0, batch?.completed ?? 0))
@@ -402,6 +404,7 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
         <div className="flex items-center gap-2">
           {overview && (
             <span className="text-[11px] text-[var(--ink-secondary)]">
+              {running && !batch?.overview ? "核对中 · " : ""}
               {time(overview.sampledAt)} 更新
             </span>
           )}
@@ -423,7 +426,7 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
         {inventory.map((id) => (
           <div
             key={id}
-            className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 border-l border-[var(--border-subtle)] first:border-l-0 sm:flex-row sm:gap-3"
+            className="flex min-w-0 flex-1 flex-col items-center gap-1 border-l border-[var(--border-subtle)] first:border-l-0 sm:flex-row sm:justify-center sm:gap-3"
           >
             <ItemIcon item={id} size={40} />
             <div className="text-center sm:text-left">
@@ -431,13 +434,14 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
               <div className="text-[17px] font-semibold tabular-nums">
                 {overview ? fmt(overview.items[id]!) : "—"}
               </div>
+              {id === 5305 && <GoldRate stats={totals?.packs.globe} />}
             </div>
           </div>
         ))}
       </div>
       {h5 && (
         <Alert>
-          <p>该角色正在运行 H5。收起游戏仍会占用角色，结束后可刷新进度并消耗。</p>
+          <p>H5 运行中，结束后可刷新进度并操作。</p>
           <div className="mt-2 flex gap-2">
             <Button size="sm" variant="secondary" onClick={toH5}>
               返回 H5
@@ -449,7 +453,7 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
         </Alert>
       )}
       {error && <Alert tone="danger">{error.message}。请先刷新并核对消耗记录。</Alert>}
-      {batch && !confirm && (
+      {batch && !confirm && !resultInLog && (
         <div
           role="status"
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--surface-fill)] px-3 py-2.5 text-[13px]"
@@ -495,7 +499,7 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
             <Pace batch={batch} />
             <ClaimMessage batch={batch} />
           </div>
-          {running ? (
+          {running && !singlePack && (
             <Button
               variant="danger"
               size="sm"
@@ -504,34 +508,17 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
             >
               停止后续批次
             </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setConfirm(null);
-                setTab("消耗日志");
-              }}
-            >
-              查看日志
-            </Button>
           )}
         </div>
       )}
+      {tab !== "消耗日志" && <RecentLogs logs={logs} />}
       {confirm && panels && (
         <ConfirmSpend
           input={confirm}
           data={panels.data}
           disabled={panels.disabled}
           cancel={() => setConfirm(null)}
-          start={(input) => {
-            control.mutate(input, {
-              onSettled: () => {
-                setConfirm(null);
-                setTab("消耗日志");
-              },
-            });
-          }}
+          start={start}
         />
       )}
       <div hidden={!!confirm} className="space-y-3.5">
@@ -562,7 +549,11 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
           <Logs logs={logs} />
         ) : panels ? (
           tab === "开启道具" ? (
-            <PackPanel {...panels} totals={totals} />
+            <PackPanel
+              {...panels}
+              totals={totals}
+              confirmPreset={(plan) => start(prepareSpend(panels.data, plan))}
+            />
           ) : tab === "宝箱积分" ? (
             <ChestCalculator {...panels} />
           ) : (
@@ -577,16 +568,9 @@ export function SnowHoliday({ role, onClose }: QuickActionProps) {
           )
         ) : (
           <p className="py-6 text-center text-[13px] text-[var(--ink-secondary)]">
-            {loading ? "正在核对悬赏与背包…" : "同步角色后可查看任务进度和库存。"}
+            {loading ? "正在同步…" : "刷新后查看进度与库存"}
           </p>
         )}
-        <p className="text-[12px] leading-5 text-[var(--ink-secondary)]">
-          {tab === "开启道具" || tab === "活动统计"
-            ? "累计获得按本期已同步的库存变化记录。两次同步之间已获得又用掉的道具可能无法计入。"
-            : wish
-              ? "许愿瓶有机会开出金许愿瓶。持有量与历史累计获得量分开计算。"
-              : "开箱、招募按游戏冷却加 0.5 秒，最短 1 秒。黄金鱼竿全天 1 秒一批。木箱每批 100 个，其他悬赏消耗每批 30 个。每批核实后自动领取本项已达档奖励。"}
-        </p>
       </div>
     </div>
   );

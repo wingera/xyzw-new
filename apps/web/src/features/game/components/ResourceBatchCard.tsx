@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { rodSummary } from "../monthly/monthlyBatch";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -330,7 +331,7 @@ export function ResourceBatchCard({
           </h3>
           {batch && statusMeta && (
             <Badge tone={statusMeta.badgeTone} className="text-[11px]">
-              {statusMeta.label}
+              {batch?.lines.some((line) => line.reconciledAt) ? "已停止 · 已核对" : statusMeta.label}
             </Badge>
           )}
           {batch && (
@@ -630,7 +631,7 @@ export function ResourceBatchCard({
                       )}
                       {isAtGoalZero && (
                         <Badge tone="ok" className="text-[10px]">
-                          已达目标 · 计划 0（无消耗）
+                          {batch.action.actionId === "monthly.fill" && batch.action.monthEnd ? "今日无需补齐" : "已达目标 · 计划 0（无消耗）"}
                         </Badge>
                       )}
                       {line.unconfirmed > 0 && (
@@ -689,21 +690,21 @@ export function ResourceBatchCard({
                     </div>
                   </div>
 
-                  {/* Optional normal fishing free vs paid breakdown (never inferred on old records) */}
+                  {line.rodsReturned && <div className="text-[12px] font-semibold text-[var(--accent-primary)]">{rodSummary(line)}</div>}
                   {(() => {
                     const fishingSummary = formatFishingLineSummary(line);
                     if (!fishingSummary) return null;
                     return (
                       <div className="rounded-[8px] border border-[var(--accent-primary)]/30 bg-[var(--accent-soft)]/25 px-2.5 py-2 text-[11px] space-y-1">
                         <div className="font-semibold text-[var(--ink-primary)]">
-                          普通钓鱼免费与实扣统计：{fishingSummary.headline}
+                          {line.rodsReturned ? "普通钓鱼已确认 " + line.completed + " 次" : "普通钓鱼免费与实扣统计 · " + fishingSummary.headline}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[10px] text-[var(--ink-secondary)] tabular-nums">
                           <span>上海日期：{fishingSummary.date}</span>
                           <span>起始免费：{fishingSummary.freeBefore} 次</span>
                           <span>剩余免费：{fishingSummary.freeRemainingText}</span>
                           <span>免费完成：{fishingSummary.freeCompleted} 次</span>
-                          <span>实扣鱼竿：{fishingSummary.rodsUsed} 根</span>
+                          {!line.rodsReturned && <span>实扣鱼竿：{fishingSummary.rodsUsed} 根</span>}
                           <span>钓鱼进度：{fishingSummary.progressText}</span>
                         </div>
                       </div>

@@ -122,6 +122,9 @@ export function resourceBatchService(
         throw conflict();
       return existing;
     }
+    if (input.action.actionId === "monthly.fill" && input.action.monthEnd &&
+      input.action.monthEnd.date !== c.monthlyPeriodAt(Date.now()).date)
+      throw conflict();
     const receipts = operationBatch(db, role.id);
     const batch = newResourceBatch(role.id, receipts.batchId, input);
     const { batchId } = batch;

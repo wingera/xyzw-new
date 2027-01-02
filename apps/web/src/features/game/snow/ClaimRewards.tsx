@@ -49,7 +49,7 @@ export function PendingRewards({
   if (!range)
     return current >= snowTiers(task)[0]!.target ? (
       <p className="mt-2 text-[12px] text-[var(--status-warn)]">
-        游戏未返回可核对的连续档位，已暂停本项领取。
+        档位状态待核对，暂不支持补领。
       </p>
     ) : null;
   if (!range.count) return null;
@@ -103,8 +103,8 @@ export function ClaimReview({
       </div>
       <p>
         {stale
-          ? "待领档位已变化，请返回刷新。"
-          : "仅领取这 " + (through - from + 1) + " 档已达成奖励，不消耗道具，不自动开启奖励。"}
+          ? "待领档位已变动，请返回刷新。"
+          : "仅领取这 " + (through - from + 1) + " 档奖励，不消耗道具、不自动开启。"}
       </p>
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={cancel}>
@@ -139,7 +139,7 @@ export function ClaimStatus({ batch }: { batch: SnowBatch }) {
 
 export function ClaimMessage({ batch }: { batch: SnowBatch }) {
   if (!batch.message) return null;
-  const checked = batch.claims?.at(-1)?.readbackAt;
+  const checked = batch.claims?.at(-1)?.readbackAt ?? batch.packReadback;
   return (
     <p className={checked ? "mt-1 text-[var(--status-ok)]" : "mt-1 text-[var(--status-warn)]"}>
       {batch.message}

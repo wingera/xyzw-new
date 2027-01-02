@@ -616,7 +616,7 @@ export const commands = {
   item_openpack: {
     title: "开启雪场活动普通道具",
     payload: z.strictObject({
-      itemId: z.literal([5304, 5311]), number: z.int().min(1).max(30), index: z.literal(0),
+      itemId: z.literal([5304, 5311]), number: z.int().min(1).max(999), index: z.literal(0),
     }),
     response,
   },
@@ -624,9 +624,11 @@ export const commands = {
     title: "开箱",
     payload: z.strictObject({
       itemId: z.int().min(2001).max(2005),
-      number: z.union([batch, z.literal([30, 100])]),
+      number: z.union([id.max(30), z.literal(100)]),
     }).refine(({ itemId, number }) =>
-      number <= 10 || (itemId === 2001 ? number === 100 : itemId !== 2005 && number === 30)),
+      number <= 10 ||
+      (itemId === 2001 && (number === 100 || number === 30)) ||
+      (itemId >= 2002 && itemId <= 2004 && number <= 30)),
     response,
   },
   hero_recruit: {
@@ -649,7 +651,7 @@ export const commands = {
     title: "钓鱼",
     payload: z.strictObject({
       type: z.literal([1, 2]),
-      lotteryNumber: z.union([batch, z.literal(30)]),
+      lotteryNumber: z.int().min(1).max(30),
       newFree: z.literal(true),
     }).refine(({ type, lotteryNumber }) => type === 2 || lotteryNumber <= 10),
     response,

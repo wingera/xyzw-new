@@ -919,3 +919,45 @@ test("an agent claim timeout allows exactly one ordered readback and no further 
    assert.equal(socket.frames.length,3);
  }finally{await client.disconnect("r")}
 });
+
+test("pack receipts accept correlated item replies, not late boxes, notifications or unnumbered shared rewards",async()=>{
+  const socket=new FakeSocket();
+  const client=createClient(options,()=>socket);
+  const connect=client.connect("r",randomUUID());socket.emit("open");await connect;
+  const req={command:"item_openpack",payload:{itemId:5304,number:4,index:0}};
+  const answer=(cmd:string,resp?:number)=>socket.emit("message",encodeFrame({
+    cmd,...(resp===undefined?{}:{resp}),body:bon.encode({reward:[{type:3,itemId:5305,value:1}]}),
+  }),true);
+  try{
+    const p=client.sendCommand("r",req);
+    answer("Item_OpenBoxResp");answer("Item_OpenBoxResp",0);
+    answer("OtherNotification",1);answer("Activity_RewardResp",1);
+    assert.equal(client.connectionStats?.().pendingCommands,1);
+    answer("Item_OpenBoxResp",1);
+    assert.equal((await p).ok,true);
+    const q=client.sendCommand("r",req);
+    answer("Item_OpenPackResp");answer("Item_OpenBoxResp",1);
+    assert.equal(client.connectionStats?.().pendingCommands,1);
+    answer("ItemOpenPackResp",2);assert.equal((await q).ok,true);
+  }finally{await client.disconnect("r")}
+});
+test("timed out pack on a real-agent shaped connection permits only ordered verification reads",async()=>{
+ const socket=new FakeSocket();
+ const host="xxz-xyzw.hortorgames.com";
+ const client=createClient({endpoint:"wss://"+host+"/agent",allowedHosts:[host]},()=>socket);
+ const connecting=client.connect("r",randomUUID());socket.emit("open");await connecting;
+ try{
+   const req={command:"item_openpack",payload:{itemId:5304,number:4,index:0},timeoutMs:5};
+   assert.equal((await client.sendCommand("r",req)).errorMessage,"指令超时");
+   assert.equal((await client.sendCommand("r",req)).ok,false);
+   for(const [command,resp] of [["role_getroleinfo",2],["activity_get",3]] as const){
+     const p=client.sendCommand("r",{command});
+     socket.emit("message",encodeFrame({cmd:"Item_OpenPackResp",resp:1,body:bon.encode({})}),true);
+     assert.equal(client.connectionStats?.().pendingCommands,1);
+     socket.emit("message",encodeFrame({cmd:command+"resp",resp,body:bon.encode({})}),true);
+     assert.equal((await p).ok,true);
+   }
+   assert.equal((await client.sendCommand("r",req)).ok,false);
+   assert.equal(socket.frames.length,3);
+ }finally{await client.disconnect("r")}
+});
