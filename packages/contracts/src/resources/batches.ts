@@ -7,9 +7,9 @@ import {
   MonthlySchema,
   ResourceActionSchema,
   type ResourceAction,
-} from "./gameplay.js";
-import { RoleParamsSchema } from "./workbench.js";
-import { onShanghaiDate } from "./resources.js";
+} from "../gameplay.js";
+import { RoleParamsSchema } from "../workbench.js";
+import { onShanghaiDate } from "../resources.js";
 
 export const ResourceBatchStartSchema = z.strictObject({
   requestId: z.uuid(),

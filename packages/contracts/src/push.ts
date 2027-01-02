@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TeamIdSchema } from "./gameplay.js";
+import { TeamIdSchema } from "./game.js";
 import { TaskLogEntrySchema } from "./workbench.js";
 
 const slot = TeamIdSchema.nullable();

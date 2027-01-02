@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { ErrorCodeSchema } from "./envelope.js";
+import { ErrorCodeSchema } from "../envelope.js";
 import {
   ApplyLineupRequestSchema,
   LineupInterruptionSchema,
   TeamsSchema,
-} from "./gameplay.js";
-import { RoleParamsSchema } from "./workbench.js";
+} from "./cloud.js";
+import { RoleParamsSchema } from "../workbench.js";
 
 export const ConfirmLineupApplicationSchema = ApplyLineupRequestSchema.extend({
   requestId: z.uuid(),

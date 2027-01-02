@@ -86,7 +86,6 @@ export const LEGACY_LINE_CEILINGS: Readonly<Record<string, number>> = {
   "apps/web/src/features/tokens/components/RoleOverviewCard.tsx": 993,
   "apps/web/src/features/tokens/components/TokenImportCenterDialog.tsx": 2063,
   "apps/web/src/features/tokens/pages/TokensPage.tsx": 2189,
-  "packages/contracts/src/gameplay.ts": 1312,
 };
 
 /**
@@ -97,7 +96,6 @@ export const LEGACY_DIR_CEILINGS: Readonly<Record<string, number>> = {
   "apps/api/src/modules/game": 34,
   "apps/web/src/features/game": 22,
   "apps/web/src/features/game/components": 29,
-  "packages/contracts/src": 24,
 };
 
 export interface StructureViolation {

@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { CHEST_POINT_RULES, type ChestPointRule } from "./chestPoints.js";
-import type { SnowChestCounts, SnowOverview } from "./snowHoliday.js";
+import {
+  BoxWalletSchema,
+  type BoxWallet,
+  type SnowChestCounts,
+  type SnowInventory,
+} from "./snowInventory.js";
+export { BoxWalletSchema, type BoxWallet };
 
 export const SNOW_WOOD_RESERVE = 100;
 export function spendableBoxes(id: number, owned: number) {
@@ -62,11 +68,6 @@ export const BOX_STAGES = [
   [100, 2005],
 ] as const;
 const cycle = BOX_STAGES.reduce((n, [cost]) => n + cost, 0);
-export const BoxWalletSchema = z.strictObject({
-  balance: z.int().min(0).max(10_000_000),
-  lastReward: z.int().min(0).max(9),
-});
-export type BoxWallet = z.infer<typeof BoxWalletSchema>;
 const quantity = z.int().min(0).max(10_000_000);
 export const BoxSeedSchema = BoxWalletSchema.extend({
   inventory: z.strictObject({ 2001: quantity, 2002: quantity, 2003: quantity, 2004: quantity }),
@@ -77,7 +78,7 @@ export const BoxExchangeSchema = BoxSeedSchema.extend({
 });
 export const returnedKeys = [2002, 2003, 2004, 2005] as const;
 export type ReturnCounts = Record<(typeof returnedKeys)[number], number>;
-export function boxSeed(data: Pick<SnowOverview, "stock" | "box">): BoxSeed | null {
+export function boxSeed(data: SnowInventory): BoxSeed | null {
   if (!data.box) return null;
   const s = data.stock;
   return (

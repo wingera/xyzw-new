@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { WarReportSchema } from "./gameplay.js";
-import { AllianceHintSchema } from "./war.js";
-import { ReceiptItemSchema } from "./operations.js";
-import { onShanghaiDate } from "./resources.js";
+import { WarReportSchema } from "./battle.js";
+import { AllianceHintSchema } from "../war.js";
+import { ReceiptItemSchema } from "../operations.js";
+import { onShanghaiDate } from "../resources.js";
 
 const context = { roleId: z.uuid(), checkedAt: z.iso.datetime() };
 const id = z.string().regex(/^[1-9]\d{0,31}$/);

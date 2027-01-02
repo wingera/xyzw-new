@@ -1,3 +1,5 @@
+import { chestCounts, snowInventory } from "./snowInventory.js";
+export type { SnowChestCounts } from "./snowInventory.js";
 import {
   SnowDebitKeySchema,
   SnowPackPlanSchema,
@@ -9,7 +11,6 @@ import { z } from "zod";
 import { ReceiptItemSchema } from "../operations.js";
 import {
   BoxExchangeSchema,
-  BoxWalletSchema,
   chestRoute,
   SnowChestBatchesSchema,
   DEFAULT_CHEST_BATCHES,
@@ -108,13 +109,6 @@ const claimPlan = z.strictObject({
 const claimed = z.record(z.enum(SNOW_TASKS), z.int().min(0).max(20).nullable());
 
 const amount = z.int().nonnegative();
-const chestCounts = z.strictObject({
-  2001: amount.max(100000),
-  2002: amount.max(10020),
-  2003: amount.max(5010),
-  2004: amount.max(2010),
-});
-export type SnowChestCounts = z.infer<typeof chestCounts>;
 export const SnowPlanSchema = z.discriminatedUnion("task", [
   SnowPackPlanSchema,
   claimPlan,
@@ -137,16 +131,6 @@ export const SnowPlanSchema = z.discriminatedUnion("task", [
   }),
 ]);
 export type SnowPlan = z.infer<typeof SnowPlanSchema>;
-const stock = z.strictObject({
-  "recruit-token": amount,
-  "gold-fishing-rod": amount,
-  diamond: amount,
-  "wooden-chest": amount,
-  "bronze-chest": amount,
-  "golden-chest": amount,
-  "platinum-chest": amount,
-  "diamond-chest": amount,
-});
 const progress = z.record(z.enum(SNOW_TASKS), amount);
 export const SnowOverviewSchema = z.strictObject({
   roleId: z.uuid(),
@@ -155,9 +139,9 @@ export const SnowOverviewSchema = z.strictObject({
   progress,
   wishProgress: progress.nullable(),
   claimed: z.strictObject({ snow: claimed, wish: claimed }).optional(),
-  stock,
+  stock: snowInventory.shape.stock,
   jars: amount.nullable(),
-  box: BoxWalletSchema.nullable().optional(),
+  box: snowInventory.shape.box,
   packMaterials: z.strictObject({ iron: amount.nullable(), pearl: amount.nullable() }).optional(),
   items: z.record(z.enum(SNOW_ITEMS.map(String)), amount),
 });
